@@ -216,6 +216,14 @@ def simulate_local_tide_3d(
     drag = float(params.drag_coefficient)
     viscosity = float(params.horizontal_viscosity)
     include_advection = bool(params.include_advection)
+    velocity_relax = float(
+        getattr(params, "boundary_velocity_relax_seconds", 30.0)
+    )
+    boundary_alpha = (
+        1.0
+        if velocity_relax <= 0.0
+        else min(1.0, dt / max(velocity_relax, dt))
+    )
 
     for step in range(1, n_steps + 1):
         t = start + timedelta(seconds=step * dt)
@@ -346,8 +354,15 @@ def simulate_local_tide_3d(
         )
         u_new *= u_active[None, :, :]
         v_new *= v_active[None, :, :]
-        u_new[:, forced_u] = uf_b[forced_u][None, :]
-        v_new[:, forced_v] = vf_b[forced_v][None, :]
+        # Nudge boundary-adjacent faces toward the parent instead of hard
+        # clamping them. Hard clamping can pump water into rock-enclosed
+        # dead-end cells until the free surface grows without bound.
+        u_new[:, forced_u] += boundary_alpha * (
+            uf_b[forced_u][None, :] - u_new[:, forced_u]
+        )
+        v_new[:, forced_v] += boundary_alpha * (
+            vf_b[forced_v][None, :] - v_new[:, forced_v]
+        )
 
         flux_u = np.mean(u_new, axis=0) * h_face_u * u_active
         flux_v = np.mean(v_new, axis=0) * h_face_v * v_active
@@ -358,6 +373,13 @@ def simulate_local_tide_3d(
         eta_new[forced] = eta_b[forced]
         eta_new[~wet] = 0.0
         eta, u, v = eta_new, u_new, v_new
+
+    if not (
+        np.all(np.isfinite(eta))
+        and np.all(np.isfinite(u))
+        and np.all(np.isfinite(v))
+    ):
+        raise ValueError("Local 3D detail solver became unstable for this area/time")
 
     # Cell-centred reconstruction using only active faces.
     u_left_active = u_active[:, :-1]

@@ -163,6 +163,8 @@ For a selected 10 m detail box:
   icon button next to the selected area) renders the dense per-aerial-pixel
   bed depth map and pixel-level rock mask (WebGL heightfield), while current
   arrows and vertical profiles remain on the 10 m × 10 m × 8 simulation grid.
+  Exposed rock is shown in orange and submerged/awash rock in magenta; dark
+  underwater kelp is rejected by the mineral-colour thresholds.
 
 ## Open questions
 

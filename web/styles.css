@@ -1156,6 +1156,10 @@ h3 {
   background: #db2777;
 }
 
+.swatch.exposed {
+  background: #f59e0b;
+}
+
 .swatch.water {
   border-color: rgba(56, 189, 248, 0.6);
   background: rgba(56, 189, 248, 0.3);

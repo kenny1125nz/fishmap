@@ -1408,16 +1408,23 @@ function drawDenseStructure(
       const depth = bedAlpha > 0 ? (bedData[bi] / 255) * depthScale : null;
       const cellIdx = (ny - 1 - rowCell[r]) * nx + colCell[c];
       let rockHit = false;
+      let rockExposed = false;
       if (rockData) {
         const rc = Math.min(rockW - 1, Math.floor(((c + 0.5) / W) * rockW));
         const ri = (rr * rockW + rc) * 4;
         rockHit = rockData[ri + 3] > 20;
+        // Orange exposed-rock pixels have a high green channel; submerged
+        // rock pixels are magenta.
+        rockExposed = rockHit && rockData[ri + 1] > 90;
       }
       const blocked = Boolean(rockBlocked[cellIdx]);
       let z;
       let color;
       if (rockHit) {
-        if (blocked) {
+        if (rockExposed) {
+          z = 0.0;
+          color = [251, 146, 60];
+        } else if (blocked) {
           z = 0.0;
           color = [244, 114, 182];
         } else {

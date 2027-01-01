@@ -1,14 +1,14 @@
 """On-demand 10 m local detail simulation for a user-selected area.
 
 The local box is aligned to a global 10 m lattice over the parent site grid.
-For any selected rectangle the service runs the depth-averaged barotropic
+For any selected rectangle the service runs the 3D sigma-layer barotropic
 shallow-water solver at 10 m resolution, using:
 
 * high-resolution wet/dry geometry from the LINZ Topographic hires mask;
 * local bathymetry sampled on demand from the GWRC Rule 202A depth raster
   (cached globally per 10 m cell), falling back to interpolated parent depth;
-* open-boundary elevation/velocity forcing interpolated from the parent
-  harbour run.
+* open-boundary elevation forcing and nudged parent velocity forcing
+  interpolated from the parent harbour run.
 
 Results are cached in memory and on disk (``data/cache/detail``), keyed by run,
 area (global 10 m cell indices), time index and detail model version.
@@ -39,7 +39,7 @@ from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import estimate_shoreline_bed_poc
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 10
+DETAIL_VERSION = 12
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -127,6 +127,23 @@ class DetailService:
         parent_v = np.stack(
             [np.mean(state.v, axis=0) for state in run.hydro]
         ).astype(np.float64)
+        wet_mask = (
+            np.asarray(run.water_mask, dtype=bool)
+            if run.water_mask is not None
+            else None
+        )
+        if (
+            wet_mask is not None
+            and wet_mask.shape == parent_eta.shape[1:]
+            and wet_mask.any()
+            and not wet_mask.all()
+        ):
+            indices = ndimage.distance_transform_edt(
+                ~wet_mask, return_distances=False, return_indices=True
+            )
+            parent_eta = parent_eta[:, indices[0], indices[1]]
+            parent_u = parent_u[:, indices[0], indices[1]]
+            parent_v = parent_v[:, indices[0], indices[1]]
         cached = (parent_eta, parent_u, parent_v)
         self._parent_cache[run.run_id] = cached
         return cached
@@ -867,8 +884,9 @@ class DetailService:
                     "rock_block_threshold": ROCK_BLOCK_THRESHOLD,
                     "rock_roughness_min": ROCK_ROUGHNESS_MIN,
                     "parent_forcing": (
-                        "parent elevation on boundary cells + parent velocity on "
-                        "boundary-adjacent faces (same across sigma layers); linear "
+                        "parent elevation on boundary cells + nudged parent velocity on "
+                        "boundary-adjacent faces (same across sigma layers, 30 s relax); "
+                        "dry parent cells filled from nearest wet cell; linear "
                         "interpolation between parent output times"
                     ),
                     "limitations": [

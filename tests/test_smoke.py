@@ -178,3 +178,43 @@ def test_local_detail_solver_preserves_parent_flow():
     assert 0.01 < float(layered.speed.mean()) < 0.1
     assert layered.diagnostics["n_sigma"] == 4
     assert layered.diagnostics["model"].startswith("3D")
+
+
+def test_local_detail_solver_stays_finite_in_rock_dead_end():
+    grid = GridSpec(
+        site_id="test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=160,
+        dy=160,
+        nx=3,
+        ny=3,
+        n_sigma=2,
+    )
+    times = [datetime(2027, 1, 1, 0, 0), datetime(2027, 1, 1, 0, 15)]
+    parent_eta = np.zeros((2, 3, 3))
+    parent_u = np.full((2, 3, 3), 0.2)
+    parent_v = np.zeros((2, 3, 3))
+    wet = np.zeros((4, 4), dtype=bool)
+    wet[:, 0] = True
+    wet[1, 1] = True  # dead-end pocket fed by the forced boundary face
+    result = simulate_local_tide_3d(
+        wet=wet,
+        depth=np.full((4, 4), 5.0),
+        params=LocalTideParameters(
+            dx=10, dy=10, warmup_seconds=600, n_sigma=3
+        ),
+        parent_eta=parent_eta,
+        parent_u=parent_u,
+        parent_v=parent_v,
+        parent_times=times,
+        parent_grid=grid,
+        local_x0=0,
+        local_y0=0,
+        target_time_index=1,
+    )
+    assert np.all(np.isfinite(result.speed))
+    assert np.all(np.isfinite(result.eta))
+    assert float(np.max(np.abs(result.eta))) < 1.0

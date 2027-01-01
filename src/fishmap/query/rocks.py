@@ -1,11 +1,17 @@
 """Detect likely rocks/reef obstacles in a selected detail area from LINZ aerial tiles.
 
-This is a prototype colour-heuristic detector. It looks inside the chart-derived
-water mask for anomalous brown/grey/bright pixels in high-resolution LINZ
-aerial imagery (zoom 19 by default, cached locally; offline fallback to the
-existing zoom 17 aerial cache). It is intended to catch rocks/reef patches that
-are obvious in aerial imagery but missing from public charts; it can confuse
-foam, kelp, boats, shadows and shallow sediment, so results are advisory.
+This is a prototype colour-heuristic detector using high-resolution LINZ aerial
+imagery (zoom 19 by default, cached locally; offline fallback to the existing
+zoom 17 aerial cache). It separates two classes:
+
+* exposed/emergent rock just outside the chart water mask near the shoreline:
+  low-saturation, mineral/bright, locally textured pixels;
+* submerged/awash rock inside the chart water mask: bright, low-saturation
+  mineral pixels with local texture.
+
+Dark green/brown underwater kelp, smooth sand and white foam are rejected where
+possible. Results remain advisory and can still confuse foam, boats, shadows and
+shallow sediment.
 """
 
 from __future__ import annotations
@@ -31,15 +37,24 @@ FALLBACK_ZOOM = 17
 MARGIN_M = 25.0
 CELL_SIZE_M = 10.0
 
-REDNESS_THRESHOLD = -20.0
-BRIGHTNESS_THRESHOLD = 45.0
-TEXTURE_STD_THRESHOLD = 8.0
-TEXTURE_DILATE_PIXELS = 2
+EXPOSED_NEAR_WATER_M = 10.0
+MINERAL_SATURATION_MAX = 0.20
+MINERAL_REDNESS_MIN = -16.0
+MINERAL_BRIGHTNESS_MIN = 72.0
+MINERAL_GREEN_EXCESS_MAX = 22.0
+EXPOSED_TEXTURE_STD_MIN = 6.0
+SUBMERGED_SATURATION_MAX = 0.14
+SUBMERGED_REDNESS_MIN = -12.0
+SUBMERGED_BRIGHTNESS_MIN = 105.0
+SUBMERGED_BRIGHTNESS_MAX = 175.0
+SUBMERGED_TEXTURE_STD_MIN = 9.0
 WHITE_OBJECT_BRIGHTNESS = 165.0
 WHITE_OBJECT_SATURATION = 0.18
 WHITE_OBJECT_REDNESS = -10.0
 WHITE_OBJECT_FRACTION = 0.45
 MIN_COMPONENT_AREA_M2 = 1.0
+EXPOSED_ROCK_RGBA = [245, 158, 11, 230]
+SUBMERGED_ROCK_RGBA = [219, 39, 119, 210]
 
 AERIAL_CACHE_ROOT = REPO_ROOT / "data" / "cache" / "detail-aerial"
 LOCAL_AERIAL_ROOT = REPO_ROOT / "data" / "raw" / "linz" / "aerial"
@@ -322,17 +337,39 @@ def detect_rocks(
     mean_lum = ndimage.uniform_filter(brightness, size=5)
     mean_sq = ndimage.uniform_filter(brightness * brightness, size=5)
     texture = np.sqrt(np.maximum(mean_sq - mean_lum * mean_lum, 0.0))
-    textured = (texture >= TEXTURE_STD_THRESHOLD) & chart_water
-    near_texture = ndimage.binary_dilation(
-        textured, iterations=TEXTURE_DILATE_PIXELS
+    green_excess = 2.0 * green - red - blue
+
+    # Exposed rock: mineral/bright, low-saturation textured land pixels close to
+    # the chart waterline. Kelp is submerged and dark green/brown, so it fails
+    # the mineral colour tests.
+    inside = np.outer(inside_y, inside_x)
+    land = inside & ~chart_water
+    pixel_size_m = float(chosen["pixel_size_m"])
+    distance_to_water_m = (
+        ndimage.distance_transform_edt(~chart_water) * pixel_size_m
     )
-    candidate = (
+    exposed_candidate = (
+        land
+        & (distance_to_water_m <= EXPOSED_NEAR_WATER_M)
+        & (saturation < MINERAL_SATURATION_MAX)
+        & (redness > MINERAL_REDNESS_MIN)
+        & (brightness > MINERAL_BRIGHTNESS_MIN)
+        & (green_excess < MINERAL_GREEN_EXCESS_MAX)
+        & (texture >= EXPOSED_TEXTURE_STD_MIN)
+    )
+
+    # Submerged/awash rock: only bright, low-saturation mineral pixels inside the
+    # water mask. Dark green/brown kelp beds are deliberately excluded.
+    submerged_candidate = (
         chart_water
-        & (redness > REDNESS_THRESHOLD)
-        & (brightness > BRIGHTNESS_THRESHOLD)
-        & near_texture
+        & (saturation < SUBMERGED_SATURATION_MAX)
+        & (redness > SUBMERGED_REDNESS_MIN)
+        & (brightness > SUBMERGED_BRIGHTNESS_MIN)
+        & (brightness < SUBMERGED_BRIGHTNESS_MAX)
+        & (texture >= SUBMERGED_TEXTURE_STD_MIN)
     )
-    min_pixels = max(6, int(round(MIN_COMPONENT_AREA_M2 / (chosen["pixel_size_m"] ** 2))))
+    candidate = exposed_candidate | submerged_candidate
+    min_pixels = max(6, int(round(MIN_COMPONENT_AREA_M2 / (pixel_size_m**2))))
     labels, component_count = ndimage.label(candidate)
     if component_count:
         sizes = np.bincount(labels.ravel())
@@ -362,15 +399,20 @@ def detect_rocks(
         filtered = candidate
         kept_components = 0
         white_objects_removed = 0
+    exposed = filtered & exposed_candidate
+    submerged = filtered & submerged_candidate
 
     # Pixel-level mask cropped to the selected box for crisp display on the map.
     mask_x0, mask_y0, mask_x1, mask_y1 = box_pixel_bounds(chosen)
     box_pixels = filtered[mask_y0:mask_y1, mask_x0:mask_x1]
+    box_exposed = exposed[mask_y0:mask_y1, mask_x0:mask_x1]
+    box_submerged = submerged[mask_y0:mask_y1, mask_x0:mask_x1]
     mask_height, mask_width = box_pixels.shape
     rock_image: str | None = None
     if box_pixels.any():
         rgba = np.zeros((mask_height, mask_width, 4), dtype=np.uint8)
-        rgba[box_pixels] = [219, 39, 119, 210]
+        rgba[box_submerged] = SUBMERGED_ROCK_RGBA
+        rgba[box_exposed] = EXPOSED_ROCK_RGBA
         buffer = BytesIO()
         Image.fromarray(rgba, mode="RGBA").save(
             buffer, format="PNG", optimize=True
@@ -407,32 +449,50 @@ def detect_rocks(
         "fetched_tiles_live": int(chosen["fetched_tiles"]),
         "margin_m": chosen["margin_m"],
         "pixel_size_m": chosen["pixel_size_m"],
-        "redness_threshold": REDNESS_THRESHOLD,
-        "brightness_threshold": BRIGHTNESS_THRESHOLD,
-        "texture_std_threshold": TEXTURE_STD_THRESHOLD,
-        "texture_dilate_pixels": TEXTURE_DILATE_PIXELS,
+        "exposed_near_water_m": EXPOSED_NEAR_WATER_M,
+        "mineral_saturation_max": MINERAL_SATURATION_MAX,
+        "mineral_redness_min": MINERAL_REDNESS_MIN,
+        "mineral_brightness_min": MINERAL_BRIGHTNESS_MIN,
+        "mineral_green_excess_max": MINERAL_GREEN_EXCESS_MAX,
+        "exposed_texture_std_min": EXPOSED_TEXTURE_STD_MIN,
+        "submerged_saturation_max": SUBMERGED_SATURATION_MAX,
+        "submerged_redness_min": SUBMERGED_REDNESS_MIN,
+        "submerged_brightness_min": SUBMERGED_BRIGHTNESS_MIN,
+        "submerged_brightness_max": SUBMERGED_BRIGHTNESS_MAX,
+        "submerged_texture_std_min": SUBMERGED_TEXTURE_STD_MIN,
         "white_object_fraction": WHITE_OBJECT_FRACTION,
         "white_objects_removed": white_objects_removed,
         "min_component_area_m2": MIN_COMPONENT_AREA_M2,
         "min_component_pixels": min_pixels,
         "candidate_pixels": int(filtered.sum()),
+        "exposed_rock_pixels": int(exposed.sum()),
+        "submerged_rock_pixels": int(submerged.sum()),
+        "exposed_rock_area_m2": round(
+            float(exposed.sum()) * (pixel_size_m**2), 2
+        ),
+        "submerged_rock_area_m2": round(
+            float(submerged.sum()) * (pixel_size_m**2), 2
+        ),
         "box_detected_pixels": int(box_pixels.sum()),
         "box_detected_area_m2": round(
-            float(box_pixels.sum()) * (chosen["pixel_size_m"] ** 2), 2
+            float(box_pixels.sum()) * (pixel_size_m**2), 2
         ),
         "pixel_mask_width": mask_width,
         "pixel_mask_height": mask_height,
         "kept_components": kept_components,
         "method": (
-            "Within the chart water mask, flag brown/grey/bright aerial pixels "
-            "(redness and brightness thresholds) near local texture "
-            "(5x5 luminance std), remove isolated specks and mostly white "
-            "foam/boat-like components, return the pixel-level mask for display, "
+            "Separate exposed and submerged rock from kelp: exposed rock is "
+            "low-saturation, bright mineral-coloured textured land within 10 m "
+            "of chart water; submerged rock is bright, low-saturation mineral "
+            "texture inside chart water, rejecting dark green/brown kelp. "
+            "Remove isolated specks and mostly white foam/boat-like components; "
+            "return the pixel-level mask (orange = exposed, magenta = submerged) "
             "and aggregate coverage per 10 m simulation cell."
         ),
         "limitations": [
             "colour/texture heuristic, not a trained rock classifier",
-            "may confuse foam, kelp, wharf structures, shadows, or some shallow sediment",
+            "dark kelp is rejected by mineral-colour tests, but bright foam or very shallow sediment can still be confused with submerged rock",
+            "exposed rocks are flagged only within 10 m of chart water; inland rock is not classified",
             "zoom 19 tiles fetched on demand and cached; offline fallback is lower-resolution zoom 17",
             "not a survey-grade navigation hazard layer",
         ],

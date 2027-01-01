@@ -120,15 +120,17 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
 - wet/dry geometry sampled from the LINZ Topographic hires coastline mask;
 - **aerial rock detection:** for the selected area, LINZ aerial imagery at zoom
   19 is fetched on demand and cached under `data/cache/detail-aerial/`
-  (offline fallback: local zoom 17 cache). Inside the chart water mask, a
-  colour/texture heuristic flags brown/grey/bright pixels near local texture
-  (5×5 luminance std ≥ 8, dilated 2 px) to suppress smooth sand/shallow
-  sediment, removes isolated specks by connected-component area and mostly
-  white foam/boat-like components (≥45% bright/low-saturation pixels). The
-  detector returns a **pixel-level PNG mask** (shown in the viewer at aerial
-  zoom-19 resolution, ~0.22 m/px) and also aggregates coverage per 10 m cell
-  for the simulation. Detected rock cells with >=25% coverage become dry
-  obstacles; partial coverage raises the estimated local bed by
+  (offline fallback: local zoom 17 cache). A colour/texture heuristic separates
+  **exposed rock** (low-saturation bright mineral-coloured textured land within
+  10 m of the chart waterline) from **submerged/awash rock** (bright,
+  low-saturation mineral texture inside chart water), while rejecting dark
+  green/brown underwater kelp/seaweed. It removes isolated specks by
+  connected-component area and mostly white foam/boat-like components (≥45%
+  bright/low-saturation pixels). The detector returns a **pixel-level PNG
+  mask** (orange = exposed, magenta = submerged; shown at aerial zoom-19
+  resolution, ~0.22 m/px) and aggregates coverage per 10 m cell for the
+  simulation. Detected rock cells with >=25% coverage become dry obstacles;
+  partial coverage raises the estimated local bed by
   `min(3 m, 25% depth × roughness)` and adds bottom drag. Rock rise is an
   estimate, not surveyed bathymetry;
 - **shoreline bed POC:** chart/GWRC depth (sampled on demand from the Rule
@@ -144,9 +146,11 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   structure view. Training script: `scripts/train_shoreline_dense.py`;
   checkpoint is a local gitignored artifact under `data/models/`. See
   `docs/shoreline-bathymetry.md` for model metrics, roadmap and limitations;
-- open-boundary elevation and boundary-face velocity forcing interpolated from
-  the parent harbour run (same horizontal velocity applied across layers at the
-  boundary), with a 30-minute local warm-up ending at the selected time;
+- open-boundary elevation forcing and nudged boundary-face parent velocities
+  interpolated from the parent harbour run (same horizontal velocity across
+  layers, 30 s relaxation so rock-enclosed dead-end cells cannot pump up), with
+  dry parent cells filled from the nearest wet cell and a 30-minute local
+  warm-up ending at the selected time;
 - each layer evolves with horizontal momentum/advection/viscosity, vertical
   eddy viscosity (0.005 m²/s) and bottom-layer quadratic drag over the local
   bed/roughness; continuity integrates layer transports to update the free

@@ -41,6 +41,7 @@ class LocalTideParameters:
     cfl_target: float = 0.7
     n_sigma: int = 8
     vertical_viscosity: float = 0.005
+    boundary_velocity_relax_seconds: float = 30.0
 
 
 @dataclass
