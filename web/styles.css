@@ -182,11 +182,11 @@ body {
 
 .left-stack {
   position: fixed;
-  top: 220px;
+  top: 320px;
   left: 16px;
   z-index: 20;
   width: min(320px, calc(100vw - 32px));
-  max-height: calc(100dvh - 360px);
+  max-height: calc(100dvh - 460px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -251,14 +251,10 @@ body {
   transform: translateY(-50%);
 }
 
-.depth-group {
-  position: relative;
-}
-
 .depth-control {
   position: absolute;
-  top: 50%;
-  right: calc(100% + 10px);
+  top: 16px;
+  left: 52px;
   width: 70px;
   display: flex;
   flex-direction: column;
@@ -269,7 +265,6 @@ body {
   border-radius: 16px;
   background: transparent;
   color: var(--ink);
-  transform: translateY(-50%);
 }
 
 .zoom-control {
@@ -429,6 +424,16 @@ body {
 
 .point-panel-close {
   font-size: 18px;
+}
+
+.point-panel.detail-mode #point-overview {
+  display: none;
+}
+
+.point-panel.detail-mode #detail-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .badge {
@@ -1559,7 +1564,7 @@ h3 {
   }
 
   .left-stack {
-    top: 196px;
+    top: 288px;
     right: 8px;
     left: 8px;
     width: auto;
@@ -1573,6 +1578,8 @@ h3 {
   }
 
   .depth-control {
+    top: 10px;
+    left: 46px;
     width: 66px;
     padding: 6px 6px 8px;
   }

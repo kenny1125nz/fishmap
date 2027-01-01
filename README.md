@@ -72,8 +72,10 @@ Config: `configs/runs/wellington-tide.yaml`.
   arrows (shaft plus open V arrowhead) with fixed screen-space sizing: 10 px
   minimum for weak currents and up to 36 px at 50 cm/s. Sampling density adapts
   to zoom, and arrows are hidden during zoom animation and redrawn crisply
-  afterward. On the right, an icon button expands the vertical depth slider
-  beside the always-visible vertical map zoom slider.
+  afterward. The left toolbar includes an icon button that expands the
+  vertical depth slider; the right side has an always-visible vertical map
+  zoom slider. At maximum zoom, a detail-simulation icon appears in the left
+  toolbar and opens the 10 m detail controls directly.
 
 ## Run the demo
 

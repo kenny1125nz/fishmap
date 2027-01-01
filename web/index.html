@@ -19,15 +19,28 @@
       <button type="button" id="variable-toggle" class="map-tool emoji-tool" title="Map variable" aria-label="Choose map variable" aria-haspopup="true" aria-expanded="false" aria-controls="variable-bar">
         <span id="variable-icon" aria-hidden="true">🌊</span>
       </button>
+      <button type="button" id="depth-toggle" class="map-tool depth-toggle" title="Show depth slider" aria-label="Show depth slider" aria-expanded="false" aria-controls="depth-control">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"></path>
+        </svg>
+      </button>
       <button type="button" id="vectors-toggle" class="map-tool" title="Hide current arrows" aria-label="Toggle current arrows" aria-pressed="true">
         <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 12h15M13 6l6 6-6 6"></path>
         </svg>
       </button>
+      <button type="button" id="detail-open" class="map-tool emoji-tool" title="10 m detail simulation" aria-label="Open 10 m detail simulation" aria-controls="point-panel" hidden>🔬</button>
       <button type="button" id="info-open" class="map-tool emoji-tool" title="Details & help" aria-label="Details and help" aria-haspopup="dialog" aria-expanded="false" aria-controls="info-modal">ℹ️</button>
     </div>
     <div id="species-bar" class="choice-bar species-bar" role="group" aria-label="Fish species" hidden></div>
     <div id="variable-bar" class="choice-bar variable-bar" role="group" aria-label="Map variable" hidden></div>
+    <div id="depth-control" class="depth-control" role="group" aria-label="Depth layer" hidden>
+      <span class="depth-label">Depth</span>
+      <div class="depth-slider-wrap">
+        <input id="sigma-select" class="depth-slider" type="range" min="0" max="7" step="1" value="0" orient="vertical" aria-orientation="vertical" aria-label="Depth layer">
+      </div>
+      <output id="depth-readout" class="depth-readout" for="sigma-select">1/8 · σ 0.06</output>
+    </div>
     <input type="hidden" id="species-select" value="">
     <input type="hidden" id="variable-select" value="">
   </div>
@@ -70,20 +83,6 @@
   <a id="map-attribution" class="map-attribution" href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener" title="Aerial imagery attribution — opens LINZ copyright">Aerial imagery © LINZ CC BY 4.0</a>
 
   <div class="map-rail">
-    <div class="depth-group">
-      <button type="button" id="depth-toggle" class="map-tool depth-toggle" title="Show depth slider" aria-label="Show depth slider" aria-expanded="false" aria-controls="depth-control">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"></path>
-        </svg>
-      </button>
-      <div id="depth-control" class="depth-control" role="group" aria-label="Depth layer" hidden>
-        <span class="depth-label">Depth</span>
-        <div class="depth-slider-wrap">
-          <input id="sigma-select" class="depth-slider" type="range" min="0" max="7" step="1" value="0" orient="vertical" aria-orientation="vertical" aria-label="Depth layer">
-        </div>
-        <output id="depth-readout" class="depth-readout" for="sigma-select">1/8 · σ 0.06</output>
-      </div>
-    </div>
     <div class="zoom-control" role="group" aria-label="Map zoom">
       <span class="zoom-end" aria-hidden="true">+</span>
       <div class="depth-slider-wrap zoom-slider-wrap">
@@ -110,25 +109,27 @@
       <div id="point-empty" class="muted">Click the map to inspect a cell.</div>
 
       <div id="point-content" hidden>
-        <div class="point-head">
-          <div>
-            <div class="label">Grid cell</div>
-            <div id="point-cell" class="value">—</div>
+        <div id="point-overview">
+          <div class="point-head">
+            <div>
+              <div class="label">Grid cell</div>
+              <div id="point-cell" class="value">—</div>
+            </div>
+            <div>
+              <div class="label">NZTM easting, northing</div>
+              <div id="point-xy" class="value small">—</div>
+            </div>
           </div>
-          <div>
-            <div class="label">NZTM easting, northing</div>
-            <div id="point-xy" class="value small">—</div>
+
+          <div id="point-valid" class="valid-row"></div>
+          <div id="point-stats" class="stats"></div>
+
+          <div class="profile-head">
+            <h3>Vertical profile</h3>
+            <span id="profile-caption" class="muted small"></span>
           </div>
+          <canvas id="profile-canvas" class="profile-canvas" aria-label="Vertical profile at the selected point"></canvas>
         </div>
-
-        <div id="point-valid" class="valid-row"></div>
-        <div id="point-stats" class="stats"></div>
-
-        <div class="profile-head">
-          <h3>Vertical profile</h3>
-          <span id="profile-caption" class="muted small"></span>
-        </div>
-        <canvas id="profile-canvas" class="profile-canvas" aria-label="Vertical profile at the selected point"></canvas>
 
         <div id="detail-section" class="detail-section" hidden>
           <div class="profile-head">
@@ -201,7 +202,7 @@
         </section>
         <section class="info-section">
           <h4>How to use</h4>
-          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable and current arrows. Use the ↕ button on the right to expand the depth slider, and the vertical + / − slider to change map zoom. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
+          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable, depth layer and current arrows. Zoom fully in to reveal the 🔬 detail button for the on-demand 10 m simulation, and use the vertical + / − slider on the right to change map zoom. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
           <p class="hint">Vertical profiles: σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
           <p class="hint">On-demand detail: at maximum zoom, click Select area to drag a new box on the map, then Run 10 m detail. Click any 10 m detail cell for bed confidence/source and its vertical current profile.</p>
         </section>

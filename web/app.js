@@ -807,8 +807,18 @@ function updateDetailControls() {
   const section = $("detail-section");
   if (!section) return;
   const visible = isMaxZoom();
+  const detailOpen = $("detail-open");
+  if (detailOpen) detailOpen.hidden = !visible;
   section.hidden = !visible;
   if (!visible) {
+    const pointPanel = $("point-panel");
+    if (
+      pointPanel &&
+      !pointPanel.hidden &&
+      pointPanel.classList.contains("detail-mode")
+    ) {
+      closePointPanel();
+    }
     refreshAreaPreview();
     return;
   }
@@ -1801,6 +1811,7 @@ function openInfoModal() {
   const modal = $("info-modal");
   if (!modal || !modal.hidden) return;
   closeChoiceBars();
+  closeDepthControl();
   modal.hidden = false;
   $("info-open").setAttribute("aria-expanded", "true");
   $("info-modal-close").focus();
@@ -2638,6 +2649,28 @@ function markChoiceBar(containerId, value) {
   });
 }
 
+function closeDepthControl() {
+  const control = $("depth-control");
+  const button = $("depth-toggle");
+  if (!control || !button) return;
+  control.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+  button.title = "Show depth slider";
+  button.setAttribute("aria-label", "Show depth slider");
+}
+
+function setDepthControlOpen(open) {
+  const control = $("depth-control");
+  const button = $("depth-toggle");
+  if (!control || !button) return;
+  if (open) closeChoiceBars();
+  control.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+  const label = open ? "Hide depth slider" : "Show depth slider";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+}
+
 function setChoiceBarOpen(kind, open) {
   const bar = $(`${kind}-bar`);
   const toggle = $(`${kind}-toggle`);
@@ -2645,6 +2678,7 @@ function setChoiceBarOpen(kind, open) {
   bar.hidden = !open;
   toggle.setAttribute("aria-expanded", String(open));
   if (open) {
+    closeDepthControl();
     const other = kind === "species" ? "variable" : "species";
     const otherBar = $(`${other}-bar`);
     const otherToggle = $(`${other}-toggle`);
@@ -3050,14 +3084,7 @@ function syncZoomControl() {
 
 function bindEvents() {
   $("depth-toggle").addEventListener("click", () => {
-    const control = $("depth-control");
-    const button = $("depth-toggle");
-    const open = control.hidden;
-    control.hidden = !open;
-    button.setAttribute("aria-expanded", String(open));
-    const label = open ? "Hide depth slider" : "Show depth slider";
-    button.title = label;
-    button.setAttribute("aria-label", label);
+    setDepthControlOpen($("depth-control").hidden);
   });
   $("zoom-slider").addEventListener("input", () => {
     const zoom = Number($("zoom-slider").value);
@@ -3087,7 +3114,10 @@ function bindEvents() {
     loadSlice();
   });
   document.addEventListener("pointerdown", (event) => {
-    if (!event.target.closest?.(".map-tools")) closeChoiceBars();
+    if (!event.target.closest?.(".map-tools")) {
+      closeChoiceBars();
+      closeDepthControl();
+    }
   });
   $("time-slider").addEventListener("input", () => {
     const raw = Number($("time-slider").value);
@@ -3106,6 +3136,7 @@ function bindEvents() {
   $("time-play").addEventListener("click", toggleTimePlayback);
   $("vectors-toggle").addEventListener("click", () => {
     closeChoiceBars();
+    closeDepthControl();
     state.showVectors = !state.showVectors;
     const button = $("vectors-toggle");
     button.setAttribute("aria-pressed", String(state.showVectors));
@@ -3124,7 +3155,8 @@ function bindEvents() {
   $("structure-expand").addEventListener("click", openStructureModal);
   $("illustration-expand").addEventListener("click", openIllustrationModal);
   $("illustration-image").addEventListener("click", openIllustrationModal);
-  $("point-open").addEventListener("click", openPointPanel);
+  $("point-open").addEventListener("click", () => openPointPanel(false));
+  $("detail-open").addEventListener("click", openDetailPanel);
   $("point-panel-close").addEventListener("click", closePointPanel);
   $("info-open").addEventListener("click", openInfoModal);
   $("info-modal-close").addEventListener("click", closeInfoModal);
@@ -3150,8 +3182,14 @@ function bindEvents() {
     if (event.key !== "Escape") return;
     if (!$("info-modal").hidden) closeInfoModal();
     else if (state.mediaModal) closeMediaModal();
-    else if (!$("species-bar").hidden || !$("variable-bar").hidden) closeChoiceBars();
-    else if (!$("point-panel").hidden) closePointPanel();
+    else if (
+      !$("species-bar").hidden ||
+      !$("variable-bar").hidden ||
+      !$("depth-control").hidden
+    ) {
+      closeChoiceBars();
+      closeDepthControl();
+    } else if (!$("point-panel").hidden) closePointPanel();
   });
   window.addEventListener("resize", () => {
     if (state.mediaModal === "structure") drawModalStructureIfOpen();
@@ -3166,14 +3204,21 @@ function bindEvents() {
   });
 }
 
-function openPointPanel() {
+function openPointPanel(detailMode = false) {
   const panel = $("point-panel");
   const button = $("point-open");
-  if (!panel || !panel.hidden) return;
+  if (!panel) return;
   closeChoiceBars();
-  panel.hidden = false;
-  button.hidden = true;
-  button.setAttribute("aria-expanded", "true");
+  closeDepthControl();
+  panel.classList.toggle("detail-mode", detailMode);
+  $("point-heading").textContent = detailMode
+    ? "10 m detail simulation"
+    : "Point inspection";
+  if (panel.hidden) {
+    panel.hidden = false;
+    button.hidden = true;
+    button.setAttribute("aria-expanded", "true");
+  }
   // The profile canvases have zero size while hidden; draw after layout.
   requestAnimationFrame(() => {
     drawProfile();
@@ -3183,11 +3228,25 @@ function openPointPanel() {
   });
 }
 
+function openDetailPanel() {
+  const section = $("detail-section");
+  if (!section || section.hidden) return;
+  const panel = $("point-panel");
+  if (!panel || (!panel.hidden && panel.classList.contains("detail-mode"))) {
+    closePointPanel();
+    return;
+  }
+  openPointPanel(true);
+  requestAnimationFrame(() => $("detail-select")?.focus({ preventScroll: true }));
+}
+
 function closePointPanel() {
   const panel = $("point-panel");
   const button = $("point-open");
   if (!panel || panel.hidden) return;
   panel.hidden = true;
+  panel.classList.remove("detail-mode");
+  $("point-heading").textContent = "Point inspection";
   button.hidden = false;
   button.setAttribute("aria-expanded", "false");
   button.focus();
