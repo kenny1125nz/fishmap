@@ -33,6 +33,7 @@ class LocalTideParameters:
     warmup_seconds: float = 1800.0
     gravity: float = 9.81
     drag_coefficient: float = 0.0025
+    obstacle_drag_multiplier: float = 6.0
     horizontal_viscosity: float = 2.0
     min_depth_m: float = 1.0
     include_advection: bool = True
@@ -106,6 +107,7 @@ def simulate_local_tide(
     local_x0: float,
     local_y0: float,
     target_time_index: int,
+    roughness: np.ndarray | None = None,
 ) -> LocalTideResult:
     """Integrate one small local box ending at the selected parent time.
 
@@ -179,6 +181,21 @@ def simulate_local_tide(
     h_north = np.zeros((ny + 1, nx))
     h_north[:-1, :] = h
     h_v = 0.5 * (h_south + h_north)
+
+    if roughness is not None:
+        rough = np.clip(np.asarray(roughness, dtype=np.float64), 0.0, 1.0)
+        if rough.shape != wet.shape:
+            raise ValueError("roughness must match wet/depth shape")
+        rough = np.where(wet, rough, 0.0)
+        rough_u = np.zeros((ny, nx + 1), dtype=np.float64)
+        rough_u[:, 1:nx] = 0.5 * (rough[:, :-1] + rough[:, 1:])
+        rough_v = np.zeros((ny + 1, nx), dtype=np.float64)
+        rough_v[1:ny, :] = 0.5 * (rough[:-1, :] + rough[1:, :])
+        drag_u = 1.0 + float(params.obstacle_drag_multiplier) * rough_u
+        drag_v = 1.0 + float(params.obstacle_drag_multiplier) * rough_v
+    else:
+        drag_u = 1.0
+        drag_v = 1.0
 
     g = float(params.gravity)
     inv_dx, inv_dy = 1.0 / dx, 1.0 / dy
@@ -333,8 +350,8 @@ def simulate_local_tide(
         speed_v = np.hypot(v, u_at_v)
         u_star = u + dt * (-g * deta_dx - adv_u + viscosity * lap_u)
         v_star = v + dt * (-g * deta_dy - adv_v + viscosity * lap_v)
-        u_new = u_star / (1.0 + dt * drag * speed_u / h_face_u)
-        v_new = v_star / (1.0 + dt * drag * speed_v / h_face_v)
+        u_new = u_star / (1.0 + dt * drag * drag_u * speed_u / h_face_u)
+        v_new = v_star / (1.0 + dt * drag * drag_v * speed_v / h_face_v)
         u_new *= u_active
         v_new *= v_active
         u_new[forced_u] = uf_b[forced_u]

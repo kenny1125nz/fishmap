@@ -21,6 +21,7 @@ const state = {
   detailKey: null,
   detailBounds: null,
   detailOverlay: null,
+  detailRockOverlay: null,
   detailOutline: null,
   detailArrowLayer: null,
   detailBorderRenderer: null,
@@ -818,6 +819,10 @@ function removeDetailLayers() {
     state.map.removeLayer(state.detailOverlay);
   }
   state.detailOverlay = null;
+  if (state.detailRockOverlay && state.map) {
+    state.map.removeLayer(state.detailRockOverlay);
+  }
+  state.detailRockOverlay = null;
   if (state.detailOutline && state.map) {
     state.map.removeLayer(state.detailOutline);
   }
@@ -847,11 +852,21 @@ function renderDetailPoint(i, j) {
   const depth = result.depth[index];
   const u = result.vectors?.u?.[index];
   const v = result.vectors?.v?.[index];
+  const rockFraction = result.rock_fraction?.[index] ?? 0;
+  const rockBlocked = Boolean(result.rock_blocked?.[index]);
+  const rockRough = Boolean(result.rock_rough?.[index]);
+  const cellState = rockBlocked
+    ? "Rock obstacle"
+    : !wet
+      ? "Land / dry"
+      : rockRough
+        ? "Rocky water (rough)"
+        : "Water";
   state.detailPoint = { i, j };
   $("detail-point").hidden = false;
-  $("detail-point-caption").textContent = wet
-    ? "10 m detail cell · water"
-    : "10 m detail cell · land";
+  $("detail-point-caption").textContent =
+    `10 m detail cell · ${cellState}` +
+    (rockFraction > 0 ? ` · rock ${Math.round(rockFraction * 100)}%` : "");
   $("detail-point-cell").textContent = `i ${i} · j ${j}`;
   $("detail-point-xy").textContent =
     `${Math.round(result.x0 + (i + 0.5) * result.dx).toLocaleString("en-NZ")}, ` +
@@ -864,6 +879,11 @@ function renderDetailPoint(i, j) {
     },
     { label: "Eastward current", value: formatCmS(u) },
     { label: "Northward current", value: formatCmS(v) },
+    {
+      label: "Rock cover",
+      value: `${Math.round(rockFraction * 100)}%`,
+    },
+    { label: "Cell state", value: cellState },
   ];
   const statsElement = $("detail-point-stats");
   statsElement.innerHTML = "";
@@ -903,6 +923,39 @@ function renderDetailPoint(i, j) {
   $("detail-point").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
+function buildRockCanvas(result) {
+  const rocks = result.rock_fraction;
+  if (!Array.isArray(rocks)) return null;
+  const nx = result.nx;
+  const ny = result.ny;
+  const canvas = document.createElement("canvas");
+  canvas.width = nx;
+  canvas.height = ny;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(nx, ny);
+  let any = false;
+  for (let j = 0; j < ny; j++) {
+    const imageRow = ny - 1 - j;
+    for (let i = 0; i < nx; i++) {
+      const index = j * nx + i;
+      const fraction = Number(rocks[index] || 0);
+      if (fraction <= 0.005) continue;
+      any = true;
+      const p = (imageRow * nx + i) * 4;
+      const blocked = Boolean(result.rock_blocked?.[index]);
+      image.data[p] = 219;
+      image.data[p + 1] = 39;
+      image.data[p + 2] = 119;
+      image.data[p + 3] = Math.round(
+        blocked ? 225 : Math.min(195, 55 + fraction * 320),
+      );
+    }
+  }
+  if (!any) return null;
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
 function showDetail(result, key) {
   removeDetailLayers();
   const bounds = selectionGeoBounds(result);
@@ -931,6 +984,19 @@ function showDetail(result, key) {
     interactive: false,
     className: "field-overlay detail-overlay",
   }).addTo(state.map);
+  const rockCanvas = buildRockCanvas(result);
+  if (rockCanvas) {
+    state.detailRockOverlay = L.imageOverlay(
+      rockCanvas.toDataURL("image/png"),
+      bounds,
+      {
+        pane: "detailRockPane",
+        opacity: 0.82,
+        interactive: false,
+        className: "field-overlay detail-rock-overlay",
+      },
+    ).addTo(state.map);
+  }
   state.detailOutline = L.layerGroup([
     L.rectangle(bounds, {
       renderer: state.detailBorderRenderer,
@@ -962,6 +1028,12 @@ function showDetail(result, key) {
     stats.speed_max_cm_s,
     2,
   )} cm/s`;
+  const rockSource = diag.rocks?.source ?? "";
+  const rockNote = rockSource.startsWith("unavailable")
+    ? " · rocks unavailable"
+    : (stats.rock_cells ?? 0) > 0
+      ? ` · rocks ${stats.rock_cells} (${stats.rock_blocked_cells ?? 0} blocked)`
+      : " · rocks none detected";
   setDetailStatus(
     `10 m detail${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
       stats.grid_cells ?? result.nx * result.ny
@@ -970,7 +1042,7 @@ function showDetail(result, key) {
       2,
     )} cm/s · parent ${formatNumber(stats.parent_speed_cm_s, 2)} cm/s · ${
       diag.n_steps
-    } steps`,
+    } steps${rockNote}`,
   );
   refreshAreaPreview();
   updateDetailControls();
@@ -1238,6 +1310,7 @@ function setupMap() {
     ["fieldPane", 420],
     ["arrowPane", 430],
     ["detailFieldPane", 440],
+    ["detailRockPane", 445],
     ["detailArrowPane", 450],
   ]) {
     map.createPane(name);

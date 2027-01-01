@@ -33,11 +33,14 @@ from scipy import ndimage
 from fishmap.config import REPO_ROOT
 from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
 from fishmap.pipeline.demo import DemoRun, get_demo_run
+from fishmap.query.rocks import detect_rocks
 from fishmap.query.service import InvalidQueryError, NotFoundError
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 3
+DETAIL_VERSION = 4
 MAX_DETAIL_CELLS = 900
+ROCK_BLOCK_THRESHOLD = 0.25
+ROCK_ROUGHNESS_MIN = 0.015
 DEFAULT_DEPTH_CONFIG = REPO_ROOT / "configs" / "sources" / "bathymetry-wellington-harbour.yaml"
 
 
@@ -68,6 +71,7 @@ class DetailService:
         depth_cache_dir: Path | None = None,
         depth_config_path: Path | None = DEFAULT_DEPTH_CONFIG,
         enable_depth_fetch: bool = True,
+        enable_aerial_fetch: bool = True,
     ):
         self._run = run
         self._lock = threading.Lock()
@@ -81,6 +85,7 @@ class DetailService:
             REPO_ROOT / "data" / "cache" / "detail-depth"
         )
         self._enable_depth_fetch = enable_depth_fetch
+        self._enable_aerial_fetch = enable_aerial_fetch
         self._depth_config = self._load_depth_config(depth_config_path)
 
     @staticmethod
@@ -524,6 +529,28 @@ class DetailService:
             depth0, depth_meta = self._local_depth(
                 run, gx0, gy0, nx, ny, wet0
             )
+            rock_fraction, rock_meta = detect_rocks(
+                run,
+                gx0=gx0,
+                gy0=gy0,
+                gx1=gx1,
+                gy1=gy1,
+                hires_water=self._hires_water_mask(run),
+                enable_fetch=self._enable_aerial_fetch,
+            )
+            rock_fraction = np.asarray(rock_fraction, dtype=np.float64)
+            rock_blocked = wet0 & (rock_fraction >= ROCK_BLOCK_THRESHOLD)
+            wet_for_sim = wet0 & ~rock_blocked
+            if not wet_for_sim.any():
+                raise InvalidQueryError(
+                    "All open water in the selected area was classified as rock/obstacle; try another area"
+                )
+            roughness = np.zeros_like(rock_fraction)
+            rough_mask = wet_for_sim & (rock_fraction >= ROCK_ROUGHNESS_MIN)
+            roughness[rough_mask] = np.minimum(
+                1.0,
+                np.sqrt(np.clip(rock_fraction[rough_mask] / ROCK_BLOCK_THRESHOLD, 0.0, 1.0)),
+            )
             parent_eta, parent_u, parent_v = self._parent_arrays(run)
             local_x0 = grid.x0 + gx0 * DETAIL_CELL_SIZE_M
             local_y0 = grid.y0 + gy0 * DETAIL_CELL_SIZE_M
@@ -532,7 +559,7 @@ class DetailService:
             )
             try:
                 sim = simulate_local_tide(
-                    wet=wet0,
+                    wet=wet_for_sim,
                     depth=depth0,
                     params=params,
                     parent_eta=parent_eta,
@@ -543,12 +570,20 @@ class DetailService:
                     local_x0=local_x0,
                     local_y0=local_y0,
                     target_time_index=time_index,
+                    roughness=roughness,
                 )
             except ValueError as exc:
                 raise InvalidQueryError(str(exc)) from exc
 
             wet = sim.wet
             wet_flat = wet.reshape(-1)
+            rock_flat = rock_fraction.reshape(-1)
+            rock_values = [round(float(value), 3) for value in rock_flat]
+            rock_blocked_values = [bool(value) for value in rock_blocked.reshape(-1)]
+            rock_rough_values = [
+                bool(wet_flat[index] and roughness.reshape(-1)[index] > 0.0)
+                for index in range(cell_count)
+            ]
             speed_flat = sim.speed.reshape(-1)
             u_flat = sim.u.reshape(-1)
             v_flat = sim.v.reshape(-1)
@@ -613,10 +648,25 @@ class DetailService:
                 "mask": [bool(item) for item in wet_flat],
                 "depth": values_depth,
                 "vectors": {"u": u_values, "v": v_values},
+                "rock_fraction": rock_values,
+                "rock_blocked": rock_blocked_values,
+                "rock_rough": rock_rough_values,
                 "stats": {
                     "grid_cells": cell_count,
                     "wet_cells": int(wet.sum()),
                     "dry_cells": int((~wet).sum()),
+                    "rock_cells": int(
+                        (wet0 & (rock_fraction >= 0.02)).sum()
+                    ),
+                    "rock_blocked_cells": int(rock_blocked.sum()),
+                    "rock_rough_cells": int(
+                        (wet & (roughness > 0.0)).sum()
+                    ),
+                    "rock_max_fraction": (
+                        round(float(rock_fraction[wet0].max()), 3)
+                        if wet0.any()
+                        else 0.0
+                    ),
                     "speed_min_cm_s": (
                         round(float(wet_speed.min()) * 100.0, 3)
                         if wet_speed.size
@@ -655,6 +705,9 @@ class DetailService:
                         else "parent grid mask"
                     ),
                     "depth": depth_meta,
+                    "rocks": rock_meta,
+                    "rock_block_threshold": ROCK_BLOCK_THRESHOLD,
+                    "rock_roughness_min": ROCK_ROUGHNESS_MIN,
                     "parent_forcing": (
                         "parent elevation on boundary cells + parent velocity on "
                         "boundary-adjacent faces; linear interpolation between parent "
@@ -664,6 +717,7 @@ class DetailService:
                         "one-way nested prototype: local box does not feed back to parent",
                         "tide-only barotropic physics; no wind, waves, wetting/drying or structures",
                         "depth sampled from GWRC ~10 m raster where available, parent interpolation fallback elsewhere",
+                        "rock/reef obstacles are a colour heuristic from LINZ aerial imagery; may confuse foam, kelp, boats, shadows or shallow sediment",
                         "not calibrated or validated; not for navigation",
                     ],
                 },

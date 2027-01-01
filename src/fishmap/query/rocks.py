@@ -1,0 +1,335 @@
+"""Detect likely rocks/reef obstacles in a selected detail area from LINZ aerial tiles.
+
+This is a prototype colour-heuristic detector. It looks inside the chart-derived
+water mask for anomalous brown/grey/bright pixels in high-resolution LINZ
+aerial imagery (zoom 19 by default, cached locally; offline fallback to the
+existing zoom 17 aerial cache). It is intended to catch rocks/reef patches that
+are obvious in aerial imagery but missing from public charts; it can confuse
+foam, kelp, boats, shadows and shallow sediment, so results are advisory.
+"""
+
+from __future__ import annotations
+
+import math
+import secrets
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+from fishmap.config import REPO_ROOT
+
+PRIMARY_ZOOM = 19
+FALLBACK_ZOOM = 17
+MARGIN_M = 25.0
+CELL_SIZE_M = 10.0
+
+REDNESS_THRESHOLD = -20.0
+BRIGHTNESS_THRESHOLD = 45.0
+MIN_COMPONENT_AREA_M2 = 1.0
+
+AERIAL_CACHE_ROOT = REPO_ROOT / "data" / "cache" / "detail-aerial"
+LOCAL_AERIAL_ROOT = REPO_ROOT / "data" / "raw" / "linz" / "aerial"
+
+_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def _new_standard_api_key() -> str:
+    """Client-generated LINZ Basemaps Standard Access dynamic key."""
+    timestamp_ms = int(time.time() * 1000)
+    time_part = []
+    for _ in range(10):
+        time_part.append(_CROCKFORD[timestamp_ms % 32])
+        timestamp_ms //= 32
+    random_part = "".join(secrets.choice(_CROCKFORD) for _ in range(16))
+    return ("c" + "".join(reversed(time_part)) + random_part).lower()
+
+
+def _world_px(lon: float, lat: float, zoom: int) -> tuple[float, float]:
+    n = 256.0 * (2**zoom)
+    x = (lon + 180.0) / 360.0 * n
+    y = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
+    return x, y
+
+
+def _meters_per_pixel(lat: float, zoom: int) -> float:
+    return 40075016.686 * math.cos(math.radians(lat)) / (256.0 * (2**zoom))
+
+
+def _load_tile(
+    zoom: int,
+    tx: int,
+    ty: int,
+    *,
+    cache_root: Path,
+    online: bool,
+    api_key: str | None,
+    timeout: float = 15.0,
+) -> tuple[Image.Image | None, bool]:
+    """Return (image, fetched_live)."""
+    path = cache_root / str(zoom) / str(tx) / f"{ty}.webp"
+    if path.exists() and path.stat().st_size > 12:
+        try:
+            return Image.open(path).convert("RGB"), False
+        except Exception:
+            pass
+    if not online or not api_key:
+        return None, False
+    url = (
+        "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/"
+        f"{zoom}/{tx}/{ty}.webp?api={api_key}"
+    )
+    try:
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "fishmap-hobby/0.1 (local rock detection)"}
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = response.read()
+        if len(data) <= 12:
+            return None, False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return Image.open(BytesIO(data)).convert("RGB"), True
+    except Exception:
+        return None, False
+
+
+def _stitch_crop(
+    world_bounds: tuple[float, float, float, float],
+    zoom: int,
+    margin_px: int,
+    *,
+    cache_root: Path,
+    online: bool,
+    api_key: str | None,
+) -> tuple[np.ndarray, tuple[int, int, int, int], int] | None:
+    x0, y_north, x1, y_south = world_bounds
+    crop_x0 = math.floor(x0 - margin_px)
+    crop_x1 = math.ceil(x1 + margin_px)
+    crop_y0 = math.floor(y_north - margin_px)
+    crop_y1 = math.ceil(y_south + margin_px)
+    width = crop_x1 - crop_x0
+    height = crop_y1 - crop_y0
+    if width <= 0 or height <= 0 or width * height > 12_000_000:
+        return None
+    tile_x0 = math.floor(crop_x0 / 256)
+    tile_x1 = math.floor((crop_x1 - 1) / 256)
+    tile_y0 = math.floor(crop_y0 / 256)
+    tile_y1 = math.floor((crop_y1 - 1) / 256)
+    canvas = Image.new("RGB", (width, height), (0, 0, 0))
+    tiles = [
+        (tx, ty)
+        for tx in range(tile_x0, tile_x1 + 1)
+        for ty in range(tile_y0, tile_y1 + 1)
+    ]
+
+    def load(item: tuple[int, int]):
+        tx, ty = item
+        return tx, ty, *_load_tile(
+            zoom,
+            tx,
+            ty,
+            cache_root=cache_root,
+            online=online,
+            api_key=api_key,
+        )
+
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(tiles)))) as pool:
+        results = list(pool.map(load, tiles))
+    fetched = 0
+    for tx, ty, image, live in results:
+        if image is None:
+            return None
+        if live:
+            fetched += 1
+        canvas.paste(image, (int(tx * 256 - crop_x0), int(ty * 256 - crop_y0)))
+    return np.asarray(canvas).astype(np.float32), (
+        crop_x0,
+        crop_y0,
+        crop_x1,
+        crop_y1,
+    ), fetched
+
+
+def _site_world_bounds(run, zoom: int) -> tuple[float, float, float, float]:
+    wb = run.site.wgs84_bounds
+    xw, yn = _world_px(wb["west"], wb["north"], zoom)
+    xe, ys = _world_px(wb["east"], wb["south"], zoom)
+    return xw, yn, xe, ys
+
+
+def _box_world_bounds(
+    run,
+    gx0: int,
+    gy0: int,
+    gx1: int,
+    gy1: int,
+    zoom: int,
+) -> tuple[float, float, float, float]:
+    site = run.site
+    sx0, syn, sx1, sys_ = _site_world_bounds(run, zoom)
+    total_m_x = site.nx * site.dx
+    total_m_y = site.ny * site.dy
+    local_x0 = site.x0 + gx0 * CELL_SIZE_M
+    local_x1 = site.x0 + gx1 * CELL_SIZE_M
+    local_y0 = site.y0 + gy0 * CELL_SIZE_M
+    local_y1 = site.y0 + gy1 * CELL_SIZE_M
+    fx0 = (local_x0 - site.x0) / total_m_x
+    fx1 = (local_x1 - site.x0) / total_m_x
+    fy0 = (local_y0 - site.y0) / total_m_y
+    fy1 = (local_y1 - site.y0) / total_m_y
+    x0 = sx0 + fx0 * (sx1 - sx0)
+    x1 = sx0 + fx1 * (sx1 - sx0)
+    y_south = syn + (1.0 - fy0) * (sys_ - syn)
+    y_north = syn + (1.0 - fy1) * (sys_ - syn)
+    return x0, y_north, x1, y_south
+
+
+def detect_rocks(
+    run,
+    *,
+    gx0: int,
+    gy0: int,
+    gx1: int,
+    gy1: int,
+    hires_water: np.ndarray | None,
+    enable_fetch: bool = True,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    nx = gx1 - gx0
+    ny = gy1 - gy0
+    empty = np.zeros((ny, nx), dtype=np.float32)
+    if hires_water is None:
+        return empty, {"source": "unavailable", "reason": "no high-resolution chart mask"}
+
+    site = run.site
+    lat_center = 0.5 * (site.wgs84_bounds["north"] + site.wgs84_bounds["south"])
+    attempts: list[tuple[int, bool, Path]] = []
+    if enable_fetch:
+        attempts.append((PRIMARY_ZOOM, True, AERIAL_CACHE_ROOT))
+    attempts.append((FALLBACK_ZOOM, False, LOCAL_AERIAL_ROOT))
+
+    chosen: dict[str, Any] | None = None
+    for zoom, online, cache_root in attempts:
+        mpp = _meters_per_pixel(lat_center, zoom)
+        margin_px = max(4, int(math.ceil(MARGIN_M / mpp)))
+        box_world = _box_world_bounds(run, gx0, gy0, gx1, gy1, zoom)
+        api_key = _new_standard_api_key() if online else None
+        stitched = _stitch_crop(
+            box_world,
+            zoom,
+            margin_px,
+            cache_root=cache_root,
+            online=online,
+            api_key=api_key,
+        )
+        if stitched is not None:
+            arr, crop_world, fetched = stitched
+            chosen = {
+                "zoom": zoom,
+                "online": online,
+                "cache_root": cache_root,
+                "arr": arr,
+                "crop_world": crop_world,
+                "box_world": box_world,
+                "fetched_tiles": fetched,
+                "margin_m": round(MARGIN_M, 1),
+                "pixel_size_m": round(mpp, 3),
+            }
+            break
+    if chosen is None:
+        return empty, {"source": "unavailable", "reason": "no aerial tiles available"}
+
+    zoom = int(chosen["zoom"])
+    arr = chosen["arr"]
+    crop_x0, crop_y0, crop_x1, crop_y1 = chosen["crop_world"]
+    bx0, by0, bx1, by1 = chosen["box_world"]
+    height, width = arr.shape[:2]
+    sx0, syn, sx1, sys_ = _site_world_bounds(run, zoom)
+
+    px = np.arange(width, dtype=np.float64) + crop_x0 + 0.5
+    py = np.arange(height, dtype=np.float64) + crop_y0 + 0.5
+    fx = (px - sx0) / (sx1 - sx0)
+    fy = (py - syn) / (sys_ - syn)
+    inside_x = (fx >= 0.0) & (fx < 1.0)
+    inside_y = (fy >= 0.0) & (fy < 1.0)
+    h_mask, w_mask = hires_water.shape
+    iw = np.clip((fx * w_mask).astype(np.int32), 0, w_mask - 1)
+    ih = np.clip((fy * h_mask).astype(np.int32), 0, h_mask - 1)
+    chart_water = hires_water[np.ix_(ih, iw)]
+    chart_water &= np.outer(inside_y, inside_x)
+
+    red = arr[..., 0]
+    green = arr[..., 1]
+    blue = arr[..., 2]
+    brightness = (red + green + blue) / 3.0
+    redness = red - (green + blue) / 2.0
+    candidate = (
+        chart_water
+        & (redness > REDNESS_THRESHOLD)
+        & (brightness > BRIGHTNESS_THRESHOLD)
+    )
+    min_pixels = max(6, int(round(MIN_COMPONENT_AREA_M2 / (chosen["pixel_size_m"] ** 2))))
+    labels, component_count = ndimage.label(candidate)
+    if component_count:
+        sizes = np.bincount(labels.ravel())
+        keep = sizes >= min_pixels
+        keep[0] = False
+        filtered = keep[labels]
+        kept_components = int(np.count_nonzero(keep))
+    else:
+        filtered = candidate
+        kept_components = 0
+
+    rock_fraction = np.zeros((ny, nx), dtype=np.float32)
+    span_x = bx1 - bx0
+    span_y = by1 - by0
+    for j in range(ny):
+        # Model j=0 is south, image/world y increases south.
+        y_top = by0 + (1.0 - (j + 1) / ny) * span_y
+        y_bottom = by0 + (1.0 - j / ny) * span_y
+        row0 = max(0, int(math.floor(y_top)) - crop_y0)
+        row1 = min(height, int(math.ceil(y_bottom)) - crop_y0)
+        for i in range(nx):
+            x_left = bx0 + (i / nx) * span_x
+            x_right = bx0 + ((i + 1) / nx) * span_x
+            col0 = max(0, int(math.floor(x_left)) - crop_x0)
+            col1 = min(width, int(math.ceil(x_right)) - crop_x0)
+            if row1 <= row0 or col1 <= col0:
+                continue
+            block = filtered[row0:row1, col0:col1]
+            if block.size:
+                rock_fraction[j, i] = float(block.mean())
+
+    diagnostics = {
+        "source": f"LINZ aerial z{zoom}" + ("" if chosen["online"] else " (local cache)"),
+        "zoom": zoom,
+        "fetch_zoom": PRIMARY_ZOOM if enable_fetch else None,
+        "fetched_tiles_live": int(chosen["fetched_tiles"]),
+        "margin_m": chosen["margin_m"],
+        "pixel_size_m": chosen["pixel_size_m"],
+        "redness_threshold": REDNESS_THRESHOLD,
+        "brightness_threshold": BRIGHTNESS_THRESHOLD,
+        "min_component_area_m2": MIN_COMPONENT_AREA_M2,
+        "min_component_pixels": min_pixels,
+        "candidate_pixels": int(filtered.sum()),
+        "kept_components": kept_components,
+        "method": (
+            "Within the chart water mask, flag brown/grey/bright aerial pixels "
+            "(redness > threshold and brightness > threshold), remove isolated "
+            "specks by connected-component area, then aggregate anomaly coverage "
+            "per 10 m simulation cell."
+        ),
+        "limitations": [
+            "colour heuristic, not a trained rock classifier",
+            "may confuse foam, kelp, boats, shadows, or shallow sediment",
+            "zoom 19 tiles fetched on demand and cached; offline fallback is lower-resolution zoom 17",
+            "not a survey-grade navigation hazard layer",
+        ],
+    }
+    return rock_fraction, diagnostics
