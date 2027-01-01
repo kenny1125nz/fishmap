@@ -2592,8 +2592,12 @@ function setStatus(text, isError = false) {
   status.classList.toggle("error", isError);
 }
 
+function sigmaDescriptor(index, count) {
+  return index === 0 ? "near surface" : index === count - 1 ? "near bed" : "mid-water";
+}
+
 function sigmaLabel(sigma, index, count) {
-  const descriptor = index === 0 ? "near surface" : index === count - 1 ? "near bed" : "mid-water";
+  const descriptor = sigmaDescriptor(index, count);
   return `${index + 1}/${count} · σ ${sigma.toFixed(2)} · ${descriptor}`;
 }
 
@@ -2680,9 +2684,6 @@ function updateDepthControl() {
   const label = sigmaLabel(sigma, index, count);
   slider.setAttribute("aria-valuetext", label);
   slider.title = label;
-  const readout = $("depth-readout");
-  readout.textContent = label;
-  readout.title = label;
 }
 
 function selectChoice(kind, value) {
