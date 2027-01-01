@@ -127,9 +127,6 @@ API endpoints:
 - `POST /api/runs/{run_id}/detail` with JSON
   `{"gx0": 835, "gy0": 803, "gx1": 845, "gy1": 813, "time_index": 36}`
   (global 10 m cell indices)
-- `POST /api/runs/{run_id}/detail/prefetch` with the same JSON queues the
-  same on-demand simulation in a background worker and returns
-  `{"status": "cached" | "queued"}`; only the latest queued box is kept.
 
 ### On-demand 10 m detail
 
@@ -139,14 +136,6 @@ released; drag again to replace it. The default selection is a 100 m × 100 m
 box (10 × 10 cells at 10 m) centred inside the currently selected 160 m harbour
 cell. The selection is snapped outward to the global 10 m grid and limited to
 900 cells.
-
-As the user zooms/pans over a local-scale run (not the NZ macro layer) at
-zoom 14 or closer, the viewer debounces for ~0.8 s and asks the API to
-prefetch the default 10 × 10 box around the current view centre (or a clicked
-cell) for the current forecast time. The background worker fills the same
-per-run/area/time disk cache used by the explicit 🔍 detail request, so the
-first click for that box can be served instantly. The worker only keeps the
-latest queued request, and the viewer skips duplicate keys.
 
 The local API runs a one-way nested **3D hydrostatic sigma-layer barotropic
 shallow-water box** at 10 m horizontal cells and 8 vertical layers:

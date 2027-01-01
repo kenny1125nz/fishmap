@@ -58,14 +58,6 @@ should be replaced by nests driven from Level 1 + Level 0.
 On-demand local 3D sigma-layer detail + LINZ aerial rock/foam detection +
 3D structure view, using the Level 2 fields as parent forcing.
 
-To smooth the zoom-down path from macro to detail, the viewer calls
-`POST /api/runs/{run_id}/detail/prefetch` once the active local run is at zoom
-14+ (debounced ~0.8 s after zoom/pan/time changes). It queues the current
-view-centre default 10 × 10 box at 10 m for the current time; the API
-background worker computes it into the same `data/cache/detail/` cache, so
-the interactive 🔍 request later hits cache. Only the latest queued box is
-kept and duplicate keys are skipped client-side.
-
 ## Practical notes
 
 - `src/fishmap/providers/macro.py` loads the macro NPZ and bilinearly

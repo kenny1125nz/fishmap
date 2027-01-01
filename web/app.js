@@ -44,9 +44,6 @@ const state = {
   timeRulerKey: "",
   runSwitching: false,
   runSwitchToken: 0,
-  prefetchTimer: null,
-  prefetchToken: 0,
-  prefetchedKeys: new Set(),
 };
 
 const API_BASE =
@@ -59,8 +56,6 @@ const staticUrl = (path) =>
     : path;
 const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
-const DETAIL_PREFETCH_MIN_ZOOM = 14;
-const DETAIL_PREFETCH_DEBOUNCE_MS = 800;
 const FORECAST_TIMEZONE = "Pacific/Auckland";
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
@@ -145,30 +140,6 @@ async function requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
   });
 }
 
-async function requestDetailPrefetch({
-  runId,
-  gx0,
-  gy0,
-  gx1,
-  gy1,
-  timeIndex,
-}) {
-  return fetchJSON(
-    `${API_BASE}/api/runs/${encodeURIComponent(runId)}/detail/prefetch`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        gx0,
-        gy0,
-        gx1,
-        gy1,
-        time_index: timeIndex,
-      }),
-    },
-  );
-}
-
 async function requestIllustration({
   runId,
   gx0,
@@ -232,9 +203,6 @@ function createApiSource() {
     },
     async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
       return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
-    },
-    async prefetchDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
-      return requestDetailPrefetch({ runId, gx0, gy0, gx1, gy1, timeIndex });
     },
     async generateIllustration(params) {
       return requestIllustration(params);
@@ -441,9 +409,6 @@ function createStaticSource() {
     },
     async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
       return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
-    },
-    async prefetchDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
-      return requestDetailPrefetch({ runId, gx0, gy0, gx1, gy1, timeIndex });
     },
     async generateIllustration(params) {
       return requestIllustration(params);
@@ -2415,7 +2380,6 @@ function setupMap() {
   });
   map.on("moveend zoomend", () => {
     void syncActiveRunToView();
-    scheduleDetailPrefetch();
   });
   map.on("mousedown", onAreaMouseDown);
   map.on("mousemove", onAreaMouseMove);
@@ -3397,7 +3361,6 @@ async function loadSlice() {
     updateFieldOverlay(slice);
     state.arrowLayer?.setSlice(slice);
     updateSelectedMarker();
-    scheduleDetailPrefetch();
     await loadPoint();
   } catch (error) {
     if (token !== state.sliceToken) return;
@@ -3420,71 +3383,6 @@ function updateLegend(slice) {
   $("legend-bar").title = isSpeed
     ? "Square-root colour scale: 0–50 cm/s (low basin speeds expanded, high choke speeds compressed)"
     : "";
-}
-
-function centerCellForPrefetch() {
-  const slice = state.slice;
-  if (!slice || !state.map) return null;
-  const bounds = gridGeoBounds();
-  const center = state.map.getCenter();
-  if (!bounds.contains(center)) return null;
-  const { i, j } = cellIndexAtLatLng(center, bounds, slice.nx, slice.ny);
-  if (i < 0 || i >= slice.nx || j < 0 || j >= slice.ny) return null;
-  if (slice.mask && !slice.mask[j * slice.nx + i]) return null;
-  return { i, j };
-}
-
-function prefetchDetailForCell(i, j) {
-  if (!state.run || !state.source || !state.slice || !state.map) return;
-  if (state.areaSelecting || state.detailRunning) return;
-  if (state.map.getZoom() < DETAIL_PREFETCH_MIN_ZOOM) return;
-  const siteId = state.run.site?.site_id;
-  if (!siteId || siteId === "nz-macro") return;
-  const selection = defaultAreaSelectionForCell(i, j);
-  if (selection.nx * selection.ny > MAX_DETAIL_CELLS) return;
-  const key = `${state.run.run_id}:${selection.gx0}-${selection.gx1}:${selection.gy0}-${selection.gy1}:${state.timeIndex}`;
-  if (state.prefetchedKeys.has(key)) return;
-  state.prefetchedKeys.add(key);
-  const request = state.source.prefetchDetail?.({
-    runId: state.run.run_id,
-    gx0: selection.gx0,
-    gy0: selection.gy0,
-    gx1: selection.gx1,
-    gy1: selection.gy1,
-    timeIndex: state.timeIndex,
-  });
-  Promise.resolve(request).catch(() => {
-    state.prefetchedKeys.delete(key);
-  });
-}
-
-function scheduleDetailPrefetch(cell = null) {
-  if (state.prefetchTimer) {
-    clearTimeout(state.prefetchTimer);
-    state.prefetchTimer = null;
-  }
-  if (!state.run || !state.map || !state.slice) return;
-  if (state.map.getZoom() < DETAIL_PREFETCH_MIN_ZOOM) return;
-  const token = ++state.prefetchToken;
-  const runId = state.run.run_id;
-  const timeIndex = state.timeIndex;
-  const sliceToken = state.sliceToken;
-  const targetCell = cell ? { i: cell.i, j: cell.j } : null;
-  state.prefetchTimer = setTimeout(() => {
-    state.prefetchTimer = null;
-    if (token !== state.prefetchToken) return;
-    if (
-      !state.run ||
-      state.run.run_id !== runId ||
-      state.timeIndex !== timeIndex ||
-      state.sliceToken !== sliceToken
-    ) {
-      return;
-    }
-    const target = targetCell ?? centerCellForPrefetch();
-    if (!target) return;
-    prefetchDetailForCell(target.i, target.j);
-  }, DETAIL_PREFETCH_DEBOUNCE_MS);
 }
 
 function onMapClick(event) {
@@ -3524,7 +3422,6 @@ function onMapClick(event) {
   if (changed) {
     state.areaSelection = defaultAreaSelectionForCell(i, j);
     clearDetail();
-    scheduleDetailPrefetch({ i, j });
   } else {
     updateDetailControls();
   }
