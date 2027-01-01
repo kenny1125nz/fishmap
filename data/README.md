@@ -39,3 +39,29 @@ Configuration: `configs/sources/linz-aerial-wellington-harbour.yaml`.
 
 Attribution: © LINZ CC BY 4.0; Imagery Basemap contributors. Imagery dates vary
 by tile. Not for navigation.
+
+## Chart and water mask
+
+The water mask is built from Chart NZ 4633 Wellington Harbour (LINZ Data Service
+layer 51305, the chart layer Sea Map loads) at Web Mercator zoom 14:
+
+```text
+data/raw/linz/charts/nz4633/{z}/{x}/{y}.png
+data/raw/linz/charts/nz4633/manifest.json
+data/raw/linz/charts/nz4633/ATTRIBUTION.txt
+
+data/processed/masks/
+├── wellington-harbour-water-mask.npz      # grid-aligned arrays
+├── wellington-harbour-water-mask.png      # north-up binary mask for inspection
+├── wellington-harbour-water-mask.json     # metadata / thresholds / attribution
+└── wellington-harbour-water-mask-preview.jpg
+```
+
+Build or rebuild:
+
+```bash
+python scripts/build_water_mask.py
+```
+
+Chart attribution: © LINZ CC BY 4.0. Chart data does not replace official
+nautical charts and must not be used for navigation.

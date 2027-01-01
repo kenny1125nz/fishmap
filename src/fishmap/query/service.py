@@ -103,20 +103,29 @@ class QueryService:
 
         hydro = run.hydro[time_index]
         features = run.features[time_index]
+        non_species_mask = None
+        if run.water_mask is not None:
+            non_species_mask = np.broadcast_to(
+                run.water_mask[None, :, :], hydro.u.shape
+            ).copy()
+
         if variable == "current_speed":
-            return features.speed, None
+            return features.speed, non_species_mask
         if variable == "vorticity":
-            return features.vorticity, None
+            return features.vorticity, non_species_mask
         if variable == "u":
-            return hydro.u, None
+            return hydro.u, non_species_mask
         if variable == "v":
-            return hydro.v, None
+            return hydro.v, non_species_mask
 
         assert species is not None  # guarded above
         estimate = run.presence[time_index][species.id]
+        valid_mask = estimate.valid_mask
+        if run.water_mask is not None:
+            valid_mask = valid_mask & run.water_mask[None, :, :]
         if variable == "presence":
-            return estimate.probability, estimate.valid_mask
-        return estimate.confidence, estimate.valid_mask
+            return estimate.probability, valid_mask
+        return estimate.confidence, valid_mask
 
     @staticmethod
     def _cell_index(run: DemoRun, x: float, y: float) -> tuple[int, int]:
@@ -132,6 +141,15 @@ class QueryService:
         if not valid or not np.isfinite(value):
             return None
         return round(float(value), 6)
+
+    @staticmethod
+    def _flat_values(
+        values_2d: np.ndarray, valid_2d: np.ndarray
+    ) -> list[float | None]:
+        return [
+            QueryService._value_or_none(value, bool(valid))
+            for value, valid in zip(values_2d.reshape(-1), valid_2d.reshape(-1))
+        ]
 
     # --------------------------------------------------------------- slices
     def slice(
@@ -158,12 +176,8 @@ class QueryService:
         else:
             valid_2d = valid_mask[sigma_index]
 
-        flat_values = values_2d.reshape(-1)
         flat_valid = valid_2d.reshape(-1)
-        values = [
-            self._value_or_none(value, bool(valid))
-            for value, valid in zip(flat_values, flat_valid)
-        ]
+        values = self._flat_values(values_2d, valid_2d)
         meta = VARIABLES[variable]
 
         result: dict[str, Any] = {
@@ -194,10 +208,15 @@ class QueryService:
         }
 
         if include_vectors:
-            hydro = run.hydro[time_index]
+            u_array, u_mask = self._resolve_array(run, time_index, "u", selected_species)
+            v_array, v_mask = self._resolve_array(run, time_index, "v", selected_species)
+            u_values = u_array[sigma_index]
+            v_values = v_array[sigma_index]
+            u_valid = np.isfinite(u_values) if u_mask is None else u_mask[sigma_index]
+            v_valid = np.isfinite(v_values) if v_mask is None else v_mask[sigma_index]
             result["vectors"] = {
-                "u": hydro.u[sigma_index].reshape(-1).round(6).tolist(),
-                "v": hydro.v[sigma_index].reshape(-1).round(6).tolist(),
+                "u": self._flat_values(u_values, u_valid),
+                "v": self._flat_values(v_values, v_valid),
             }
         return result
 

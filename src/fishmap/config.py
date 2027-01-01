@@ -16,6 +16,7 @@ class SiteConfigFile(BaseModel):
     scenario: ScenarioRef
     times_hours: list[int] = Field(default_factory=lambda: [0, 2, 4])
     species: list[SpeciesSpec]
+    water_mask: str | None = None
 
 
 def load_site_config(path: Path | str = DEFAULT_SITE_CONFIG) -> SiteConfigFile:

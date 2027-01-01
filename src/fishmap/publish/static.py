@@ -35,12 +35,16 @@ def _flat_rounded(array: np.ndarray, digits: int) -> list[float]:
     return [round(float(value), digits) for value in np.asarray(array).reshape(-1)]
 
 
-def _flat_nullable(array: np.ndarray, digits: int) -> list[float | None]:
+def _flat_nullable(
+    array: np.ndarray, digits: int, valid: np.ndarray | None = None
+) -> list[float | None]:
     flat = np.asarray(array).reshape(-1)
-    return [
-        None if not np.isfinite(value) else round(float(value), digits)
-        for value in flat
-    ]
+    valid_flat = None if valid is None else np.asarray(valid).reshape(-1)
+    values: list[float | None] = []
+    for index, value in enumerate(flat):
+        ok = bool(np.isfinite(value)) and (valid_flat is None or bool(valid_flat[index]))
+        values.append(round(float(value), digits) if ok else None)
+    return values
 
 
 def export_static_site(
@@ -81,18 +85,25 @@ def export_static_site(
     )
     _write_json(data_dir / "run.json", summary.model_dump(mode="json"))
 
+    water_mask = run.water_mask
     times_dir = data_dir / "times"
     for time_index, (time, hydro, presence_by_species) in enumerate(
         zip(run.times, run.hydro, run.presence)
     ):
+        if water_mask is None:
+            u_layers = [_flat_rounded(layer, 4) for layer in hydro.u]
+            v_layers = [_flat_rounded(layer, 4) for layer in hydro.v]
+        else:
+            u_layers = [_flat_nullable(layer, 4, water_mask) for layer in hydro.u]
+            v_layers = [_flat_nullable(layer, 4, water_mask) for layer in hydro.v]
         _write_json(
             times_dir / f"t{time_index}.json",
             {
                 "run_id": run.run_id,
                 "time_index": time_index,
                 "time": time.isoformat(),
-                "u": [_flat_rounded(layer, 4) for layer in hydro.u],
-                "v": [_flat_rounded(layer, 4) for layer in hydro.v],
+                "u": u_layers,
+                "v": v_layers,
             },
         )
         for species in run.species:
@@ -104,7 +115,10 @@ def export_static_site(
                     "time_index": time_index,
                     "time": time.isoformat(),
                     "species_id": species.id,
-                    "presence": [_flat_nullable(layer, 3) for layer in estimate.probability],
+                    "presence": [
+                        _flat_nullable(layer, 3, water_mask)
+                        for layer in estimate.probability
+                    ],
                     "confidence": [_flat_rounded(layer, 3) for layer in estimate.confidence],
                 },
             )

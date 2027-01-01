@@ -136,10 +136,19 @@ function createStaticSource() {
       if (variable === "current_speed") {
         const u = hydro.u[sigmaIndex];
         const v = hydro.v[sigmaIndex];
-        values = u.map(
-          (component, index) => Math.round(Math.hypot(component, v[index]) * 1e4) / 1e4,
-        );
-        mask = new Array(values.length).fill(true);
+        values = u.map((component, index) => {
+          const vComponent = v[index];
+          if (
+            component === null ||
+            component === undefined ||
+            vComponent === null ||
+            vComponent === undefined
+          ) {
+            return null;
+          }
+          return Math.round(Math.hypot(component, vComponent) * 1e4) / 1e4;
+        });
+        mask = values.map((value) => value !== null);
       } else if (variable === "presence" || variable === "confidence") {
         if (!species) throw new Error(`species is required for variable '${variable}'`);
         selectedSpecies = findSpecies(run, species);
@@ -206,7 +215,11 @@ function createStaticSource() {
         const presence = speciesBundle.presence[sigmaIndex][index];
         profiles.u.push(u);
         profiles.v.push(v);
-        profiles.current_speed.push(Math.round(Math.hypot(u, v) * 1e4) / 1e4);
+        profiles.current_speed.push(
+          u === null || v === null
+            ? null
+            : Math.round(Math.hypot(u, v) * 1e4) / 1e4,
+        );
         profiles.presence.push(presence);
         profiles.confidence.push(
           presence === null ? null : speciesBundle.confidence[sigmaIndex][index],
@@ -345,7 +358,7 @@ function gridProjectionFrame(slice, bounds) {
 function cellLatLng(frame, i, j) {
   const px = frame.nw.x + ((i + 0.5) / frame.nx) * (frame.se.x - frame.nw.x);
   const py = frame.se.y + ((j + 0.5) / frame.ny) * (frame.nw.y - frame.se.y);
-  return state.map.unproject(L.point(px, py));
+  return L.CRS.EPSG3857.unproject(L.point(px, py));
 }
 
 function buildFieldCanvas(slice) {
@@ -445,7 +458,10 @@ const ArrowLayer = window.L
         const stride = Math.max(6, Math.round(Math.min(nx, ny) / 10));
         let maxSpeed = 0;
         for (let k = 0; k < vectors.u.length; k++) {
-          maxSpeed = Math.max(maxSpeed, Math.hypot(vectors.u[k], vectors.v[k]));
+          const u = vectors.u[k];
+          const v = vectors.v[k];
+          if (u === null || u === undefined || v === null || v === undefined) continue;
+          maxSpeed = Math.max(maxSpeed, Math.hypot(u, v));
         }
         if (maxSpeed < 1e-9) return;
 

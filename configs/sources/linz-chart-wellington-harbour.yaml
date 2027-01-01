@@ -1,0 +1,34 @@
+area_id: wellington-harbour
+site_config: configs/sites/wellington-harbour-demo.yaml
+
+source:
+  name: LINZ Data Service via Koordinates (Sea Map chart layer)
+  chart: Chart NZ 4633 Wellington Harbour
+  layer_id: 51305
+  scale: 25000
+  tile_matrix: EPSG:3857
+  zoom: 14
+  format: png
+  url_template: "https://tiles-cdn.koordinates.com/services;key=596660e0d02e4dce93c6799002330e1f/tiles/v4/layer=51305/EPSG:3857/{z}/{x}/{y}.png"
+  license: CC BY 4.0
+  attribution: "© LINZ CC BY 4.0"
+  attribution_urls:
+    - https://www.linz.govt.nz/linz-copyright
+    - https://data.linz.govt.nz/layer/51305-chart-nz-4633-wellington-harbour/
+  warning: "Chart data does not replace official nautical charts and must not be used for navigation."
+
+chart_output_dir: data/raw/linz/charts/nz4633
+mask_output_dir: data/processed/masks
+mask_name: wellington-harbour-water-mask
+
+download:
+  requests_per_second: 8
+  concurrency: 6
+  timeout_seconds: 30
+  max_attempts: 4
+
+classify:
+  # A grid cell is water when enough of the cell is covered by chart data and
+  # the majority of covered pixels are water (tinted water or white deep water).
+  min_valid_fraction: 0.25
+  min_water_share: 0.5

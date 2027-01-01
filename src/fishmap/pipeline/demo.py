@@ -7,11 +7,14 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
+
 from fishmap.config import DEFAULT_SITE_CONFIG, load_site_config
 from fishmap.contracts import GridSpec, ScenarioRef, SpeciesSpec
 from fishmap.features import FeatureState, derive_features
 from fishmap.fish.demo import PresenceEstimate, demo_presence
 from fishmap.hydro.synthetic import HydroState, synthetic_hydro
+from fishmap.masks import load_water_mask
 
 DEMO_DISCLAIMER = (
     "Synthetic demo data only. Not real bathymetry, forecasts, navigation "
@@ -29,6 +32,7 @@ class DemoRun:
     hydro: tuple[HydroState, ...]
     features: tuple[FeatureState, ...]
     presence: tuple[dict[str, PresenceEstimate], ...]
+    water_mask: np.ndarray | None = None
     disclaimer: str = DEMO_DISCLAIMER
 
 
@@ -48,6 +52,7 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
     times = [
         config.scenario.run_time + timedelta(hours=hours) for hours in config.times_hours
     ]
+    water_mask = load_water_mask(config.water_mask, grid)
     return DemoRun(
         run_id="demo-synthetic-001",
         site=grid,
@@ -57,6 +62,7 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
         hydro=hydro,
         features=features,
         presence=presence,
+        water_mask=water_mask,
     )
 
 
