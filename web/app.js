@@ -651,6 +651,7 @@ async function loadHiresMask(source, runId) {
   if (!url) return null;
   try {
     const image = new Image();
+    image.crossOrigin = "anonymous";
     image.src = url;
     await image.decode();
     return image.naturalWidth > 0 ? image : null;
