@@ -19,11 +19,11 @@ const UI_VARIABLES = ["current_speed", "presence", "depth"];
 
 const PALETTES = {
   current_speed: [
-    [11, 29, 58],
-    [29, 78, 137],
-    [42, 157, 143],
-    [233, 196, 106],
-    [244, 162, 97],
+    [232, 243, 248],
+    [154, 206, 227],
+    [61, 145, 196],
+    [240, 185, 90],
+    [214, 96, 46],
   ],
   presence: [
     [247, 252, 240],
@@ -527,15 +527,24 @@ const ArrowLayer = window.L
         const slice = this._slice;
         if (!slice?.vectors || !$("vectors-toggle").checked) return;
         const { nx, ny, vectors } = slice;
-        const stride = Math.max(6, Math.round(Math.min(nx, ny) / 10));
-        let maxSpeed = 0;
-        for (let k = 0; k < vectors.u.length; k++) {
-          const u = vectors.u[k];
-          const v = vectors.v[k];
-          if (u === null || u === undefined || v === null || v === undefined) continue;
-          maxSpeed = Math.max(maxSpeed, Math.hypot(u, v));
+        const stride = Math.max(5, Math.round(Math.min(nx, ny) / 14));
+        const sampledSpeeds = [];
+        for (let j = Math.floor(stride / 2); j < ny; j += stride) {
+          for (let i = Math.floor(stride / 2); i < nx; i += stride) {
+            const index = j * nx + i;
+            const u = vectors.u[index];
+            const v = vectors.v[index];
+            if (u === null || u === undefined || v === null || v === undefined) continue;
+            sampledSpeeds.push(Math.hypot(u, v));
+          }
         }
-        if (maxSpeed < 1e-9) return;
+        if (!sampledSpeeds.length) return;
+        sampledSpeeds.sort((a, b) => a - b);
+        const p90 = sampledSpeeds[Math.floor(sampledSpeeds.length * 0.9)] || 0;
+        // Scale arrows to the 90th percentile so basin currents remain visible;
+        // stronger choke currents are capped at the same maximum arrow length.
+        const speedRef = Math.max(0.03, p90);
+        if (speedRef < 1e-9) return;
 
         const bounds = gridGeoBounds();
         const frame = gridProjectionFrame(slice, bounds);
@@ -550,7 +559,7 @@ const ArrowLayer = window.L
           Math.hypot(p1.x - p0.x, p1.y - p0.y),
           Math.hypot(p2.x - p0.x, p2.y - p0.y),
         );
-        const arrowScale = (0.72 * stride * cellPx) / maxSpeed;
+        const maxArrowLength = 0.72 * stride * cellPx;
 
         ctx.save();
         ctx.lineCap = "round";
@@ -567,11 +576,15 @@ const ArrowLayer = window.L
             const v = vectors.v[index];
             if (u === null || v === null) continue;
             const speed = Math.hypot(u, v);
-            if (speed < 0.02) continue;
+            if (speed < 0.005) continue;
 
             const p = cellPoint(i, j);
-            const dx = u * arrowScale;
-            const dy = -v * arrowScale;
+            const length = Math.max(
+              5,
+              Math.min(maxArrowLength, (speed / speedRef) * maxArrowLength),
+            );
+            const dx = (u / speed) * length;
+            const dy = -(v / speed) * length;
             const x0 = p.x - dx / 2;
             const y0 = p.y - dy / 2;
             const x1 = p.x + dx / 2;
@@ -682,6 +695,9 @@ function populateControls() {
     $("time-select"),
     run.times.map((iso, index) => ({ value: String(index), label: formatTime(iso) })),
   );
+  // Start on a stronger flood phase rather than a slack-water frame.
+  const defaultTimeIndex = Math.min(1, Math.max(0, run.times.length - 1));
+  $("time-select").value = String(defaultTimeIndex);
   const variables = UI_VARIABLES.map((id) => variableMeta(id)).filter(Boolean);
   fillSelect(
     $("variable-select"),
@@ -781,6 +797,10 @@ async function loadSlice() {
     if (token !== state.sliceToken) return;
 
     state.slice = slice;
+    if (slice.variable === "current_speed") {
+      slice.value_range = adaptiveSpeedRange(slice);
+      slice.saturated_scale = true;
+    }
     updateLegend(slice);
     if (!state.selected) {
       state.selected = { i: Math.floor(slice.nx / 2), j: Math.floor(slice.ny / 2) };
@@ -801,12 +821,30 @@ async function loadSlice() {
   }
 }
 
+function adaptiveSpeedRange(slice) {
+  // Basin currents are much weaker than the entrance choke. Use the 80th
+  // percentile of the current slice (floored at 0.06 m/s) so the harbour
+  // interior is visible while the choke saturates high (legend shows ≥ max).
+  const values = [];
+  for (let index = 0; index < slice.values.length; index++) {
+    const value = slice.values[index];
+    if (value !== null && value !== undefined && slice.mask[index]) values.push(value);
+  }
+  if (!values.length) return [0, 0.5];
+  values.sort((a, b) => a - b);
+  const p80 = values[Math.min(values.length - 1, Math.floor(values.length * 0.8))];
+  const upper = Math.max(0.06, Math.min(0.5, Math.ceil(p80 * 20) / 20));
+  return [0, upper];
+}
+
 function updateLegend(slice) {
   const speciesSuffix = slice.species ? ` — ${slice.species.label}` : "";
   $("legend-label").textContent = `${slice.label}${speciesSuffix}`;
   $("legend-unit").textContent = `(${slice.unit})`;
   $("legend-min").textContent = formatAxisValue(slice.value_range[0]);
-  $("legend-max").textContent = formatAxisValue(slice.value_range[1]);
+  $("legend-max").textContent = slice.saturated_scale
+    ? `≥${formatAxisValue(slice.value_range[1])}`
+    : formatAxisValue(slice.value_range[1]);
   $("legend-bar").style.background = legendGradient(slice.variable);
 }
 
