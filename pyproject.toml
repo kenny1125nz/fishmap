@@ -22,6 +22,7 @@ dev = [
     "httpx>=0.27",
     "mapbox-vector-tile>=2",
     "pytest>=8",
+    "shapely>=2",
 ]
 ml = [
     "accelerate>=0.30",

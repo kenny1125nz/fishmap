@@ -24,6 +24,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import numpy as np
+from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from fishmap.config import REPO_ROOT
@@ -42,7 +43,7 @@ from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 6
+NEST2D_VERSION = 7
 NEST_CELLS = 48
 NEST_TIMEZONE = "Pacific/Auckland"
 
@@ -102,8 +103,10 @@ class Nest2DService:
         self._lock = threading.RLock()
         self._times: list[datetime] | None = None
         self._macro_cache: dict[str, Any] | None = None
-        self._sources: list[tuple[GridSpec, np.ndarray | None, np.ndarray | None]] | None = None
+        self._sources: list[dict[str, Any]] | None = None
         self._species: list[SpeciesSpec] | None = None
+        self._ne_polygons: list[Any] | None = None
+        self._geometry_cache: OrderedDict[str, tuple[np.ndarray, np.ndarray]] = OrderedDict()
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -153,17 +156,169 @@ class Nest2DService:
             self._times = [start + timedelta(hours=index) for index in range(169)]
         return self._times
 
-    def _static_sources(self) -> list[tuple[GridSpec, np.ndarray | None, np.ndarray | None]]:
+    def _static_sources(self) -> list[dict[str, Any]]:
         if self._sources is not None:
             return self._sources
-        sources: list[tuple[GridSpec, np.ndarray | None, np.ndarray | None]] = []
+        sources: list[dict[str, Any]] = []
         for run in get_available_runs():
+            if run.site.site_id == "nz-macro":
+                continue
             if run.water_mask is None and run.depth is None:
                 continue
-            sources.append((run.site, run.water_mask, run.depth))
-        sources.sort(key=lambda item: item[0].dx)
+            hires_water = None
+            hires_integral = None
+            hires_path = run.water_mask_hires_path
+            if hires_path is not None and hires_path.exists():
+                try:
+                    image = Image.open(hires_path).convert("L")
+                    hires_water = np.asarray(image) > 127  # north-up
+                    integral = np.pad(
+                        hires_water.astype(np.int64).cumsum(axis=0).cumsum(axis=1),
+                        ((1, 0), (1, 0)),
+                        mode="constant",
+                    )
+                    hires_integral = integral
+                except Exception:
+                    hires_water = None
+                    hires_integral = None
+            sources.append(
+                {
+                    "grid": run.site,
+                    "wet": run.water_mask,
+                    "depth": run.depth,
+                    "hires_water": hires_water,
+                    "hires_integral": hires_integral,
+                }
+            )
+        sources.sort(key=lambda item: item["grid"].dx)
         self._sources = sources
         return sources
+
+    def _ne_land_polygons(self) -> list[list[list[tuple[float, float]]]]:
+        if self._ne_polygons is not None:
+            return self._ne_polygons
+        path = REPO_ROOT / "data" / "raw" / "coastline" / "ne_10m_land_nz.geojson"
+        polygons: list[list[list[tuple[float, float]]]] = []
+        if path.exists():
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                for feature in payload.get("features", []):
+                    geometry = feature.get("geometry", {})
+                    gtype = geometry.get("type")
+                    coords = geometry.get("coordinates", [])
+                    if gtype == "Polygon":
+                        polys = [coords]
+                    elif gtype == "MultiPolygon":
+                        polys = coords
+                    else:
+                        continue
+                    for rings in polys:
+                        if not rings:
+                            continue
+                        converted = []
+                        for ring in rings:
+                            converted.append(
+                                [(float(lon), float(lat)) for lon, lat in ring]
+                            )
+                        polygons.append(converted)
+            except Exception:
+                polygons = []
+        self._ne_polygons = polygons
+        return polygons
+
+    def _render_global_land(
+        self,
+        grid: GridSpec,
+        width: int,
+        height: int,
+    ) -> np.ndarray:
+        """Rasterize Natural Earth NZ land polygons in grid NZTM pixels (north-up)."""
+        image = Image.new("L", (width, height), 0)
+        polygons = self._ne_land_polygons()
+        if not polygons:
+            return np.zeros((height, width), dtype=bool)
+        x_min, y_min, x_max, y_max = grid.bounds
+        draw = ImageDraw.Draw(image)
+
+        def to_px(lon: float, lat: float) -> tuple[float, float]:
+            x, y = wgs84_to_nztm2000(lat, lon)
+            px = (x - x_min) / max(x_max - x_min, 1e-9) * width
+            py = (y_max - y) / max(y_max - y_min, 1e-9) * height
+            return px, py
+
+        for rings in polygons:
+            if not rings:
+                continue
+            exterior = [to_px(lon, lat) for lon, lat in rings[0]]
+            if len(exterior) >= 3:
+                draw.polygon(exterior, fill=255)
+            for hole in rings[1:]:
+                hole_px = [to_px(lon, lat) for lon, lat in hole]
+                if len(hole_px) >= 3:
+                    draw.polygon(hole_px, fill=0)
+        return np.asarray(image) > 127
+
+    def _global_wet_mask(self, grid: GridSpec, width: int = 512, height: int = 512) -> np.ndarray:
+        land_img = self._render_global_land(grid, width, height)
+        x_min, y_min, x_max, y_max = grid.bounds
+        offsets = (-0.3, 0.0, 0.3) if grid.dx >= 500.0 else (0.0,)
+        wet = np.zeros((grid.ny, grid.nx), dtype=bool)
+        H, W = land_img.shape
+        for j in range(grid.ny):
+            y_center = grid.y0 + (j + 0.5) * grid.dy
+            for i in range(grid.nx):
+                x_center = grid.x0 + (i + 0.5) * grid.dx
+                water_hits = 0
+                total = 0
+                for oy in offsets:
+                    y = y_center + oy * grid.dy
+                    for ox in offsets:
+                        x = x_center + ox * grid.dx
+                        px = int(np.clip((x - x_min) / max(x_max - x_min, 1e-9) * W, 0, W - 1))
+                        py = int(np.clip((y_max - y) / max(y_max - y_min, 1e-9) * H, 0, H - 1))
+                        if not land_img[py, px]:
+                            water_hits += 1
+                        total += 1
+                wet[j, i] = water_hits / max(total, 1) >= 0.5
+        return wet
+
+    @staticmethod
+    def _hires_water_fraction(
+        source: dict[str, Any],
+        x0: float,
+        x1: float,
+        y0: float,
+        y1: float,
+    ) -> float | None:
+        hires = source.get("hires_water")
+        integral = source.get("hires_integral")
+        if hires is None or integral is None:
+            return None
+        src_grid = source["grid"]
+        sx0, sy0, sx1, sy1 = src_grid.bounds
+        # Require the full child cell footprint to be inside this source.
+        if x0 < sx0 or x1 > sx1 or y0 < sy0 or y1 > sy1:
+            return None
+        height, width = hires.shape
+        c0 = (x0 - sx0) / (sx1 - sx0) * width
+        c1 = (x1 - sx0) / (sx1 - sx0) * width
+        # Image rows are north-up: y=sy1 -> row 0.
+        r0 = (sy1 - y1) / (sy1 - sy0) * height
+        r1 = (sy1 - y0) / (sy1 - sy0) * height
+        ia0 = max(0, min(width, int(math.floor(c0 + 1e-9))))
+        ia1 = max(ia0 + 1, min(width, int(math.ceil(c1 - 1e-9))))
+        ja0 = max(0, min(height, int(math.floor(r0 + 1e-9))))
+        ja1 = max(ja0 + 1, min(height, int(math.ceil(r1 - 1e-9))))
+        total = (ia1 - ia0) * (ja1 - ja0)
+        if total <= 0:
+            return None
+        s = (
+            int(integral[ja1, ia1])
+            - int(integral[ja0, ia1])
+            - int(integral[ja1, ia0])
+            + int(integral[ja0, ia0])
+        )
+        return s / total
 
     @staticmethod
     def _grid_key(grid: GridSpec) -> str:
@@ -495,59 +650,99 @@ class Nest2DService:
         grid: GridSpec,
         parent_frame: NestFrame | None,
     ) -> tuple[np.ndarray, np.ndarray]:
+        key = self._grid_key(grid)
+        with self._lock:
+            cached = self._geometry_cache.get(key)
+            if cached is not None:
+                self._geometry_cache.move_to_end(key)
+                return cached[0].copy(), cached[1].copy()
         wet = np.zeros((grid.ny, grid.nx), dtype=bool)
         depth = np.full((grid.ny, grid.nx), np.nan, dtype=np.float64)
         sources = self._static_sources()
+        global_wet = self._global_wet_mask(grid)
         parent_grid = parent_frame.grid if parent_frame is not None else None
         for j in range(grid.ny):
-            y = grid.y0 + (j + 0.5) * grid.dy
+            y0 = grid.y0 + j * grid.dy
+            y1 = y0 + grid.dy
+            y = y0 + 0.5 * grid.dy
             for i in range(grid.nx):
-                x = grid.x0 + (i + 0.5) * grid.dx
-                chosen = False
-                for src_grid, src_wet, src_depth in sources:
-                    bx0, by0, bx1, by1 = src_grid.bounds
-                    if not (bx0 <= x < bx1 and by0 <= y < by1):
-                        continue
-                    si = int((x - src_grid.x0) / src_grid.dx)
-                    sj = int((y - src_grid.y0) / src_grid.dy)
-                    if not (0 <= si < src_grid.nx and 0 <= sj < src_grid.ny):
-                        continue
-                    cell_wet = bool(src_wet[sj, si]) if src_wet is not None else True
-                    if cell_wet:
-                        depth_value = (
-                            float(src_depth[sj, si]) if src_depth is not None else float("nan")
-                        )
-                        if np.isfinite(depth_value) and depth_value > 0.0:
-                            wet[j, i] = True
-                            depth[j, i] = depth_value
-                            chosen = True
-                            break
-                        # Wet cell but missing depth: keep looking for a source
-                        # with depth, otherwise fall back to parent below.
-                        wet[j, i] = True
-                        continue
-                    # Finest authoritative source says land.
+                x0 = grid.x0 + i * grid.dx
+                x1 = x0 + grid.dx
+                x = x0 + 0.5 * grid.dx
+                cell_wet: bool | None = None
+                cell_depth = float("nan")
+                # 1) Finest static local source whose bounds fully contain this
+                # cell and which has a high-resolution LINZ coastline mask.
+                for source in sources:
+                    frac = self._hires_water_fraction(source, x0, x1, y0, y1)
+                    if frac is not None:
+                        cell_wet = frac >= 0.5
+                        if cell_wet:
+                            src_grid = source["grid"]
+                            si = int((x - src_grid.x0) / src_grid.dx)
+                            sj = int((y - src_grid.y0) / src_grid.dy)
+                            si = max(0, min(src_grid.nx - 1, si))
+                            sj = max(0, min(src_grid.ny - 1, sj))
+                            if source["depth"] is not None:
+                                cell_depth = float(source["depth"][sj, si])
+                        break
+                # 2) Coarse static mask only when no hires source covers the cell.
+                if cell_wet is None:
+                    for source in sources:
+                        sg = source["grid"]
+                        bx0, by0, bx1, by1 = sg.bounds
+                        if not (bx0 <= x0 and x1 <= bx1 and by0 <= y0 and y1 <= by1):
+                            continue
+                        if source["wet"] is None:
+                            continue
+                        si = int((x - sg.x0) / sg.dx)
+                        sj = int((y - sg.y0) / sg.dy)
+                        si = max(0, min(sg.nx - 1, si))
+                        sj = max(0, min(sg.ny - 1, sj))
+                        cell_wet = bool(source["wet"][sj, si])
+                        if cell_wet and source["depth"] is not None:
+                            cell_depth = float(source["depth"][sj, si])
+                        break
+                # 3) Global Natural Earth NZ coastline fallback.
+                if cell_wet is None:
+                    cell_wet = bool(global_wet[j, i])
+                if cell_wet:
+                    if not (np.isfinite(cell_depth) and cell_depth > 0.0):
+                        # Try any finer static depth source covering the centre.
+                        for source in sources:
+                            sg = source["grid"]
+                            if source["depth"] is None:
+                                continue
+                            bx0, by0, bx1, by1 = sg.bounds
+                            if not (bx0 <= x < bx1 and by0 <= y < by1):
+                                continue
+                            si = max(0, min(sg.nx - 1, int((x - sg.x0) / sg.dx)))
+                            sj = max(0, min(sg.ny - 1, int((y - sg.y0) / sg.dy)))
+                            val = float(source["depth"][sj, si])
+                            if np.isfinite(val) and val > 0.0:
+                                cell_depth = val
+                                break
+                    if not (np.isfinite(cell_depth) and cell_depth > 0.0) and parent_frame is not None and parent_grid is not None:
+                        px0, py0, px1, py1 = parent_grid.bounds
+                        if px0 <= x < px1 and py0 <= y < py1:
+                            pi = max(0, min(parent_grid.nx - 1, int((x - parent_grid.x0) / parent_grid.dx)))
+                            pj = max(0, min(parent_grid.ny - 1, int((y - parent_grid.y0) / parent_grid.dy)))
+                            p_depth = float(parent_frame.depth[pj, pi])
+                            if np.isfinite(p_depth) and p_depth > 0.0:
+                                cell_depth = p_depth
+                    if not (np.isfinite(cell_depth) and cell_depth > 0.0):
+                        cell_depth = 20.0
+                    wet[j, i] = True
+                    depth[j, i] = cell_depth
+                else:
                     wet[j, i] = False
                     depth[j, i] = 0.0
-                    chosen = True
-                    break
-                if chosen:
-                    continue
-                if parent_frame is not None and parent_grid is not None:
-                    if parent_grid.x0 <= x < parent_grid.x0 + parent_grid.nx * parent_grid.dx and parent_grid.y0 <= y < parent_grid.y0 + parent_grid.ny * parent_grid.dy:
-                        pi = int((x - parent_grid.x0) / parent_grid.dx)
-                        pj = int((y - parent_grid.y0) / parent_grid.dy)
-                        pi = max(0, min(parent_grid.nx - 1, pi))
-                        pj = max(0, min(parent_grid.ny - 1, pj))
-                        if parent_frame.wet[pj, pi]:
-                            wet[j, i] = True
-                            p_depth = float(parent_frame.depth[pj, pi])
-                            depth[j, i] = p_depth if np.isfinite(p_depth) and p_depth > 0 else 5.0
-                        else:
-                            wet[j, i] = False
-                            depth[j, i] = 0.0
-        wet = wet & np.isfinite(depth) & (depth > 0.0)
         depth = np.where(wet, np.maximum(depth, 1.0), 0.0)
+        with self._lock:
+            self._geometry_cache[key] = (wet.copy(), depth.copy())
+            self._geometry_cache.move_to_end(key)
+            while len(self._geometry_cache) > 48:
+                self._geometry_cache.popitem(last=False)
         return wet, depth
 
     @staticmethod
@@ -686,6 +881,51 @@ class Nest2DService:
             )
             self._store_frame(frame, target_time)
             return frame
+
+    def water_mask_png(self, run_id: str) -> Path:
+        """Return a cached high-resolution water mask PNG for a dynamic grid."""
+        grid, _level, _meta = self._grid_from_run_id(run_id)
+        path = (
+            self._cache_dir
+            / f"v{NEST2D_VERSION}"
+            / "masks"
+            / f"{self._grid_key(grid)}.png"
+        )
+        if path.exists():
+            return path
+        size = 1024
+        land = self._render_global_land(grid, size, size)
+        water = ~land
+        x_min, y_min, x_max, y_max = grid.bounds
+        cols_x = x_min + (np.arange(size) + 0.5) / size * (x_max - x_min)
+        rows_y = y_max - (np.arange(size) + 0.5) / size * (y_max - y_min)
+        for source in reversed(self._static_sources()):
+            hires = source.get("hires_water")
+            if hires is None:
+                continue
+            sg = source["grid"]
+            sx0, sy0, sx1, sy1 = sg.bounds
+            ix = np.where((cols_x >= sx0) & (cols_x < sx1))[0]
+            iy = np.where((rows_y >= sy0) & (rows_y < sy1))[0]
+            if len(ix) == 0 or len(iy) == 0:
+                continue
+            src_h, src_w = hires.shape
+            scols = np.clip(
+                ((cols_x[ix] - sx0) / max(sx1 - sx0, 1e-9) * src_w).astype(int),
+                0,
+                src_w - 1,
+            )
+            srows = np.clip(
+                ((sy1 - rows_y[iy]) / max(sy1 - sy0, 1e-9) * src_h).astype(int),
+                0,
+                src_h - 1,
+            )
+            water[np.ix_(iy, ix)] = hires[np.ix_(srows, scols)]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp.png")
+        Image.fromarray((water * 255).astype(np.uint8), mode="L").save(tmp)
+        tmp.replace(path)
+        return path
 
     # ------------------------------------------------------------- run summary
     def _summary(

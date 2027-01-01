@@ -200,6 +200,16 @@ def post_nest_resolve(request: NestResolveRequest) -> dict[str, Any]:
         raise
 
 
+@app.get("/api/nests/{run_id}/water-mask-hires")
+def get_nest_water_mask_hires(run_id: str) -> FileResponse:
+    try:
+        path = nest2d_service.water_mask_png(run_id)
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+    return FileResponse(path, media_type="image/png", filename="water-mask-hires.png")
+
+
 @app.get("/api/nests/{run_id}/slice")
 def get_nest_slice(
     run_id: str,

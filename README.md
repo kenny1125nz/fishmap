@@ -140,7 +140,11 @@ API endpoints:
 - `POST /api/nests/resolve` with `{"lat": -41.29, "lon": 174.78, "zoom": 10}`
   resolves an on-demand nested 2D grid for the current view; then
   `GET /api/nests/{run_id}/slice`, `/point`, and `/profile` serve it like a
-  regular run. Results cache frame-by-frame under `data/cache/nest2d/`.
+  regular run, and `GET /api/nests/{run_id}/water-mask-hires` returns the
+  high-resolution coastline-clipped overlay mask. Results cache frame-by-frame
+  under `data/cache/nest2d/`. Coastline masking uses LINZ Topographic hires
+  masks inside configured sites and a Natural Earth 1:10m NZ land fallback
+  (`scripts/fetch_nz_coastline.py`, public domain) elsewhere.
 
 ### On-demand 10 m detail
 

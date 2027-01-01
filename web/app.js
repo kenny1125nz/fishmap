@@ -230,7 +230,9 @@ function createApiSource() {
       return fetchJSON("/api/runs");
     },
     getHiresMaskUrl(runId) {
-      if (isDynamicNestRun(runId)) return null;
+      if (isDynamicNestRun(runId)) {
+        return `/api/nests/${encodeURIComponent(runId)}/water-mask-hires`;
+      }
       return `/api/runs/${encodeURIComponent(runId)}/water-mask-hires`;
     },
     async resolveNest({ lat, lon, zoom }) {
@@ -332,7 +334,9 @@ function createStaticSource() {
       return Array.isArray(runs) && runs.length ? runs : [await fetchRun()];
     },
     getHiresMaskUrl(runId) {
-      if (isDynamicNestRun(runId)) return null;
+      if (isDynamicNestRun(runId)) {
+        return `${API_BASE}/api/nests/${encodeURIComponent(runId)}/water-mask-hires`;
+      }
       return staticUrl(`${activePath}/water-mask-hires.png`);
     },
     async resolveNest({ lat, lon, zoom }) {

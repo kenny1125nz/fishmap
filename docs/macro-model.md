@@ -69,10 +69,17 @@ dynamic 2D grids centred on the current view and caches each frame on disk:
   bends flow around headlands and along bays rather than letting a uniform
   offshore vector point straight through the coast. A 5 m effective depth
   floor and 1–5 m shallow taper suppress unresolved surf-zone artifacts.
-- Geometry/depth are sampled from the finest static site source covering each
-  cell (Makara 100 m, Harbour 160 m, Coast 500 m, otherwise macro). This is
-  deliberately a bridge: arbitrary-region shoreline/bathymetry ingestion is
-  still coarse outside existing sites.
+- Land/water masking uses the finest **high-resolution LINZ hires mask**
+  covering each child cell footprint (majority water >= 50%), compositing the
+  Makara 100 m / Harbour 160 m / Coast 500 m hires rasters. Outside those
+  covered sites it falls back to Natural Earth 1:10m NZ land polygons
+  (`data/raw/coastline/ne_10m_land_nz.geojson`, fetched by
+  `scripts/fetch_nz_coastline.py`) instead of the old 50 km macro water mask,
+  so coarse marine tiles can no longer mark land as water. Depth is sampled
+  from the finest static depth grid covering the cell, falling back to the
+  parent field / 20 m default. Each dynamic run also publishes a cached 1024 px
+  coastline-clipped `water-mask-hires` PNG that the viewer uses to clip the
+  field overlay exactly to the shoreline.
 - `wellington-coast-001` is rebuilt from the macro projection
   (`scripts/run_nested2d_model.py`), and `makara-wave-001` is built by
   projecting that parent run onto the 100 m Makara mask/depth
