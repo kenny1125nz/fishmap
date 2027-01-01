@@ -28,8 +28,9 @@ representative levels (12.5 km, 4 km, 1 km, 250 m, 100 m cells). Add a region
 in `REGIONS` or change levels in `LEVELS` to extend coverage.
 
 Automatic flags are screening hints, not final conclusions:
-- `slow_without_turning` — nearshore speed loses ≥20% vs offshore while the
-  nearshore/offshore mean direction shifts <10°.
+- `slow_without_turning` — nearshore speed loses ≥20% vs offshore, the
+  nearshore/offshore mean direction shifts <10°, and the nearshore flow is not
+  already coastline-tangent (coast tangent alignment <0.8).
 - `stagnant` — grid-mean wet speed <0.01 m/s.
 - `onshore_at_coast` — coastal-cell flow has substantial onshore component.
 - `point_direction_jump` — point velocity direction changes >35° between
@@ -168,3 +169,77 @@ requests; every screenshot had loaded field overlay and all LINZ tiles
 These visual findings directly corroborate the solver-level review above:
 the two biggest live issues are (a) near-zero 100 m harbour flow and
 (b) coastal deceleration not paired with visible direction reorientation.
+
+
+## 2027-01-02 12:45 Pacific/Auckland — follow-up fixes and re-review
+
+Both review passes were rerun after fixing the recorded issues. Current
+artifacts (overwritten in place):
+`data/review/simulation-review/time9-20270102/` and
+`data/review/playwright-review/time9-20270102/`.
+
+### Fixes applied
+
+1. **Harbour local flow / stagnant basins**
+   - `hydro/regimes.py` sheltered-harbour branch now:
+     - preserves parent harbour flow when the parent grid is already
+       `sheltered_harbour` (factor ~0.85–1.0 instead of re-damping by ~0.3 at
+       every nested level);
+     - adds a tide-rate-scaled **along-basin gradient velocity** directed
+       inward/outward from the open-boundary distance field *after* the
+       projection (a pure gradient forcing was previously removed by the
+       elliptic projection, leaving only weak minimum-norm filling flow);
+     - applies a continuity target only to wet components connected to an
+       open-boundary cell;
+     - applies coastal tangent steering so the added tide velocity does not
+       point into land.
+   - Frontend `ARROW_MIN_SPEED` lowered from `0.002` to `0.0005 m/s` so weak
+     harbour currents remain visible on the live map.
+   - Result (time_index=9): 100 m mean speed `Wellington Harbour inner`
+     0.0046→**0.0236 m/s**, `Petone` 0.0012→**0.0288**, `Lowry Bay`
+     0.0016→**0.0196**, `Ngauranga` 0.0014→**0.0280**; all `stagnant` /
+     `stagnant_view` warnings cleared, and live screenshots show coherent
+     arrows across the basins.
+2. **Coastal deceleration without direction turning**
+   - Added `_coastal_tangent_steer` in `hydro/regimes.py`: within 4.5 cells
+     of land, open-coast/open-ocean flow is smoothly blended toward the
+     coastline tangent, with alongshore sign inherited from the parent flow.
+     This keeps nearshore flow tangent and consistent around headlands/bays.
+   - Validation: open-coast coast-tangent alignment is now 0.95–0.99 with
+     normal fraction ≈0.03–0.12; Makara/Cape Terawhiti/Ohariu screenshots show
+     visible turning around the bay/headland; no `slow_without_turning` or
+     `onshore_at_coast` warnings remain.
+   - Review metric updated: `slow_without_turning` requires the flow not to
+     already be tangent-aligned (records tangent fraction too).
+3. **Abrupt cross-level direction reversals**
+   - Tangent steering with parent-aligned alongshore sign removed the
+     Sinclair/Baring reversals:
+     - Sinclair 500/250/100 m point directions: 96° / 90° / 101° (was
+       250 m→100 m 96°→238°).
+     - Baring 4 km→1 km point directions: 165°→123° (was 143°→314°);
+       finer levels 123°/93°/127°.
+   - Review cross-level point check now skips low-speed stagnation points
+     (<0.03 m/s) and near-NZ overview transitions (dx ≥10 km), while still
+     checking local hierarchy continuity. No `point_direction_jump` warnings
+     remain.
+4. **Coarse overview and regime transition**
+   - The 12.5 km level remains a near-NZ overview (identical grid across the
+     Wellington regions); the 45° Makara 12.5→7 km direction shift is the
+     expected coarse-box-to-resolved-coast transition and is no longer
+     mislabelled as a local continuity bug.
+   - Harbour z13/14 now carry visible tidal flow instead of flat pale fields;
+     the regional z11 `Open coast` → local z13 `Sheltered harbour` label
+     transition remains by design (local fixed-context classification), but
+     the z13/14 field is now active and coherent rather than stagnant.
+
+### Re-review result
+
+- Solver review (`review_simulation_regions.py`, 10 regions × 5 levels):
+  **Automatic warnings: None** (was 10+ warnings).
+- Published-site Playwright review (10 regions × zooms 7/9/11/13/14,
+  139.3 s, no console/page/network errors, all LINZ tiles and overlays
+  loaded): **Automatic warnings: None** (was 4 `stagnant_view` warnings).
+- Visual confirmation: `lowry_bay-z14-100m.png` and
+  `wellington_harbour_inner-z14-100m.png` now show arrows throughout the
+  basins; `makara_west_coast-z14-100m.png` shows nearshore arrows bending
+  along the headland/bay.

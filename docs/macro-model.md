@@ -51,10 +51,14 @@ surrounding-ocean background first.
     steering used by `open_coast` is applied;
   - `open_coast` — the generic **Makara-style** regime: depth-weighted
     divergence-free coastline projection, zero normal flow at land faces,
-    headland acceleration cap and 1–5 m shallow taper;
-  - `sheltered_harbour` — damps direct ocean inflow by distance from open
-    water, then solves a **volume-conserving tidal exchange** with target
-    continuity divergence from the parent sea-level rate; open-boundary cells
+    headland acceleration cap and 1–5 m shallow taper; a nearshore tangent
+    blend (with the alongshore sign inherited from the parent flow) keeps
+    direction coherent along headlands and bays across nested levels;
+  - `sheltered_harbour` — damps direct ocean inflow once on entering a
+    harbour, preserves parent harbour flow on nested levels, and solves a
+    **volume-conserving tidal exchange** with target continuity divergence
+    from the parent sea-level rate plus a tide-rate-scaled along-basin
+    gradient velocity (and coastal tangent steering); open-boundary cells
     exchange water with the parent, land faces remain no-normal. It uses a
     higher effective depth floor and gentler shallow taper.
   Local/coastal grids (dx ≤ 500 m) take this classification from a fixed
