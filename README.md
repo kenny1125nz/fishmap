@@ -44,10 +44,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   cosine-interpolated, anomaly relative to mean sea level; Z0 = 1.1559 m).
 - **Choke:** the real coastline and bathymetry resolve the ~2.4 km harbour
   entrance; tidal flow accelerates there and reverses between flood and ebb.
-- **Outputs:** six times across 2027-01-01 (06:00–21:00 NZDT). The model runs
-  from 2026-12-30 00:00 (54 h spin-up) to 2027-01-01 22:00, 63,000 steps at
-  dt = 4 s (~47 s locally). Max speed over outputs: 0.455 m/s; tidal elevation
-  range about ±0.54 m.
+- **Outputs:** 145 times across a week (2027-01-01 00:00 to 2027-01-08 00:00
+  NZDT): 15-minute steps for today (1 Jan, 96 frames), then 3-hourly for the
+  rest of the week (49 frames). The model runs from 2026-12-30 00:00 (48 h
+  spin-up) to 2027-01-08 00:00: 194,400 steps at dt = 4 s. Stats/diagnostics are
+  stored in the run JSON.
 - **Stored run:** `data/processed/hydro/wellington-tide-001.{npz,json}` and
   `wellington-tide-001-max-speed.png`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,
@@ -57,8 +58,10 @@ Config: `configs/runs/wellington-tide.yaml`.
 - When the modelled run is present, the site config's `hydro_run` makes the
   pipeline use it for currents; otherwise the synthetic field is used as a
   fallback.
-- Viewer note: forecast time is a large floating slider at the bottom of the
-  page with clickable time ticks and a play/pause button (1.5 s per step). The current-speed colour scale adapts per
+- Viewer note: forecast time is a large floating, time-proportional slider at
+  the bottom of the page covering the full week. Today's region has 15-minute
+  tick marks; other days use 3-hourly steps. Day labels are clickable, and the
+  play/pause button advances every 0.5 s for the long timeline. The current-speed colour scale adapts per
   slice to its 80th percentile (floored at 0.06 m/s and shown as `≥ max`) and
   arrows are scaled to the 90th percentile. This keeps the weaker basin
   currents visible while the much faster entrance choke saturates the scale;

@@ -111,7 +111,11 @@ data/processed/hydro/
 └── wellington-tide-001-max-speed.png
 ```
 
-The site config `hydro_run` points at the JSON metadata; the pipeline loads the
+The run currently covers a week: 2027-01-01 00:00 to 2027-01-08 00:00 NZDT,
+after a 48 h spin-up. Output times are 15-minute steps for 1 Jan (96 frames),
+then 3-hourly for the remaining days (49 frames) — 145 output times total. The
+site config `hydro_run` points at the JSON metadata; the pipeline loads the
 companion `.npz` and uses the modelled barotropic currents instead of the
-synthetic field. Fields are 2D depth-averaged and broadcast to all sigma layers.
-Tide predictions: © LINZ CC BY 4.0. Not for navigation.
+synthetic field. Fields are 2D depth-averaged and broadcast to all sigma layers;
+the static export stores them once per time step (`uniform_sigma: true`) to keep
+the page light. Tide predictions: © LINZ CC BY 4.0. Not for navigation.

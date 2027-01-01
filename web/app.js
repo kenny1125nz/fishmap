@@ -14,6 +14,9 @@ const state = {
   hiresMask: null,
   maskAlphaCanvas: null,
   playTimer: null,
+  timeIndex: 0,
+  timeMinutes: [],
+  timeSpanMinutes: 1,
 };
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
@@ -131,6 +134,18 @@ function createStaticSource() {
     return species;
   };
 
+  // Barotropic bundles store one 2D field (uniform across sigma layers);
+  // nested bundles keep one array per sigma layer.
+  const sigmaLayer = (bundle, key, sigmaIndex) => {
+    const data = bundle[key];
+    if (data === null || data === undefined) return null;
+    return bundle.uniform_sigma ? data : data[sigmaIndex];
+  };
+  const valueAt = (bundle, key, sigmaIndex, index) => {
+    const layer = sigmaLayer(bundle, key, sigmaIndex);
+    return layer ? layer[index] : null;
+  };
+
   return {
     async listRuns() {
       return [await fetchRun()];
@@ -145,6 +160,8 @@ function createStaticSource() {
       if (!meta) throw new Error(`Unknown variable: ${variable}`);
       const site = run.site;
       const hydro = await fetchTime(timeIndex);
+      const uField = sigmaLayer(hydro, "u", sigmaIndex);
+      const vField = sigmaLayer(hydro, "v", sigmaIndex);
 
       let values;
       let mask;
@@ -154,8 +171,8 @@ function createStaticSource() {
         values = hydro.depth;
         mask = values.map((value) => value !== null);
       } else if (variable === "current_speed") {
-        const u = hydro.u[sigmaIndex];
-        const v = hydro.v[sigmaIndex];
+        const u = uField;
+        const v = vField;
         values = u.map((component, index) => {
           const vComponent = v[index];
           if (
@@ -173,8 +190,8 @@ function createStaticSource() {
         if (!species) throw new Error(`species is required for variable '${variable}'`);
         selectedSpecies = findSpecies(run, species);
         const speciesBundle = await fetchSpecies(timeIndex, selectedSpecies.id);
-        const presence = speciesBundle.presence[sigmaIndex];
-        const confidence = speciesBundle.confidence[sigmaIndex];
+        const presence = sigmaLayer(speciesBundle, "presence", sigmaIndex);
+        const confidence = sigmaLayer(speciesBundle, "confidence", sigmaIndex);
         mask = presence.map((value) => value !== null);
         const source = variable === "presence" ? presence : confidence;
         values = source.map((value, index) => (mask[index] ? value : null));
@@ -203,7 +220,7 @@ function createStaticSource() {
         dy: site.dy,
         values,
         mask,
-        vectors: { u: hydro.u[sigmaIndex], v: hydro.v[sigmaIndex] },
+        vectors: { u: uField, v: vField },
       };
     },
 
@@ -231,9 +248,9 @@ function createStaticSource() {
         confidence: [],
       };
       site.sigma_centers.forEach((_, sigmaIndex) => {
-        const u = hydro.u[sigmaIndex][index];
-        const v = hydro.v[sigmaIndex][index];
-        const presence = speciesBundle.presence[sigmaIndex][index];
+        const u = valueAt(hydro, "u", sigmaIndex, index);
+        const v = valueAt(hydro, "v", sigmaIndex, index);
+        const presence = valueAt(speciesBundle, "presence", sigmaIndex, index);
         profiles.u.push(u);
         profiles.v.push(v);
         profiles.current_speed.push(
@@ -244,7 +261,9 @@ function createStaticSource() {
         profiles.depth.push(hydro.depth ? hydro.depth[index] : null);
         profiles.presence.push(presence);
         profiles.confidence.push(
-          presence === null ? null : speciesBundle.confidence[sigmaIndex][index],
+          presence === null
+            ? null
+            : valueAt(speciesBundle, "confidence", sigmaIndex, index),
         );
       });
 
@@ -691,49 +710,135 @@ function shortTime(iso) {
   return match ? match[1] : String(iso);
 }
 
+function dateKey(iso) {
+  return String(iso).slice(0, 10);
+}
+
+function dayLabel(key) {
+  const date = new Date(`${key}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return key.slice(5);
+  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return `${weekdays[date.getUTCDay()]} ${date.getUTCDate()}`;
+}
+
 function buildTimeSlider() {
   const times = state.run.times;
   const slider = $("time-slider");
-  slider.min = "0";
-  slider.max = String(Math.max(0, times.length - 1));
-  slider.step = "1";
-  // Start on a stronger flood phase rather than a slack-water frame.
-  const defaultIndex = Math.min(1, Math.max(0, times.length - 1));
-  slider.value = String(defaultIndex);
+  const timeMs = times.map((iso) => Date.parse(String(iso)));
+  const startMs = timeMs[0];
+  const totalMinutes = Math.max(1, Math.round((timeMs[timeMs.length - 1] - startMs) / 60000));
+  state.timeMinutes = timeMs.map((ms) => Math.round((ms - startMs) / 60000));
+  state.timeSpanMinutes = totalMinutes;
 
+  slider.min = "0";
+  slider.max = String(totalMinutes);
+  slider.step = "15";
+  // Prefer the 09:00 flood frame on the first day; otherwise start at this first frame.
+  const preferred = times.findIndex((iso) => /T09:00/.test(String(iso)));
+  const defaultIndex = preferred >= 0 ? preferred : 0;
+  state.timeIndex = defaultIndex;
+
+  const timesCount = times.length;
+  const many = timesCount > 12;
   const ticks = $("time-ticks");
   ticks.innerHTML = "";
+  ticks.classList.toggle("many", many);
+  let previousDay = "";
   times.forEach((iso, index) => {
     const tick = document.createElement("button");
     tick.type = "button";
     tick.className = "time-tick";
     tick.dataset.index = String(index);
-    tick.textContent = shortTime(iso);
     tick.tabIndex = -1;
+    tick.style.left = `${(state.timeMinutes[index] / totalMinutes) * 100}%`;
+    const key = dateKey(iso);
+    if (key !== previousDay) {
+      tick.classList.add("day-start");
+      previousDay = key;
+    }
+    if (!many) tick.textContent = shortTime(iso);
+    tick.title = formatTime(iso);
     tick.addEventListener("click", () => setTimeIndex(index));
     ticks.append(tick);
   });
-  $("time-play").disabled = times.length < 2;
-  updateTimeUI();
+
+  const daysElement = $("time-days");
+  daysElement.innerHTML = "";
+  daysElement.hidden = !many;
+  if (many) {
+    const groups = [];
+    times.forEach((iso, index) => {
+      const key = dateKey(iso);
+      let group = groups[groups.length - 1];
+      if (!group || group.key !== key) {
+        group = { key, start: index, end: index };
+        groups.push(group);
+      }
+      group.end = index;
+    });
+    groups.forEach((group, index) => {
+      const startMin = state.timeMinutes[group.start];
+      const endMin =
+        index + 1 < groups.length
+          ? state.timeMinutes[groups[index + 1].start]
+          : totalMinutes;
+      if (endMin <= startMin) return; // trailing midnight endpoint has no day width
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "time-day";
+      button.dataset.day = group.key;
+      button.style.left = `${(startMin / totalMinutes) * 100}%`;
+      button.style.width = `${((endMin - startMin) / totalMinutes) * 100}%`;
+      button.textContent = dayLabel(group.key);
+      button.title = `Jump to ${dayLabel(group.key)}`;
+      button.addEventListener("click", () => setTimeIndex(group.start));
+      daysElement.append(button);
+    });
+  }
+  $("time-play").disabled = timesCount < 2;
+  setTimeIndex(defaultIndex, false);
+}
+
+function nearestTimeIndex(minutes) {
+  let nearest = 0;
+  let best = Infinity;
+  for (let index = 0; index < state.timeMinutes.length; index += 1) {
+    const distance = Math.abs(state.timeMinutes[index] - minutes);
+    if (distance < best) {
+      best = distance;
+      nearest = index;
+    }
+  }
+  return nearest;
 }
 
 function updateTimeUI() {
   const slider = $("time-slider");
   const times = state.run?.times ?? [];
   if (!times.length) return;
-  const index = Number(slider.value);
-  $("time-readout").textContent = formatTime(times[index]);
-  const progress = times.length > 1 ? (index / (times.length - 1)) * 100 : 0;
+  const index = state.timeIndex;
+  const iso = times[index];
+  const key = dateKey(iso);
+  $("time-readout").textContent = formatTime(iso);
+  slider.setAttribute("aria-valuetext", formatTime(iso));
+  const rawProgress =
+    state.timeSpanMinutes > 0 ? (Number(slider.value) / state.timeSpanMinutes) * 100 : 0;
+  const progress = Math.max(0, Math.min(100, rawProgress));
   slider.style.setProperty("--progress", `${progress.toFixed(2)}%`);
   document.querySelectorAll(".time-tick").forEach((tick) => {
     tick.classList.toggle("active", Number(tick.dataset.index) === index);
+  });
+  document.querySelectorAll(".time-day").forEach((day) => {
+    day.classList.toggle("active", day.dataset.day === key);
   });
 }
 
 function setTimeIndex(index, load = true) {
   const slider = $("time-slider");
   const count = state.run.times.length;
-  slider.value = String(Math.max(0, Math.min(count - 1, index)));
+  const clamped = Math.max(0, Math.min(count - 1, index));
+  state.timeIndex = clamped;
+  slider.value = String(state.timeMinutes[clamped]);
   updateTimeUI();
   if (load) loadSlice();
 }
@@ -762,9 +867,10 @@ function toggleTimePlayback() {
   button.textContent = "⏸";
   button.setAttribute("aria-label", "Pause time steps");
   button.title = "Pause";
+  const interval = count > 60 ? 500 : count > 12 ? 800 : 1500;
   state.playTimer = setInterval(() => {
-    setTimeIndex((Number($("time-slider").value) + 1) % count);
-  }, 1500);
+    setTimeIndex((state.timeIndex + 1) % count);
+  }, interval);
 }
 
 function populateControls() {
@@ -803,8 +909,15 @@ function bindEvents() {
     $(id).addEventListener("change", () => loadSlice());
   }
   $("time-slider").addEventListener("input", () => {
+    const raw = Number($("time-slider").value);
+    const nearest = nearestTimeIndex(raw);
+    const changed = nearest !== state.timeIndex;
+    state.timeIndex = nearest;
     updateTimeUI();
-    loadSlice();
+    if (changed) loadSlice();
+  });
+  $("time-slider").addEventListener("change", () => {
+    setTimeIndex(state.timeIndex, false);
   });
   $("time-play").addEventListener("click", toggleTimePlayback);
   $("vectors-toggle").addEventListener("change", () => state.arrowLayer?.redraw());
@@ -875,7 +988,7 @@ async function loadSlice() {
       runId: state.run.run_id,
       variable: $("variable-select").value,
       species: $("species-select").value,
-      timeIndex: Number($("time-slider").value),
+      timeIndex: state.timeIndex,
       sigmaIndex: Number($("sigma-select").value),
     });
     if (token !== state.sliceToken) return;
@@ -967,7 +1080,7 @@ async function loadPoint() {
       x,
       y,
       species: $("species-select").value,
-      timeIndex: Number($("time-slider").value),
+      timeIndex: state.timeIndex,
     });
     if (token !== state.pointToken) return;
     state.point = point;

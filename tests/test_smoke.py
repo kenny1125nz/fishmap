@@ -105,7 +105,7 @@ def test_api_smoke():
     # Bad requests should stay clean HTTP errors, not stack traces.
     bad_time = client.get(
         f"/api/runs/{run_id}/slice",
-        params={"variable": "presence", "species": "kahawai", "time_index": 99},
+        params={"variable": "presence", "species": "kahawai", "time_index": 999999},
     )
     assert bad_time.status_code == 400
     assert client.get("/api/runs/does-not-exist").status_code == 404

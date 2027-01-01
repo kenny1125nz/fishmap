@@ -46,9 +46,9 @@ def load_tide_hydro(
     metadata = json.loads(meta_path.read_text(encoding="utf-8"))
     with np.load(npz_path) as data:
         times = [datetime.fromisoformat(str(value)) for value in data["times"]]
-        u = data["u"].astype(np.float64)
-        v = data["v"].astype(np.float64)
-        eta = data["eta"].astype(np.float64)
+        u = data["u"].astype(np.float32)
+        v = data["v"].astype(np.float32)
+        eta = data["eta"].astype(np.float32)
     if u.shape[1:] != (grid.ny, grid.nx) or v.shape != u.shape or eta.shape != u.shape:
         raise ValueError(
             f"Tide run grid {u.shape[1:]} does not match site grid {(grid.ny, grid.nx)}"

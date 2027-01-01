@@ -8,8 +8,9 @@ Drivers:
   * coastline/wet mask from the refined water mask.
 
 Outputs a depth-averaged (barotropic) tide run with 2D surface elevation and
-east/north currents at six output times. It does not include wind, waves,
-stratification, or vertical shear yet. Not for navigation.
+east/north currents at the configured output times (by default 15-minute steps
+for the first day, then 3-hourly for the rest of a week). It does not include
+wind, waves, stratification, or vertical shear yet. Not for navigation.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -84,6 +85,42 @@ def color_ramp(values: np.ndarray, vmin: float, vmax: float) -> np.ndarray:
     return rgb.astype(np.uint8)
 
 
+def resolve_output_times(sim_cfg: dict) -> list[datetime]:
+    if "output_times" in sim_cfg:
+        return [datetime.fromisoformat(value) for value in sim_cfg["output_times"]]
+    if "output_groups" in sim_cfg:
+        times: list[datetime] = []
+        for group in sim_cfg["output_groups"]:
+            start = datetime.fromisoformat(group["start"])
+            end = datetime.fromisoformat(group["end"])
+            if "interval_minutes" in group:
+                interval = timedelta(minutes=float(group["interval_minutes"]))
+            else:
+                interval = timedelta(hours=float(group["interval_hours"]))
+            if interval.total_seconds() <= 0 or end < start:
+                raise ValueError("Invalid output group window/interval")
+            count = int(round((end - start).total_seconds() / interval.total_seconds()))
+            group_times = [start + index * interval for index in range(count + 1)]
+            if group_times[-1] != end:
+                raise ValueError("Output group end must align with its interval")
+            for time_value in group_times:
+                if not times or time_value > times[-1]:
+                    times.append(time_value)
+        if not times:
+            raise ValueError("No output times generated")
+        return times
+    start = datetime.fromisoformat(sim_cfg["output_start"])
+    end = datetime.fromisoformat(sim_cfg["output_end"])
+    interval = timedelta(hours=float(sim_cfg["output_interval_hours"]))
+    if interval.total_seconds() <= 0 or end < start:
+        raise ValueError("Invalid output window/interval")
+    count = int(round((end - start).total_seconds() / interval.total_seconds()))
+    times = [start + index * interval for index in range(count + 1)]
+    if times[-1] != end:
+        raise ValueError("output_end must align with output_interval_hours")
+    return times
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -112,7 +149,7 @@ def main() -> None:
     sim_cfg = config["simulation"]
     start = datetime.fromisoformat(sim_cfg["start"])
     end = datetime.fromisoformat(sim_cfg["end"])
-    output_times = [datetime.fromisoformat(value) for value in sim_cfg["output_times"]]
+    output_times = resolve_output_times(sim_cfg)
     params = TideModelParameters(
         dx=grid.dx,
         dy=grid.dy,
