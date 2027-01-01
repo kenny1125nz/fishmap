@@ -21,7 +21,7 @@ from fishmap.contracts import (
 )
 from fishmap.pipeline.demo import DemoRun, build_demo_run
 
-WEB_FILES = ("index.html", "styles.css", "app.js", "favicon.svg", "_headers")
+WEB_FILES = ("index.html", "favicon.svg", "_headers")
 DATA_MODE_MARKER = 'window.FISHMAP_DATA_MODE = "api";'
 
 
@@ -68,8 +68,12 @@ def export_static_site(
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    styles_hash = hashlib.sha256((web / "styles.css").read_bytes()).hexdigest()[:10]
-    app_hash = hashlib.sha256((web / "app.js").read_bytes()).hexdigest()[:10]
+    styles_bytes = (web / "styles.css").read_bytes()
+    app_bytes = (web / "app.js").read_bytes()
+    styles_hash = hashlib.sha256(styles_bytes).hexdigest()[:10]
+    app_hash = hashlib.sha256(app_bytes).hexdigest()[:10]
+    styles_name = f"styles.{styles_hash}.css"
+    app_name = f"app.{app_hash}.js"
     asset_version = f"{app_hash}-{styles_hash}"
     for name in WEB_FILES:
         if name == "index.html":
@@ -80,11 +84,16 @@ def export_static_site(
                 DATA_MODE_MARKER,
                 f'window.FISHMAP_DATA_MODE = "static";\n  window.FISHMAP_ASSET_VERSION = "{asset_version}";',
             )
-            html = html.replace("/styles.css", f"/styles.css?v={styles_hash}")
-            html = html.replace("/app.js", f"/app.js?v={app_hash}")
+            html = html.replace('href="/styles.css"', f'href="/{styles_name}"')
+            html = html.replace('src="/app.js"', f'src="/{app_name}"')
             (out / name).write_text(html, encoding="utf-8")
         else:
             shutil.copy2(web / name, out / name)
+    (out / styles_name).write_bytes(styles_bytes)
+    (out / app_name).write_bytes(app_bytes)
+    # Compatibility copies for clients still holding an older HTML document.
+    (out / "styles.css").write_bytes(styles_bytes)
+    (out / "app.js").write_bytes(app_bytes)
     vendor_dir = web / "vendor"
     if vendor_dir.is_dir():
         shutil.copytree(vendor_dir, out / "vendor", dirs_exist_ok=True)
