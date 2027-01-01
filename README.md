@@ -57,8 +57,8 @@ Config: `configs/runs/wellington-tide.yaml`.
 - When the modelled run is present, the site config's `hydro_run` makes the
   pipeline use it for currents; otherwise the synthetic field is used as a
   fallback.
-- Viewer note: forecast time is a slider with clickable time ticks and a
-  play/pause button (1.5 s per step). The current-speed colour scale adapts per
+- Viewer note: forecast time is a large floating slider at the bottom of the
+  page with clickable time ticks and a play/pause button (1.5 s per step). The current-speed colour scale adapts per
   slice to its 80th percentile (floored at 0.06 m/s and shown as `≥ max`) and
   arrows are scaled to the 90th percentile. This keeps the weaker basin
   currents visible while the much faster entrance choke saturates the scale;
