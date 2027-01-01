@@ -21,6 +21,14 @@ const state = {
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
 const SPEED_SCALE_MAX = 0.5; // m/s; fixed reference for colour scale and arrow length
+const SPEED_TO_CM_S = 100; // viewer displays currents in cm/s; API/model stay in m/s
+
+function formatCmS(value, digits = 1) {
+  if (value === null || value === undefined) return "—";
+  const cm = value * SPEED_TO_CM_S;
+  const rounded = Math.abs(cm) < 0.05 ? 0 : cm;
+  return `${rounded.toFixed(digits)} cm/s`;
+}
 
 const PALETTES = {
   current_speed: [
@@ -1024,15 +1032,15 @@ function updateLegend(slice) {
   $("legend-label").textContent = `${slice.label}${speciesSuffix}`;
   const isSpeed = slice.variable === "current_speed";
   $("legend-unit").textContent = isSpeed
-    ? `(${slice.unit} · √ scale)`
+    ? "(cm/s · √ scale)"
     : `(${slice.unit})`;
-  $("legend-min").textContent = formatAxisValue(isSpeed ? 0 : slice.value_range[0]);
-  $("legend-max").textContent = formatAxisValue(
-    isSpeed ? SPEED_SCALE_MAX : slice.value_range[1],
-  );
+  $("legend-min").textContent = isSpeed ? "0" : formatAxisValue(slice.value_range[0]);
+  $("legend-max").textContent = isSpeed
+    ? String(Math.round(SPEED_SCALE_MAX * SPEED_TO_CM_S))
+    : formatAxisValue(slice.value_range[1]);
   $("legend-bar").style.background = legendGradient(slice.variable);
   $("legend-bar").title = isSpeed
-    ? "Square-root colour scale: 0–0.50 m/s (low basin speeds expanded, high choke speeds compressed)"
+    ? "Square-root colour scale: 0–50 cm/s (low basin speeds expanded, high choke speeds compressed)"
     : "";
 }
 
@@ -1114,7 +1122,7 @@ function renderPoint() {
   const stats = [
     {
       label: "Current speed",
-      value: speed === null || speed === undefined ? "—" : `${speed.toFixed(2)} m/s`,
+      value: formatCmS(speed),
     },
     {
       label: "Water depth",
@@ -1133,11 +1141,11 @@ function renderPoint() {
     },
     {
       label: "Eastward current",
-      value: u === null || u === undefined ? "—" : `${u.toFixed(2)} m/s`,
+      value: formatCmS(u),
     },
     {
       label: "Northward current",
-      value: v === null || v === undefined ? "—" : `${v.toFixed(2)} m/s`,
+      value: formatCmS(v),
     },
   ];
 
@@ -1184,9 +1192,15 @@ function drawProfile() {
   const meta = variableMeta(variable);
   if (!point || !meta) return;
 
-  const values = point.profiles[variable] || [];
+  const isSpeed = variable === "current_speed";
+  const rawValues = point.profiles[variable] || [];
+  const values = isSpeed
+    ? rawValues.map((value) =>
+        value === null || value === undefined ? null : value * SPEED_TO_CM_S,
+      )
+    : rawValues;
   const sigmas = point.sigma_centers;
-  const [low, high] = meta.value_range;
+  const [low, high] = isSpeed ? [0, SPEED_SCALE_MAX * SPEED_TO_CM_S] : meta.value_range;
   const span = high - low || 1;
   const margin = { top: 18, right: 16, bottom: 30, left: 46 };
   const plotW = width - margin.left - margin.right;
@@ -1210,7 +1224,7 @@ function drawProfile() {
     ctx.stroke();
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillText(formatAxisValue(value), x, margin.top + plotH + 8);
+    ctx.fillText(isSpeed ? value.toFixed(0) : formatAxisValue(value), x, margin.top + plotH + 8);
   }
 
   ctx.textAlign = "right";
@@ -1232,7 +1246,7 @@ function drawProfile() {
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   ctx.fillText(
-    meta.unit === "probability" ? "likelihood" : meta.unit,
+    isSpeed ? "cm/s" : meta.unit === "probability" ? "likelihood" : meta.unit,
     margin.left + plotW / 2,
     height - 14,
   );
