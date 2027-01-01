@@ -112,6 +112,21 @@ body {
   background: #e8f3f0;
 }
 
+.map-tool:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.map-tool.busy {
+  animation: map-tool-pulse 1s ease-in-out infinite;
+}
+
+@keyframes map-tool-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(15, 118, 110, 0.26), var(--panel-shadow);
+  }
+}
+
 .map-tool:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -424,16 +439,6 @@ body {
 
 .point-panel-close {
   font-size: 18px;
-}
-
-.point-panel.detail-mode #point-overview {
-  display: none;
-}
-
-.point-panel.detail-mode #detail-section {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
 }
 
 .badge {
@@ -1024,31 +1029,17 @@ h3 {
   border-top: 1px solid var(--line);
 }
 
-.detail-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.detail-button,
-.detail-select,
-.detail-clear {
+.detail-button {
   min-height: 32px;
   padding: 6px 10px;
+  border: 1px solid #0f766e;
   border-radius: 8px;
+  background: #0f766e;
+  color: #ffffff;
   font: inherit;
   font-size: 12px;
   font-weight: 650;
   cursor: pointer;
-}
-
-.detail-button {
-  flex: 1 1 150px;
-  border: 1px solid #0f766e;
-  background: #0f766e;
-  color: #ffffff;
 }
 
 .detail-button:hover:not(:disabled) {
@@ -1060,55 +1051,8 @@ h3 {
   cursor: wait;
 }
 
-.detail-select {
-  flex: none;
-  border: 1px solid #0f766e;
-  background: #ffffff;
-  color: var(--accent-ink);
-}
-
-.detail-select:hover:not(:disabled),
-.detail-select.active {
-  background: #e6f4f1;
-}
-
-.detail-select.active {
-  border-color: #b45309;
-  color: #92400e;
-  background: #fffbeb;
-}
-
-.detail-select:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.detail-clear {
-  flex: none;
-  border: 1px solid var(--line);
-  background: var(--soft);
-  color: var(--ink);
-}
-
-.detail-clear:hover:not(:disabled) {
-  background: #e8f3f0;
-  border-color: #b7e0d8;
-}
-
-.detail-selection-info {
-  margin-top: 7px;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.detail-selection-info:empty {
-  display: none;
-}
-
-.detail-selection-info.error {
-  color: #b91c1c;
-  font-weight: 600;
+.illustration-button {
+  flex: 1 1 150px;
 }
 
 .detail-status {
@@ -1128,9 +1072,9 @@ h3 {
 }
 
 .detail-point {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .detail-point .profile-head {

@@ -75,7 +75,8 @@ Config: `configs/runs/wellington-tide.yaml`.
   afterward. The left toolbar includes an icon button that expands the
   vertical depth slider; the right side has an always-visible vertical map
   zoom slider. At maximum zoom, a detail-simulation icon appears in the left
-  toolbar and opens the 10 m detail controls directly.
+  toolbar: click it, drag an area on the map, and the 10 m simulation runs
+  directly.
 
 ## Run the demo
 

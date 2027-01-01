@@ -746,13 +746,6 @@ function subCellGeoBounds(bounds, i, j, nx, ny) {
   );
 }
 
-function setDetailStatus(text, isError = false) {
-  const element = $("detail-status");
-  if (!element) return;
-  element.textContent = text;
-  element.classList.toggle("error", isError);
-}
-
 function ensureAreaPreview() {
   if (!state.areaPreview) {
     state.areaPreview = L.rectangle(
@@ -804,67 +797,43 @@ function refreshAreaPreview() {
 }
 
 function updateDetailControls() {
-  const section = $("detail-section");
-  if (!section) return;
   const visible = isMaxZoom();
+  const section = $("detail-section");
   const detailOpen = $("detail-open");
-  if (detailOpen) detailOpen.hidden = !visible;
-  section.hidden = !visible;
+  const selecting = Boolean(state.areaSelecting);
+  const running = Boolean(state.detailRunning);
+  if (detailOpen) {
+    detailOpen.hidden = !visible;
+    detailOpen.setAttribute("aria-pressed", String(selecting));
+    detailOpen.setAttribute("aria-busy", String(running));
+    detailOpen.classList.toggle("busy", running);
+    detailOpen.disabled = running;
+    const label = running
+      ? "Running 10 m detail simulation"
+      : selecting
+        ? "Cancel area selection"
+        : "Select 10 m detail area";
+    detailOpen.title = label;
+    detailOpen.setAttribute("aria-label", label);
+  }
   if (!visible) {
-    const pointPanel = $("point-panel");
-    if (
-      pointPanel &&
-      !pointPanel.hidden &&
-      pointPanel.classList.contains("detail-mode")
-    ) {
-      closePointPanel();
+    if (state.areaSelecting) {
+      state.areaSelecting = false;
+      state.areaDragStart = null;
+      state.areaDragLastLatLng = null;
+      state.map?.dragging.enable();
+      state.map?.getContainer().classList.remove("detail-selecting");
     }
+    if (section) section.hidden = true;
     refreshAreaPreview();
     return;
   }
+  if (section) section.hidden = !state.detailPoint;
   if (!state.areaSelection && state.selected) {
     state.areaSelection = defaultAreaSelectionForCell(
       state.selected.i,
       state.selected.j,
     );
-  }
-  const selection = state.areaSelection;
-  const cells = selection ? selection.nx * selection.ny : 0;
-  const tooLarge = Boolean(selection) && cells > MAX_DETAIL_CELLS;
-  $("detail-caption").textContent = selection
-    ? `${selection.nx} × ${selection.ny} cells @ 10 m · ${selection.nx * DETAIL_CELL_SIZE_M} × ${selection.ny * DETAIL_CELL_SIZE_M} m`
-    : "no area selected";
-  const selectButton = $("detail-select");
-  selectButton.textContent = state.areaSelecting
-    ? "Cancel selection"
-    : "Select area";
-  selectButton.disabled = Boolean(state.detailRunning);
-  selectButton.classList.toggle("active", state.areaSelecting);
-  selectButton.setAttribute("aria-pressed", String(state.areaSelecting));
-  const runButton = $("detail-run");
-  runButton.disabled =
-    Boolean(state.detailRunning) || state.areaSelecting || !selection || tooLarge;
-  runButton.textContent = state.detailRunning
-    ? "Running 10 m simulation…"
-    : selection
-      ? `Run 10 m detail (${selection.nx} × ${selection.ny})`
-      : "Run 10 m detail";
-  const clear = $("detail-clear");
-  clear.hidden = !state.detail;
-  clear.disabled = Boolean(state.detailRunning);
-  const info = $("detail-selection-info");
-  if (info) {
-    if (state.areaSelecting) {
-      info.textContent = "Map dragging is paused: drag a box on the map to select a new detail area.";
-      info.classList.remove("error");
-    } else if (tooLarge) {
-      info.textContent = `Selection too large: ${cells} cells (max ${MAX_DETAIL_CELLS}). Select a smaller area.`;
-      info.classList.add("error");
-    } else {
-      info.textContent =
-        "Use Select area to draw a different 10 m detail box on the map.";
-      info.classList.remove("error");
-    }
   }
   refreshAreaPreview();
 }
@@ -875,6 +844,8 @@ function clearDetailPoint() {
   }
   state.detailCellOutline = null;
   state.detailPoint = null;
+  const section = $("detail-section");
+  if (section) section.hidden = true;
   const point = $("detail-point");
   if (point) point.hidden = true;
   const profileCanvas = $("detail-profile-canvas");
@@ -912,13 +883,12 @@ function removeDetailLayers() {
   resetIllustration();
 }
 
-function clearDetail(message = "", isError = false) {
+function clearDetail() {
   state.detailToken += 1;
   state.detailRunning = false;
   removeDetailLayers();
   state.detail = null;
   state.detailKey = null;
-  setDetailStatus(message, isError);
   refreshAreaPreview();
   updateDetailControls();
 }
@@ -947,6 +917,7 @@ function renderDetailPoint(i, j) {
         ? "Rocky water (rough)"
         : "Water";
   state.detailPoint = { i, j };
+  $("detail-section").hidden = false;
   $("detail-point").hidden = false;
   $("detail-point-caption").textContent =
     `10 m detail cell · ${cellState}` +
@@ -1471,8 +1442,8 @@ function drawDenseStructure(
   const bedMeanNote =
     meanBedConfidence === null || meanBedConfidence === undefined
       ? ""
-      : ` · bed POC mean confidence ${Math.round(meanBedConfidence * 100)}%`;
-  let captionText = `Dense per-aerial-pixel bed depth (${W} × ${H} px), pixel-level rock mask and water surface${bedMeanNote}. Click a 10 m cell to show its 8-layer current profile.`;
+      : ` · confidence ${Math.round(meanBedConfidence * 100)}%`;
+  let captionText = `Aerial-pixel bed ${W}×${H} px${bedMeanNote}`;
   if (dp && dp.i >= 0 && dp.i < nx && dp.j >= 0 && dp.j < ny) {
     const idx = dp.j * nx + dp.i;
     const xCenter = (dp.i + 0.5) * result.dx;
@@ -2251,28 +2222,6 @@ function showDetail(result, key) {
   state.detail = result;
   state.detailKey = key;
   if (result.bed_depth_image) prepareDenseStructure(result);
-  const stats = result.stats || {};
-  const diag = result.diagnostics || {};
-  const range = `${formatNumber(stats.speed_min_cm_s, 2)}–${formatNumber(
-    stats.speed_max_cm_s,
-    2,
-  )} cm/s`;
-  const rockSource = diag.rocks?.source ?? "";
-  const rockNote = rockSource.startsWith("unavailable")
-    ? " · rocks unavailable"
-    : (stats.rock_cells ?? 0) > 0
-      ? ` · rocks ${stats.rock_cells} (${stats.rock_blocked_cells ?? 0} blocked)`
-      : " · rocks none detected";
-  setDetailStatus(
-    `10 m 3D detail${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
-      stats.grid_cells ?? result.nx * result.ny
-    } wet · ${range} · mean ${formatNumber(
-      stats.speed_mean_cm_s,
-      2,
-    )} cm/s · parent ${formatNumber(stats.parent_speed_cm_s, 2)} cm/s · ${
-      stats.n_sigma ?? result.layers?.n_sigma ?? 8
-    } layers · ${diag.n_steps} steps${rockNote}`,
-  );
   refreshAreaPreview();
   updateDetailControls();
   const structurePanel = $("structure-panel");
@@ -2297,9 +2246,6 @@ async function runDetail() {
   const token = ++state.detailToken;
   state.detailRunning = true;
   updateDetailControls();
-  setDetailStatus(
-    `Running 10 m local simulation (${nx} × ${ny} cells, 30 min warm-up)…`,
-  );
   try {
     const result = await state.source.runDetail({
       runId: state.run.run_id,
@@ -2329,7 +2275,7 @@ async function runDetail() {
   } catch (error) {
     if (token !== state.detailToken) return;
     state.detailRunning = false;
-    setDetailStatus(`Detail failed: ${error.message}`, true);
+    setStatus("Detail failed", true);
     updateDetailControls();
   }
 }
@@ -2355,21 +2301,21 @@ function finishAreaSelection(latlng) {
   state.areaDragStart = null;
   state.areaDragLastLatLng = null;
   state.lastAreaSelectionTime = performance.now();
+  const cells = selection.nx * selection.ny;
+  if (cells > MAX_DETAIL_CELLS) {
+    setStatus("Area too large", true);
+    refreshAreaPreview();
+    updateDetailControls();
+    return;
+  }
   state.areaSelection = selection;
   state.areaSelecting = false;
   state.map.dragging.enable();
   state.map.getContainer().classList.remove("detail-selecting");
-  const cells = selection.nx * selection.ny;
-  if (cells > MAX_DETAIL_CELLS) {
-    setDetailStatus(
-      `Selected area is too large (${selection.nx} × ${selection.ny} = ${cells} cells; max ${MAX_DETAIL_CELLS}).`,
-      true,
-    );
-  } else {
-    setDetailStatus("Area selected — run the 10 m detail simulation.");
-  }
+  setStatus("");
   refreshAreaPreview();
   updateDetailControls();
+  runDetail();
 }
 
 function onAreaMouseUp(event) {
@@ -2379,24 +2325,28 @@ function onAreaMouseUp(event) {
 function setAreaSelecting(active) {
   if (!state.map) return;
   if (active) {
-    if (state.detailRunning) return;
+    if (state.detailRunning || !isMaxZoom()) return;
     clearDetail();
     state.areaSelecting = true;
     state.areaDragStart = null;
     state.areaDragLastLatLng = null;
     state.map.dragging.disable();
     state.map.getContainer().classList.add("detail-selecting");
-    setDetailStatus("Drag a box on the map to select a 10 m detail area.");
   } else {
     state.areaSelecting = false;
     state.areaDragStart = null;
     state.areaDragLastLatLng = null;
     state.map.dragging.enable();
     state.map.getContainer().classList.remove("detail-selecting");
-    setDetailStatus("");
   }
+  setStatus("");
   refreshAreaPreview();
   updateDetailControls();
+}
+
+function toggleDetailSelection() {
+  if (!isMaxZoom() || state.detailRunning) return;
+  setAreaSelecting(!state.areaSelecting);
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -3144,19 +3094,14 @@ function bindEvents() {
     state.arrowLayer?.redraw();
     state.detailArrowLayer?.redraw();
   });
-  $("detail-select").addEventListener("click", () =>
-    setAreaSelecting(!state.areaSelecting),
-  );
-  $("detail-run").addEventListener("click", runDetail);
-  $("detail-clear").addEventListener("click", () => clearDetail());
   $("illustration-generate").addEventListener("click", () =>
     generateIllustration(state.illustrationShown),
   );
   $("structure-expand").addEventListener("click", openStructureModal);
   $("illustration-expand").addEventListener("click", openIllustrationModal);
   $("illustration-image").addEventListener("click", openIllustrationModal);
-  $("point-open").addEventListener("click", () => openPointPanel(false));
-  $("detail-open").addEventListener("click", openDetailPanel);
+  $("point-open").addEventListener("click", openPointPanel);
+  $("detail-open").addEventListener("click", toggleDetailSelection);
   $("point-panel-close").addEventListener("click", closePointPanel);
   $("info-open").addEventListener("click", openInfoModal);
   $("info-modal-close").addEventListener("click", closeInfoModal);
@@ -3189,7 +3134,8 @@ function bindEvents() {
     ) {
       closeChoiceBars();
       closeDepthControl();
-    } else if (!$("point-panel").hidden) closePointPanel();
+    } else if (state.areaSelecting) setAreaSelecting(false);
+    else if (!$("point-panel").hidden) closePointPanel();
   });
   window.addEventListener("resize", () => {
     if (state.mediaModal === "structure") drawModalStructureIfOpen();
@@ -3204,21 +3150,15 @@ function bindEvents() {
   });
 }
 
-function openPointPanel(detailMode = false) {
+function openPointPanel() {
   const panel = $("point-panel");
   const button = $("point-open");
-  if (!panel) return;
+  if (!panel || !panel.hidden) return;
   closeChoiceBars();
   closeDepthControl();
-  panel.classList.toggle("detail-mode", detailMode);
-  $("point-heading").textContent = detailMode
-    ? "10 m detail simulation"
-    : "Point inspection";
-  if (panel.hidden) {
-    panel.hidden = false;
-    button.hidden = true;
-    button.setAttribute("aria-expanded", "true");
-  }
+  panel.hidden = false;
+  button.hidden = true;
+  button.setAttribute("aria-expanded", "true");
   // The profile canvases have zero size while hidden; draw after layout.
   requestAnimationFrame(() => {
     drawProfile();
@@ -3228,25 +3168,11 @@ function openPointPanel(detailMode = false) {
   });
 }
 
-function openDetailPanel() {
-  const section = $("detail-section");
-  if (!section || section.hidden) return;
-  const panel = $("point-panel");
-  if (!panel || (!panel.hidden && panel.classList.contains("detail-mode"))) {
-    closePointPanel();
-    return;
-  }
-  openPointPanel(true);
-  requestAnimationFrame(() => $("detail-select")?.focus({ preventScroll: true }));
-}
-
 function closePointPanel() {
   const panel = $("point-panel");
   const button = $("point-open");
   if (!panel || panel.hidden) return;
   panel.hidden = true;
-  panel.classList.remove("detail-mode");
-  $("point-heading").textContent = "Point inspection";
   button.hidden = false;
   button.setAttribute("aria-expanded", "false");
   button.focus();
