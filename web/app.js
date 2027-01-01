@@ -2860,6 +2860,16 @@ function initPanels() {
       const body = document.getElementById(button.dataset.target);
       if (!body) return;
       const expanded = body.hidden;
+      if (expanded && narrow) {
+        // Mobile: keep only one expanded sheet at a time so the map stays usable.
+        document.querySelectorAll(".panel-toggle").forEach((other) => {
+          if (other === button) return;
+          const otherBody = document.getElementById(other.dataset.target);
+          if (otherBody && !otherBody.hidden) {
+            setPanelExpanded(other, false);
+          }
+        });
+      }
       setPanelExpanded(button, expanded);
       if (expanded) {
         // The profile canvas has zero size while hidden; draw after layout.

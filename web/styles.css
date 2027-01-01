@@ -1189,41 +1189,63 @@ h3 {
 /* Narrow screens: panels become collapsible top/bottom sheets */
 
 @media (max-width: 900px) {
+  .panel {
+    padding: 8px 12px;
+    border-radius: 12px;
+  }
+
+  .panel-head {
+    margin-bottom: 0;
+  }
+
+  .panel-body {
+    margin-top: 10px;
+  }
+
   .left-stack {
-    top: 10px;
-    right: 10px;
-    left: 10px;
+    top: 8px;
+    right: 8px;
+    left: 8px;
     width: auto;
-    max-height: 31dvh;
+    max-height: 44dvh;
+    gap: 8px;
   }
 
   .point-panel {
     top: auto;
-    right: 10px;
-    bottom: 128px;
-    left: 10px;
+    right: 8px;
+    bottom: 72px;
+    left: 8px;
     width: auto;
-    max-height: 32dvh;
+    max-height: 42dvh;
   }
 
   .timeline-panel {
-    right: 10px;
-    bottom: 10px;
-    left: 10px;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
     width: auto;
-    gap: 10px;
-    padding: 10px 12px;
+    gap: 8px;
+    padding: 7px 10px 6px;
     transform: none;
   }
 
+  .timeline-main {
+    gap: 1px;
+  }
+
+  .timeline-head {
+    gap: 8px;
+  }
+
   .time-play {
-    width: 38px;
-    height: 38px;
-    font-size: 13px;
+    width: 34px;
+    height: 34px;
+    font-size: 12px;
   }
 
   .time-readout {
-    font-size: 14px;
+    font-size: 13px;
   }
 
   .timeline-status {
@@ -1234,8 +1256,28 @@ h3 {
     font-size: 9px;
   }
 
-  .time-tick {
-    font-size: 10px;
+  .time-ticks,
+  .time-days {
+    display: none;
+  }
+
+  #time-slider {
+    height: 8px;
+    margin: 4px 0 0;
+  }
+
+  #time-slider::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+  }
+
+  #time-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+  }
+
+  .structure-canvas-wrap {
+    height: 210px;
   }
 
   .leaflet-control-zoom {
