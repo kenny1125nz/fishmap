@@ -121,9 +121,13 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   obstacles; partial coverage raises the estimated local bed by
   `min(3 m, 25% depth × roughness)` and adds bottom drag. Rock rise is an
   estimate, not surveyed bathymetry;
-- local depth sampled on demand from the GWRC Rule 202A depth raster at 10 m
-  cell centres (cached globally under `data/cache/detail-depth/`, parent-depth
-  fallback when the raster is unavailable);
+- **shoreline bed POC:** chart/GWRC depth (sampled on demand from the Rule
+  202A raster at 10 m cell centres, cached under `data/cache/detail-depth/`,
+  parent-depth fallback) is fused with an aerial water-colour shallow-depth
+  proxy (locally calibrated log-depth regression against chart depths) blended
+  only where chart confidence is low near shore. Per-cell bed depth/elevation,
+  confidence and source are returned; rock rise/obstacles are applied on top.
+  See `docs/shoreline-bathymetry.md` for the roadmap and limitations;
 - open-boundary elevation and boundary-face velocity forcing interpolated from
   the parent harbour run (same horizontal velocity applied across layers at the
   boundary), with a 30-minute local warm-up ending at the selected time;
@@ -140,8 +144,8 @@ shows an oblique view of the local bed (depth-coloured), raised rock obstacles
 (magenta columns), translucent water surface and the selected cell’s
 layer-by-layer current arrows.
 Clicking any small 10 m cell selects it for local point inspection
-(depth-avg speed, depth, rock cover, cell state) plus a real vertical
-current-speed profile from the 8 sigma layers. The static Cloudflare Pages
+(depth-avg speed, POC water depth, rock cover, cell state, bed confidence/
+source) plus a real vertical current-speed profile from the 8 sigma layers. The static Cloudflare Pages
 viewer calls the same endpoint on `https://fishmap-api.lifejourney.today`,
 which is tunneled to the local API (`127.0.0.1:8787`). The local tunnel config
 is `~/.cloudflared/fishmap-api.yml`; backend CORS allows the Pages and local

@@ -198,6 +198,51 @@ def _box_world_bounds(
     return x0, y_north, x1, y_south
 
 
+def load_box_aerial(
+    run,
+    *,
+    gx0: int,
+    gy0: int,
+    gx1: int,
+    gy1: int,
+    enable_fetch: bool = True,
+) -> dict[str, Any] | None:
+    """Fetch/stitch a zoom-19 (or local fallback) aerial crop for a detail box."""
+    site = run.site
+    lat_center = 0.5 * (site.wgs84_bounds["north"] + site.wgs84_bounds["south"])
+    attempts: list[tuple[int, bool, Path]] = []
+    if enable_fetch:
+        attempts.append((PRIMARY_ZOOM, True, AERIAL_CACHE_ROOT))
+    attempts.append((FALLBACK_ZOOM, False, LOCAL_AERIAL_ROOT))
+    for zoom, online, cache_root in attempts:
+        mpp = _meters_per_pixel(lat_center, zoom)
+        margin_px = max(4, int(math.ceil(MARGIN_M / mpp)))
+        box_world = _box_world_bounds(run, gx0, gy0, gx1, gy1, zoom)
+        api_key = _new_standard_api_key() if online else None
+        stitched = _stitch_crop(
+            box_world,
+            zoom,
+            margin_px,
+            cache_root=cache_root,
+            online=online,
+            api_key=api_key,
+        )
+        if stitched is not None:
+            arr, crop_world, fetched = stitched
+            return {
+                "zoom": zoom,
+                "online": online,
+                "cache_root": cache_root,
+                "arr": arr,
+                "crop_world": crop_world,
+                "box_world": box_world,
+                "fetched_tiles": fetched,
+                "margin_m": round(MARGIN_M, 1),
+                "pixel_size_m": round(mpp, 3),
+            }
+    return None
+
+
 def detect_rocks(
     run,
     *,
@@ -217,41 +262,14 @@ def detect_rocks(
             "reason": "no high-resolution chart mask",
         }
 
-    site = run.site
-    lat_center = 0.5 * (site.wgs84_bounds["north"] + site.wgs84_bounds["south"])
-    attempts: list[tuple[int, bool, Path]] = []
-    if enable_fetch:
-        attempts.append((PRIMARY_ZOOM, True, AERIAL_CACHE_ROOT))
-    attempts.append((FALLBACK_ZOOM, False, LOCAL_AERIAL_ROOT))
-
-    chosen: dict[str, Any] | None = None
-    for zoom, online, cache_root in attempts:
-        mpp = _meters_per_pixel(lat_center, zoom)
-        margin_px = max(4, int(math.ceil(MARGIN_M / mpp)))
-        box_world = _box_world_bounds(run, gx0, gy0, gx1, gy1, zoom)
-        api_key = _new_standard_api_key() if online else None
-        stitched = _stitch_crop(
-            box_world,
-            zoom,
-            margin_px,
-            cache_root=cache_root,
-            online=online,
-            api_key=api_key,
-        )
-        if stitched is not None:
-            arr, crop_world, fetched = stitched
-            chosen = {
-                "zoom": zoom,
-                "online": online,
-                "cache_root": cache_root,
-                "arr": arr,
-                "crop_world": crop_world,
-                "box_world": box_world,
-                "fetched_tiles": fetched,
-                "margin_m": round(MARGIN_M, 1),
-                "pixel_size_m": round(mpp, 3),
-            }
-            break
+    chosen = load_box_aerial(
+        run,
+        gx0=gx0,
+        gy0=gy0,
+        gx1=gx1,
+        gy1=gy1,
+        enable_fetch=enable_fetch,
+    )
     if chosen is None:
         return empty, None, {
             "source": "unavailable",

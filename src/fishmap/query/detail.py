@@ -36,9 +36,10 @@ from fishmap.hydro.local3d import simulate_local_tide_3d
 from fishmap.pipeline.demo import DemoRun, get_demo_run
 from fishmap.query.rocks import detect_rocks
 from fishmap.query.service import InvalidQueryError, NotFoundError
+from fishmap.query.shoreline import estimate_shoreline_bed_poc
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 7
+DETAIL_VERSION = 8
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -530,13 +531,14 @@ class DetailService:
             depth0, depth_meta = self._local_depth(
                 run, gx0, gy0, nx, ny, wet0
             )
+            hires_water = self._hires_water_mask(run)
             rock_fraction, rock_image, rock_meta = detect_rocks(
                 run,
                 gx0=gx0,
                 gy0=gy0,
                 gx1=gx1,
                 gy1=gy1,
-                hires_water=self._hires_water_mask(run),
+                hires_water=hires_water,
                 enable_fetch=self._enable_aerial_fetch,
             )
             rock_fraction = np.asarray(rock_fraction, dtype=np.float64)
@@ -560,9 +562,24 @@ class DetailService:
                 depth0[rough_mask] * 0.25 * roughness[rough_mask],
             )
             rock_rise[rock_blocked] = depth0[rock_blocked]
+            shoreline_parts, shoreline_meta = estimate_shoreline_bed_poc(
+                run,
+                gx0=gx0,
+                gy0=gy0,
+                gx1=gx1,
+                gy1=gy1,
+                chart_depth=depth0,
+                chart_water=wet0,
+                rock_fraction=rock_fraction,
+                rock_blocked=rock_blocked,
+                rock_rise=rock_rise,
+                hires_water=hires_water,
+                enable_fetch=self._enable_aerial_fetch,
+            )
+            bed_depth_poc = shoreline_parts["bed_depth"]
             sim_depth = np.where(
                 wet_for_sim,
-                np.maximum(depth0 - rock_rise, 1.0),
+                np.maximum(np.nan_to_num(bed_depth_poc, nan=1.0), 1.0),
                 0.0,
             )
             parent_eta, parent_u, parent_v = self._parent_arrays(run)
@@ -608,6 +625,26 @@ class DetailService:
             ]
             rock_rise_values = [
                 round(float(value), 2) for value in rock_rise.reshape(-1)
+            ]
+            bed_depth_flat = shoreline_parts["bed_depth"].reshape(-1)
+            bed_elev_flat = shoreline_parts["bed_elevation"].reshape(-1)
+            bed_conf_flat = shoreline_parts["confidence"].reshape(-1)
+            bed_source_flat = shoreline_parts["source"].reshape(-1)
+            bed_depth_values = [
+                _round_or_none(bed_depth_flat[index], 2, bool(wet0_flat[index]))
+                for index in range(cell_count)
+            ]
+            bed_elevation_values = [
+                _round_or_none(bed_elev_flat[index], 2, bool(wet0_flat[index]))
+                for index in range(cell_count)
+            ]
+            bed_confidence_values = [
+                _round_or_none(bed_conf_flat[index], 3, bool(wet0_flat[index]))
+                for index in range(cell_count)
+            ]
+            bed_source_values = [
+                str(bed_source_flat[index]) if bool(wet0_flat[index]) else None
+                for index in range(cell_count)
             ]
 
             nz = int(sim.u.shape[0])
@@ -709,6 +746,10 @@ class DetailService:
                 "mask": [bool(item) for item in wet_flat],
                 "depth": values_depth,
                 "chart_depth": chart_depth_values,
+                "bed_depth": bed_depth_values,
+                "bed_elevation_m": bed_elevation_values,
+                "bed_confidence": bed_confidence_values,
+                "bed_source": bed_source_values,
                 "rock_rise": rock_rise_values,
                 "vectors": {"u": u_values, "v": v_values},
                 "layers": {
@@ -743,6 +784,21 @@ class DetailService:
                         round(float(rock_rise[wet0].max()), 2)
                         if wet0.any()
                         else 0.0
+                    ),
+                    "bed_confidence_mean": shoreline_meta.get(
+                        "mean_confidence", 0.0
+                    ),
+                    "bed_optical_cells": shoreline_meta.get(
+                        "blended_cells", 0
+                    ),
+                    "bed_chart_cells": shoreline_meta.get(
+                        "chart_only_cells", 0
+                    ),
+                    "bed_rock_raised_cells": shoreline_meta.get(
+                        "rock_raised_cells", 0
+                    ),
+                    "bed_rock_obstacle_cells": shoreline_meta.get(
+                        "rock_obstacle_cells", 0
                     ),
                     "speed_min_cm_s": (
                         round(float(wet_speed.min()) * 100.0, 3)
@@ -797,10 +853,11 @@ class DetailService:
                         else "parent grid mask"
                     ),
                     "bed_model": (
-                        "chart depth + conservative rock-rise estimate: partial rock "
-                        "cells raised by min(3 m, 25% depth x roughness); blocked rock "
-                        "cells treated as emergent obstacles"
+                        "POC shoreline bed: chart/GWRC depth + aerial optical shallow "
+                        "depth proxy (locally calibrated log-depth regression blended "
+                        "only where chart confidence is low) + rock rise/obstacles"
                     ),
+                    "shoreline_bed": shoreline_meta,
                     "depth": depth_meta,
                     "rocks": rock_meta,
                     "rock_block_threshold": ROCK_BLOCK_THRESHOLD,
@@ -814,7 +871,7 @@ class DetailService:
                         "one-way nested prototype: local box does not feed back to parent",
                         "3D is hydrostatic barotropic sigma-layer flow; no wind, waves, stratification, wetting/drying or structures",
                         "vertical mixing is simple constant eddy viscosity; not calibrated",
-                        "depth sampled from GWRC ~10 m raster where available; rock rise is estimated, not surveyed",
+                        "shoreline bed POC: chart depth is unreliable close to shore; optical depth blend is local/weak and rock rise is estimated, not surveyed",
                         "rock/reef obstacles are a colour/texture heuristic from LINZ aerial imagery; may confuse foam, kelp, boats, shadows or shallow sediment",
                         "not calibrated or validated; not for navigation",
                     ],

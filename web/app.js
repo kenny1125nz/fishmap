@@ -868,6 +868,10 @@ function renderDetailPoint(i, j) {
   const rockFraction = result.rock_fraction?.[index] ?? 0;
   const rockBlocked = Boolean(result.rock_blocked?.[index]);
   const rockRough = Boolean(result.rock_rough?.[index]);
+  const bedConfidence = result.bed_confidence?.[index];
+  const bedSource = result.bed_source?.[index];
+  const bedDepth = result.bed_depth?.[index];
+  const waterDepth = bedDepth ?? depth;
   const cellState = rockBlocked
     ? "Rock obstacle"
     : !wet
@@ -887,8 +891,11 @@ function renderDetailPoint(i, j) {
   const stats = [
     { label: "Depth-avg speed", value: formatCmS(speed) },
     {
-      label: "Water depth",
-      value: depth === null || depth === undefined ? "—" : `${depth.toFixed(2)} m`,
+      label: "Water depth (POC)",
+      value:
+        waterDepth === null || waterDepth === undefined
+          ? "—"
+          : `${waterDepth.toFixed(2)} m`,
     },
     { label: "Eastward (avg)", value: formatCmS(u) },
     { label: "Northward (avg)", value: formatCmS(v) },
@@ -897,6 +904,14 @@ function renderDetailPoint(i, j) {
       value: `${Math.round(rockFraction * 100)}%`,
     },
     { label: "Cell state", value: cellState },
+    {
+      label: "Bed confidence",
+      value:
+        bedConfidence === null || bedConfidence === undefined
+          ? "—"
+          : `${Math.round(bedConfidence * 100)}%`,
+    },
+    { label: "Bed source", value: bedSource ?? "—" },
   ];
   const statsElement = $("detail-point-stats");
   statsElement.innerHTML = "";
@@ -1277,8 +1292,13 @@ function drawDetailStructure() {
   }
 
   const dp = state.detailPoint;
+  const meanBedConfidence = result.stats?.bed_confidence_mean;
+  const bedMeanNote =
+    meanBedConfidence === null || meanBedConfidence === undefined
+      ? ""
+      : ` · bed POC mean confidence ${Math.round(meanBedConfidence * 100)}%`;
   let captionText =
-    "Bed depth, rock obstacles and translucent water surface. Click a 10 m detail cell to show its vertical current profile.";
+    `Bed depth, rock obstacles and translucent water surface${bedMeanNote}. Click a 10 m detail cell to show its vertical current profile.`;
   if (dp && dp.i >= 0 && dp.i < nx && dp.j >= 0 && dp.j < ny) {
     const idx = dp.j * nx + dp.i;
     const xCenter = (dp.i + 0.5) * dx;
@@ -1375,17 +1395,27 @@ function drawDetailStructure() {
         result.layers?.speed?.[
           (result.layers?.n_sigma || result.layers?.speed?.length || 1) - 1
         ]?.[idx];
+      const bedSrc = result.bed_source?.[idx];
+      const bedConf = result.bed_confidence?.[idx];
+      const bedNote = bedSrc
+        ? ` · bed ${bedSrc}${bedConf !== null && bedConf !== undefined ? ` ${Math.round(bedConf * 100)}%` : ""}`
+        : "";
       captionText =
         `Cell i ${dp.i} · j ${dp.j} · depth ${depth.toFixed(
           1,
         )} m · surface ${formatCmS(surfaceSpeed)} · bed ${formatCmS(
           bottomSpeed,
-        )} · rock ${Math.round((rockFraction[idx] || 0) * 100)}%`;
+        )} · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
     } else {
       const isRock = Boolean(rockBlocked[idx]);
+      const bedSrc = result.bed_source?.[idx];
+      const bedConf = result.bed_confidence?.[idx];
+      const bedNote = bedSrc
+        ? ` · bed ${bedSrc}${bedConf !== null && bedConf !== undefined ? ` ${Math.round(bedConf * 100)}%` : ""}`
+        : "";
       captionText = `Cell i ${dp.i} · j ${dp.j} · ${
         isRock ? "rock obstacle" : "land / dry"
-      } · rock ${Math.round((rockFraction[idx] || 0) * 100)}%`;
+      } · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
     }
     quad(
       dp.i * dx,
