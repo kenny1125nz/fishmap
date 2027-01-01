@@ -33,6 +33,7 @@ const state = {
   illustrationShown: false,
   illustrationToken: 0,
   mediaModal: null,
+  showVectors: true,
   structureGLs: null,
   areaSelection: null,
   areaPreview: null,
@@ -49,6 +50,13 @@ const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
+const SPECIES_EMOJI = { kahawai: "🐟", snapper: "🐠" };
+const VARIABLE_EMOJI = { current_speed: "🌊", presence: "🎣", depth: "📏" };
+const VARIABLE_SHORT_LABEL = {
+  current_speed: "Current",
+  presence: "Presence",
+  depth: "Depth",
+};
 const SPEED_SCALE_MAX = 0.5; // m/s; fixed reference for colour scale and arrow length
 const SPEED_TO_CM_S = 100; // viewer displays currents in cm/s; API/model stay in m/s
 
@@ -1784,6 +1792,7 @@ function closeMediaModal() {
 function openInfoModal() {
   const modal = $("info-modal");
   if (!modal || !modal.hidden) return;
+  closeChoiceBars();
   modal.hidden = false;
   $("info-open").setAttribute("aria-expanded", "true");
   $("info-modal-close").focus();
@@ -2429,7 +2438,7 @@ const ArrowLayer = window.L
         while (svg.firstChild) svg.removeChild(svg.firstChild);
 
         const slice = this._slice;
-        if (!slice?.vectors || !$("vectors-toggle").checked) return;
+        if (!slice?.vectors || !state.showVectors) return;
         const { nx, ny, vectors } = slice;
         const bounds = slice._geoBounds || gridGeoBounds();
         const frame = gridProjectionFrame(slice, bounds);
@@ -2575,19 +2584,110 @@ function setStatus(text, isError = false) {
   status.classList.toggle("error", isError);
 }
 
-function fillSelect(select, options) {
-  select.innerHTML = "";
-  for (const option of options) {
-    const element = document.createElement("option");
-    element.value = option.value;
-    element.textContent = option.label;
-    select.append(element);
-  }
-}
-
 function sigmaLabel(sigma, index, count) {
   const descriptor = index === 0 ? "near surface" : index === count - 1 ? "near bed" : "mid-water";
   return `${index + 1}/${count} · σ ${sigma.toFixed(2)} · ${descriptor}`;
+}
+
+function speciesEmoji(species) {
+  return SPECIES_EMOJI[species?.id] ?? "🐟";
+}
+
+function speciesShortLabel(species) {
+  return String(species?.label ?? "").replace(/\s*\(demo\)\s*$/i, "");
+}
+
+function buildChoiceBar(container, options, onSelect) {
+  container.innerHTML = "";
+  for (const option of options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "choice-option";
+    button.dataset.value = option.value;
+    button.title = option.title;
+    button.setAttribute("aria-pressed", "false");
+    const emoji = document.createElement("span");
+    emoji.setAttribute("aria-hidden", "true");
+    emoji.textContent = option.emoji;
+    const label = document.createElement("span");
+    label.textContent = option.label;
+    button.append(emoji, label);
+    button.addEventListener("click", () => onSelect(option.value));
+    container.append(button);
+  }
+}
+
+function markChoiceBar(containerId, value) {
+  document.querySelectorAll(`#${containerId} .choice-option`).forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.value === value));
+  });
+}
+
+function setChoiceBarOpen(kind, open) {
+  const bar = $(`${kind}-bar`);
+  const toggle = $(`${kind}-toggle`);
+  if (!bar || !toggle) return;
+  bar.hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
+  if (open) {
+    const other = kind === "species" ? "variable" : "species";
+    const otherBar = $(`${other}-bar`);
+    const otherToggle = $(`${other}-toggle`);
+    if (otherBar) otherBar.hidden = true;
+    if (otherToggle) otherToggle.setAttribute("aria-expanded", "false");
+  }
+}
+
+function closeChoiceBars() {
+  setChoiceBarOpen("species", false);
+  setChoiceBarOpen("variable", false);
+}
+
+function updateSpeciesControl() {
+  const value = $("species-select").value;
+  const species = state.run.species.find((item) => item.id === value);
+  $("species-icon").textContent = speciesEmoji(species);
+  const label = species ? `Fish species: ${species.label}` : "Choose fish species";
+  $("species-toggle").title = label;
+  $("species-toggle").setAttribute("aria-label", label);
+  markChoiceBar("species-bar", value);
+}
+
+function updateVariableControl() {
+  const value = $("variable-select").value;
+  const meta = variableMeta(value);
+  $("variable-icon").textContent = VARIABLE_EMOJI[value] ?? "📊";
+  const label = meta ? `Map variable: ${meta.label}` : "Choose map variable";
+  $("variable-toggle").title = label;
+  $("variable-toggle").setAttribute("aria-label", label);
+  markChoiceBar("variable-bar", value);
+}
+
+function updateDepthControl() {
+  const slider = $("sigma-select");
+  const sigmas = state.run?.site?.sigma_centers ?? [];
+  const index = Number(slider.value) || 0;
+  const count = sigmas.length || 1;
+  const sigma = sigmas[index] ?? 0;
+  const label = sigmaLabel(sigma, index, count);
+  slider.setAttribute("aria-valuetext", label);
+  slider.title = label;
+  const readout = $("depth-readout");
+  readout.textContent = `${index + 1}/${count}`;
+  readout.title = label;
+}
+
+function selectChoice(kind, value) {
+  const input = $(kind === "species" ? "species-select" : "variable-select");
+  if (input.value === value) {
+    closeChoiceBars();
+    return;
+  }
+  input.value = value;
+  if (kind === "species") updateSpeciesControl();
+  else updateVariableControl();
+  closeChoiceBars();
+  loadSlice();
 }
 
 function shortTime(iso) {
@@ -2764,24 +2864,42 @@ function toggleTimePlayback() {
 
 function populateControls() {
   const run = state.run;
-  fillSelect(
-    $("species-select"),
-    run.species.map((species) => ({ value: species.id, label: species.label })),
-  );
-  buildTimeSlider();
-  const variables = UI_VARIABLES.map((id) => variableMeta(id)).filter(Boolean);
-  fillSelect(
-    $("variable-select"),
-    variables.map((meta) => ({ value: meta.id, label: meta.label })),
-  );
-  const sigmaCount = run.site.sigma_centers.length;
-  fillSelect(
-    $("sigma-select"),
-    run.site.sigma_centers.map((sigma, index) => ({
-      value: String(index),
-      label: sigmaLabel(sigma, index, sigmaCount),
+  $("species-select").value = run.species[0]?.id ?? "";
+  buildChoiceBar(
+    $("species-bar"),
+    run.species.map((species) => ({
+      value: species.id,
+      label: speciesShortLabel(species),
+      title: `Fish species: ${species.label}`,
+      emoji: speciesEmoji(species),
     })),
+    (value) => selectChoice("species", value),
   );
+  updateSpeciesControl();
+
+  const variables = UI_VARIABLES.map((id) => variableMeta(id)).filter(Boolean);
+  $("variable-select").value = variables[0]?.id ?? "";
+  buildChoiceBar(
+    $("variable-bar"),
+    variables.map((meta) => ({
+      value: meta.id,
+      label: VARIABLE_SHORT_LABEL[meta.id] ?? meta.label,
+      title: `Map variable: ${meta.label}`,
+      emoji: VARIABLE_EMOJI[meta.id] ?? "📊",
+    })),
+    (value) => selectChoice("variable", value),
+  );
+  updateVariableControl();
+
+  const sigmaCount = run.site.sigma_centers.length;
+  const slider = $("sigma-select");
+  slider.min = "0";
+  slider.max = String(Math.max(0, sigmaCount - 1));
+  slider.step = "1";
+  slider.value = "0";
+  updateDepthControl();
+
+  buildTimeSlider();
 
   $("run-meta").textContent = `${run.scenario.mode.toUpperCase()} · ${run.scenario.source}`;
   $("run-meta").title = `Run time: ${formatTime(run.scenario.run_time)}`;
@@ -2801,9 +2919,31 @@ function observeResize() {
 }
 
 function bindEvents() {
-  for (const id of ["species-select", "variable-select", "sigma-select"]) {
-    $(id).addEventListener("change", () => loadSlice());
-  }
+  $("species-toggle").addEventListener("click", () => {
+    setChoiceBarOpen("species", $("species-bar").hidden);
+  });
+  $("variable-toggle").addEventListener("click", () => {
+    setChoiceBarOpen("variable", $("variable-bar").hidden);
+  });
+  $("sigma-select").addEventListener("input", updateDepthControl);
+  $("sigma-select").addEventListener("change", () => loadSlice());
+  $("sigma-select").addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const slider = event.currentTarget;
+    const delta = event.key === "ArrowUp" ? -1 : 1;
+    const next = Math.max(
+      Number(slider.min),
+      Math.min(Number(slider.max), Number(slider.value) + delta),
+    );
+    if (next === Number(slider.value)) return;
+    slider.value = String(next);
+    updateDepthControl();
+    loadSlice();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest?.(".map-tools")) closeChoiceBars();
+  });
   $("time-slider").addEventListener("input", () => {
     const raw = Number($("time-slider").value);
     const nearest = nearestTimeIndex(raw);
@@ -2819,7 +2959,12 @@ function bindEvents() {
     setTimeIndex(state.timeIndex, false);
   });
   $("time-play").addEventListener("click", toggleTimePlayback);
-  $("vectors-toggle").addEventListener("change", () => {
+  $("vectors-toggle").addEventListener("click", () => {
+    closeChoiceBars();
+    state.showVectors = !state.showVectors;
+    const button = $("vectors-toggle");
+    button.setAttribute("aria-pressed", String(state.showVectors));
+    button.title = state.showVectors ? "Hide current arrows" : "Show current arrows";
     state.arrowLayer?.redraw();
     state.detailArrowLayer?.redraw();
   });
@@ -2860,6 +3005,7 @@ function bindEvents() {
     if (event.key !== "Escape") return;
     if (!$("info-modal").hidden) closeInfoModal();
     else if (state.mediaModal) closeMediaModal();
+    else if (!$("species-bar").hidden || !$("variable-bar").hidden) closeChoiceBars();
     else if (!$("point-panel").hidden) closePointPanel();
   });
   window.addEventListener("resize", () => {
@@ -2879,6 +3025,7 @@ function openPointPanel() {
   const panel = $("point-panel");
   const button = $("point-open");
   if (!panel || !panel.hidden) return;
+  closeChoiceBars();
   panel.hidden = false;
   button.hidden = true;
   button.setAttribute("aria-expanded", "true");

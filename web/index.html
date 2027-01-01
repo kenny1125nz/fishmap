@@ -11,34 +11,28 @@
 <body>
   <div id="map" class="map" aria-label="Map of the Wellington Harbour area with modelled tide current and demo fish presence overlays"></div>
 
-  <div class="left-stack">
-    <section class="panel controls-panel" aria-labelledby="controls-heading">
-      <div class="panel-head">
-        <h2 id="controls-heading">Display</h2>
-        <div class="panel-head-actions">
-          <button type="button" id="info-open" class="panel-expand" title="Details & help" aria-label="Details and help" aria-haspopup="dialog" aria-expanded="false" aria-controls="info-modal">ℹ️</button>
-          <button type="button" class="panel-toggle" data-target="controls-body" aria-expanded="true" aria-label="Collapse display controls">−</button>
-        </div>
-      </div>
-      <div id="controls-body" class="panel-body">
-        <div class="controls">
-          <label class="span-2">Species
-            <select id="species-select"></select>
-          </label>
-          <label class="span-2">Variable
-            <select id="variable-select"></select>
-          </label>
-          <label class="span-2">Depth layer
-            <select id="sigma-select"></select>
-          </label>
-          <label class="check span-2">
-            <input type="checkbox" id="vectors-toggle" checked>
-            Current arrows
-          </label>
-        </div>
-      </div>
-    </section>
+  <div class="map-tools">
+    <div class="tool-strip">
+      <button type="button" id="species-toggle" class="map-tool emoji-tool" title="Fish species" aria-label="Choose fish species" aria-haspopup="true" aria-expanded="false" aria-controls="species-bar">
+        <span id="species-icon" aria-hidden="true">🐟</span>
+      </button>
+      <button type="button" id="variable-toggle" class="map-tool emoji-tool" title="Map variable" aria-label="Choose map variable" aria-haspopup="true" aria-expanded="false" aria-controls="variable-bar">
+        <span id="variable-icon" aria-hidden="true">🌊</span>
+      </button>
+      <button type="button" id="vectors-toggle" class="map-tool" title="Hide current arrows" aria-label="Toggle current arrows" aria-pressed="true">
+        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 12h15M13 6l6 6-6 6"></path>
+        </svg>
+      </button>
+      <button type="button" id="info-open" class="map-tool emoji-tool" title="Details & help" aria-label="Details and help" aria-haspopup="dialog" aria-expanded="false" aria-controls="info-modal">ℹ️</button>
+    </div>
+    <div id="species-bar" class="choice-bar species-bar" role="group" aria-label="Fish species" hidden></div>
+    <div id="variable-bar" class="choice-bar variable-bar" role="group" aria-label="Map variable" hidden></div>
+    <input type="hidden" id="species-select" value="">
+    <input type="hidden" id="variable-select" value="">
+  </div>
 
+  <div class="left-stack">
     <section id="structure-panel" class="panel structure-panel" aria-labelledby="structure-heading" hidden>
       <div class="panel-head">
         <h2 id="structure-heading">Simulated 3D underwater structure</h2>
@@ -74,6 +68,17 @@
   </div>
 
   <a id="map-attribution" class="map-attribution" href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener" title="Aerial imagery attribution — opens LINZ copyright">Aerial imagery © LINZ CC BY 4.0</a>
+
+  <div class="depth-control" role="group" aria-label="Depth layer">
+    <span class="depth-label">Depth</span>
+    <div class="depth-body">
+      <div class="depth-slider-wrap">
+        <input id="sigma-select" class="depth-slider" type="range" min="0" max="7" step="1" value="0" orient="vertical" aria-orientation="vertical" aria-label="Depth layer">
+      </div>
+      <div class="depth-scale" aria-hidden="true"><span>surface</span><span>bed</span></div>
+    </div>
+    <output id="depth-readout" class="depth-readout" for="sigma-select">1/8</output>
+  </div>
 
   <button type="button" id="point-open" class="point-open" title="Point inspection" aria-label="Open point inspection" aria-haspopup="dialog" aria-expanded="false" aria-controls="point-panel">
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -181,7 +186,7 @@
         </section>
         <section class="info-section">
           <h4>How to use</h4>
-          <p class="hint">Click any map cell to inspect it in the Point inspection panel. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
+          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable and current arrows; drag the right-side vertical slider to change depth layer. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
           <p class="hint">Vertical profiles: σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
           <p class="hint">On-demand detail: at maximum zoom, click Select area to drag a new box on the map, then Run 10 m detail. Click any 10 m detail cell for bed confidence/source and its vertical current profile.</p>
         </section>

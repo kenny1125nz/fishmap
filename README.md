@@ -257,9 +257,9 @@ Outputs in `data/processed/depth/`:
 - `wellington-harbour-depth.png` / `-preview.jpg` — north-up preview
 - `wellington-harbour-depth.json` — sources, attribution, counts, statistics
 
-The viewer exposes this layer as **Water depth** in the Display panel; clicking
-a water cell shows its depth in the point card. Raw contour and identify-sample
-caches are kept under `data/raw/bathymetry/`.
+The viewer exposes this layer as **Depth** in the left-side map variable button
+bar; clicking a water cell and opening point inspection shows its depth. Raw
+contour and identify-sample caches are kept under `data/raw/bathymetry/`.
 Contour data: Greater Wellington Regional Council / LINZ Data Service. Depth
 raster: Greater Wellington Regional Council. This is not a navigation product;
 not for navigation.
