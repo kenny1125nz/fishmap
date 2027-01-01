@@ -1,0 +1,32 @@
+site:
+  site_id: nz-macro
+  display_name: New Zealand Surrounding Seas (macro)
+  crs: EPSG:2193
+  datum: NZTM2000
+  vertical_datum: Chart Datum (macro est.)
+  # 1200 km × 1800 km NZ surrounding-seas macro grid at 50 km cells.
+  x0: 900000
+  y0: 4600000
+  dx: 50000
+  dy: 50000
+  nx: 24
+  ny: 36
+  n_sigma: 8
+
+scenario:
+  mode: forecast
+  run_time: "2027-01-02T00:00:00+13:00"
+  source: "NZ macro pilot: Open-Meteo Marine ocean currents/sea level/waves sampled on a 50 km NZ grid"
+
+times_hours: [0, 6, 12]
+
+species:
+  - id: kahawai
+    label: Kahawai (demo)
+  - id: snapper
+    label: Snapper (demo)
+
+water_mask: data/processed/masks/nz-macro-water-mask.npz
+water_mask_hires: data/processed/masks/nz-macro-water-mask-hires.png
+depth_grid: data/processed/depth/nz-macro-depth.npz
+hydro_run: data/processed/hydro/nz-macro-001.json

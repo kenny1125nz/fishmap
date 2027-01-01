@@ -159,6 +159,7 @@ def get_available_runs() -> tuple[DemoRun, ...]:
     """Return the default harbour run plus optional pilot runs when present."""
     runs = [get_demo_run()]
     for relative in (
+        "configs/sites/nz-macro.yaml",
         "configs/sites/makara-beach.yaml",
         "configs/sites/wellington-coast.yaml",
     ):

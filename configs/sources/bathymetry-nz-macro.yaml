@@ -1,0 +1,16 @@
+area_id: nz-macro
+site_config: configs/sites/nz-macro.yaml
+
+dataset: gebco2020
+endpoint: https://api.opentopodata.org/v1/gebco2020
+batch_size: 100
+requests_per_second: 1.0
+min_depth_m: 10.0
+raw_dir: data/raw/bathymetry
+raw_name: nz-macro-gebco2020.json
+output_dir: data/processed/depth
+output_name: nz-macro-depth
+mask_output_dir: data/processed/masks
+mask_name: nz-macro-water-mask
+attribution: "GEBCO Compilation Group (2020) GEBCO 2020 Grid; subset via OpenTopoData"
+source_url: https://www.gebco.net/

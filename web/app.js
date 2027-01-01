@@ -2238,7 +2238,7 @@ function setupMap() {
   const map = L.map("map", {
     zoomControl: false,
     attributionControl: false,
-    minZoom: 9,
+    minZoom: 4,
     maxZoom: 18,
     preferCanvas: true,
   });
@@ -2258,7 +2258,7 @@ function setupMap() {
   const key = getLinzStandardKey();
   const aerial = L.tileLayer(
     `https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api=${encodeURIComponent(key)}`,
-    { minZoom: 9, maxZoom: 22, maxNativeZoom: 22, tileSize: 256 },
+    { minZoom: 4, maxZoom: 22, maxNativeZoom: 22, tileSize: 256 },
   );
   aerial.on("tileerror", () => {
     if (!state.tileErrorShown) {
@@ -2416,11 +2416,13 @@ function buildRunBar() {
       label: String(run.site?.display_name ?? run.run_id).replace(/\s*\([^)]*\)\s*$/, ""),
       title: `Area: ${run.site?.display_name ?? run.run_id}`,
       emoji:
-        run.site?.site_id === "makara-beach"
-          ? "🌊"
-          : run.site?.site_id === "wellington-coast-pilot"
-            ? "🧭"
-            : "🏙️",
+        run.site?.site_id === "nz-macro"
+          ? "🌏"
+          : run.site?.site_id === "makara-beach"
+            ? "🌊"
+            : run.site?.site_id === "wellington-coast-pilot"
+              ? "🧭"
+              : "🏙️",
     })),
     (value) => {
       if (value === state.run?.run_id) return;

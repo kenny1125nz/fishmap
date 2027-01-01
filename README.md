@@ -56,7 +56,10 @@ Config: `configs/runs/wellington-tide.yaml`.
   around New Zealand (lat -48..-33, lon 164..180), 6-hourly for 7 days, with
   ocean current speed/direction/u/v, sea level, SST and wave height/period/
   direction. This is the coarse Level 0 background for downscaling Cook Strait
-  and Wellington coast models; see `docs/macro-model.md`.
+  and Wellington coast models; see `docs/macro-model.md`. It is also exposed
+  as the 🌏 New Zealand Surrounding Seas viewer run (`nz-macro-001`) on a
+  24 × 36 cell / 50 km NZ grid; map zoom now goes down to 4 so the whole
+  macro region fits on screen.
 - **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
   `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
   the harbour run and selectable with the 🗺️ area button in the viewer.

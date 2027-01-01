@@ -18,6 +18,12 @@ surrounding-ocean background first.
   coarse grid; attribution Open-Meteo.com CC BY 4.0).
 - This is deliberately coarse and low-frequency: it provides the broad ocean
   current/sea-level/wave context around New Zealand, not local reef detail.
+- Viewer run: `nz-macro-001` (site grid 24 × 36 cells at 50 km, 28 six-hourly
+  frames), selectable as 🌏 New Zealand Surrounding Seas in the 🗺️ area bar.
+  Map minimum zoom is lowered to 4 (LINZ aerial tiles load down to z4) so the
+  whole New Zealand macro region fits on screen; the macro run fits at zoom 5
+  on desktop. Site mask/depth are built by `scripts/build_nz_macro_site.py`
+  (GEBCO via OpenTopoData) and the viewer run by `scripts/build_nz_macro_run.py`.
 
 ## Level 1 — Cook Strait / Wellington regional nest (next)
 
