@@ -15,7 +15,7 @@ const state = {
   maskAlphaCanvas: null,
 };
 
-const UI_VARIABLES = ["current_speed", "presence"];
+const UI_VARIABLES = ["current_speed", "presence", "depth"];
 
 const PALETTES = {
   current_speed: [
@@ -31,6 +31,13 @@ const PALETTES = {
     [123, 204, 196],
     [44, 140, 190],
     [8, 64, 129],
+  ],
+  depth: [
+    [255, 245, 200],
+    [170, 230, 220],
+    [80, 180, 220],
+    [30, 100, 180],
+    [8, 30, 80],
   ],
   default: [
     [241, 245, 249],
@@ -141,7 +148,11 @@ function createStaticSource() {
       let values;
       let mask;
       let selectedSpecies = null;
-      if (variable === "current_speed") {
+      if (variable === "depth") {
+        if (!hydro.depth) throw new Error("Depth grid is not available");
+        values = hydro.depth;
+        mask = values.map((value) => value !== null);
+      } else if (variable === "current_speed") {
         const u = hydro.u[sigmaIndex];
         const v = hydro.v[sigmaIndex];
         values = u.map((component, index) => {
@@ -212,6 +223,7 @@ function createStaticSource() {
       const index = j * site.nx + i;
       const profiles = {
         current_speed: [],
+        depth: [],
         u: [],
         v: [],
         presence: [],
@@ -228,6 +240,7 @@ function createStaticSource() {
             ? null
             : Math.round(Math.hypot(u, v) * 1e4) / 1e4,
         );
+        profiles.depth.push(hydro.depth ? hydro.depth[index] : null);
         profiles.presence.push(presence);
         profiles.confidence.push(
           presence === null ? null : speciesBundle.confidence[sigmaIndex][index],
@@ -865,6 +878,7 @@ function renderPoint() {
   const sigmaIndex = Number($("sigma-select").value);
   const profiles = point.profiles;
   const speed = profiles.current_speed?.[sigmaIndex];
+  const waterDepth = profiles.depth?.[sigmaIndex];
   const u = profiles.u?.[sigmaIndex];
   const v = profiles.v?.[sigmaIndex];
   const presence = profiles.presence?.[sigmaIndex];
@@ -877,6 +891,13 @@ function renderPoint() {
       value: speed === null || speed === undefined ? "—" : `${speed.toFixed(2)} m/s`,
     },
     {
+      label: "Water depth",
+      value:
+        waterDepth === null || waterDepth === undefined
+          ? "—"
+          : `${waterDepth.toFixed(2)} m`,
+    },
+    {
       label: "Presence likelihood",
       value: hasPresence ? presence.toFixed(2) : "—",
     },
@@ -885,11 +906,12 @@ function renderPoint() {
       value: hasPresence ? formatNumber(confidence, 2) : "—",
     },
     {
-      label: "Current (u, v)",
-      value:
-        u === null || u === undefined || v === null || v === undefined
-          ? "—"
-          : `${u.toFixed(2)}, ${v.toFixed(2)} m/s`,
+      label: "Eastward current",
+      value: u === null || u === undefined ? "—" : `${u.toFixed(2)} m/s`,
+    },
+    {
+      label: "Northward current",
+      value: v === null || v === undefined ? "—" : `${v.toFixed(2)} m/s`,
     },
   ];
 

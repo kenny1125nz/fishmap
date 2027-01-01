@@ -5,6 +5,7 @@ from fishmap.contracts.fields import (
     VARIABLES,
     VARIABLE_ORDER,
     VariableMeta,
+    variables_for_run,
 )
 from fishmap.contracts.grid import GridSpec
 from fishmap.contracts.run import RunSummary, ScenarioRef, SpeciesSpec
@@ -18,4 +19,5 @@ __all__ = [
     "VARIABLES",
     "VARIABLE_ORDER",
     "VariableMeta",
+    "variables_for_run",
 ]

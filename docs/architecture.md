@@ -154,11 +154,14 @@ configs/sites/wellington-harbour-demo.yaml
    (synthetic u,v)        (speed, vorticity)     (presence + confidence/mask)
         │
         ▼
- pipeline/demo.py ──▶ query/service.py ──▶ api/app.py ──▶ web/ (canvas viewer)
+ pipeline/demo.py ──▶ query/service.py ──▶ api/app.py ──▶ web/ (Leaflet viewer)
 ```
 
-The demo is labelled `synthetic` everywhere. It is not real bathymetry,
-forecasts, or fishing advice.
+Current, feature and fish-presence fields are synthetic demo data. The viewer
+also uses real map context and static layers: LINZ Aerial basemap, a water mask
+from LINZ Topographic vector coastline / Chart NZ 4633, and an interpolated
+depth grid from GWRC/LINZ bathymetry. Not for navigation, forecasts, or fishing
+advice.
 
 ## Data contracts (v0)
 

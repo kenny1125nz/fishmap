@@ -14,13 +14,16 @@ boundaries, and [idea.md](idea.md) for the concept and modelling plan.
 
 ## Status
 
-Step 0: synthetic vertical slice only.
+Early Step 0 prototype.
 
 - Synthetic current field → derived speed/vorticity → demo presence likelihood.
-- Thin FastAPI query layer and a dependency-free canvas viewer.
-- No real bathymetry, weather, tides, or hydrodynamic solver yet.
-- Everything in the demo is labelled `synthetic`. It is **not** real bathymetry,
-  forecasts, navigation information, or fishing advice.
+- Real map context: LINZ Aerial basemap loaded directly in the browser; water
+  mask from LINZ Topographic vector coastline / Chart NZ 4633; interpolated
+  depth from GWRC/LINZ bathymetry.
+- Thin FastAPI query layer and a Leaflet viewer.
+- Current, feature and fish-presence fields are still synthetic; no real
+  weather, tides, or hydrodynamic solver yet.
+- Not for navigation, forecasts, or fishing advice.
 
 ## Run the demo
 
@@ -122,7 +125,9 @@ Outputs in `data/processed/depth/`:
 - `wellington-harbour-depth.png` / `-preview.jpg` — north-up preview
 - `wellington-harbour-depth.json` — sources, attribution, counts, statistics
 
-Raw contour and identify-sample caches are kept under `data/raw/bathymetry/`.
+The viewer exposes this layer as **Water depth** in the Display panel; clicking
+a water cell shows its depth in the point card. Raw contour and identify-sample
+caches are kept under `data/raw/bathymetry/`.
 Contour data: Greater Wellington Regional Council / LINZ Data Service. Depth
 raster: Greater Wellington Regional Council. This is not a navigation product;
 not for navigation.

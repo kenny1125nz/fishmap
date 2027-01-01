@@ -18,6 +18,7 @@ from fishmap.contracts import (
     VARIABLE_ORDER,
     RunSummary,
     SpeciesSpec,
+    variables_for_run,
 )
 from fishmap.pipeline.demo import DemoRun, get_demo_run
 
@@ -52,7 +53,7 @@ class QueryService:
             scenario=run.scenario,
             times=run.times,
             species=run.species,
-            variables=[VARIABLES[name] for name in VARIABLE_ORDER],
+            variables=variables_for_run(run.depth is not None),
             disclaimer=run.disclaimer,
         )
 
@@ -106,6 +107,17 @@ class QueryService:
 
         hydro = run.hydro[time_index]
         features = run.features[time_index]
+        if variable == "depth":
+            if run.depth is None:
+                raise InvalidQueryError("Depth grid is not available for this run")
+            depth_layers = np.broadcast_to(
+                run.depth[None, :, :], hydro.u.shape
+            ).copy()
+            depth_valid = np.isfinite(depth_layers)
+            if run.water_mask is not None:
+                depth_valid = depth_valid & run.water_mask[None, :, :]
+            return depth_layers, depth_valid
+
         non_species_mask = None
         if run.water_mask is not None:
             non_species_mask = np.broadcast_to(
@@ -242,6 +254,7 @@ class QueryService:
 
         profile_variables = (
             "current_speed",
+            "depth",
             "u",
             "v",
             "vorticity",

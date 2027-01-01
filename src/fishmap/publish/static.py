@@ -15,9 +15,8 @@ import numpy as np
 
 from fishmap.config import REPO_ROOT
 from fishmap.contracts import (
-    VARIABLES,
-    VARIABLE_ORDER,
     RunSummary,
+    variables_for_run,
 )
 from fishmap.pipeline.demo import DemoRun, build_demo_run
 
@@ -80,7 +79,7 @@ def export_static_site(
         scenario=run.scenario,
         times=run.times,
         species=run.species,
-        variables=[VARIABLES[name] for name in VARIABLE_ORDER],
+        variables=variables_for_run(run.depth is not None),
         disclaimer=run.disclaimer,
     )
     _write_json(data_dir / "run.json", summary.model_dump(mode="json"))
@@ -100,6 +99,11 @@ def export_static_site(
         else:
             u_layers = [_flat_nullable(layer, 4, water_mask) for layer in hydro.u]
             v_layers = [_flat_nullable(layer, 4, water_mask) for layer in hydro.v]
+        depth_layers = (
+            _flat_nullable(run.depth, 2, water_mask)
+            if run.depth is not None
+            else None
+        )
         _write_json(
             times_dir / f"t{time_index}.json",
             {
@@ -108,6 +112,7 @@ def export_static_site(
                 "time": time.isoformat(),
                 "u": u_layers,
                 "v": v_layers,
+                "depth": depth_layers,
             },
         )
         for species in run.species:

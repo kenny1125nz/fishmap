@@ -26,6 +26,13 @@ VARIABLES: dict[str, VariableMeta] = {
         value_range=(0.0, 1.0),
         description="Demo presence likelihood; uncalibrated.",
     ),
+    "depth": VariableMeta(
+        id="depth",
+        label="Water depth",
+        unit="m",
+        value_range=(0.0, 40.0),
+        description="Positive metres below chart datum; interpolated from GWRC/LINZ bathymetry.",
+    ),
     "confidence": VariableMeta(
         id="confidence",
         label="Confidence",
@@ -57,6 +64,7 @@ VARIABLES: dict[str, VariableMeta] = {
 VARIABLE_ORDER: tuple[str, ...] = (
     "current_speed",
     "presence",
+    "depth",
     "confidence",
     "vorticity",
     "u",
@@ -65,3 +73,12 @@ VARIABLE_ORDER: tuple[str, ...] = (
 
 # Variables that only make sense for a selected species.
 REQUIRES_SPECIES: frozenset[str] = frozenset({"presence", "confidence"})
+
+
+def variables_for_run(has_depth: bool) -> list[VariableMeta]:
+    """Variables advertised by a run; depth is omitted when no grid is loaded."""
+    return [
+        VARIABLES[name]
+        for name in VARIABLE_ORDER
+        if name != "depth" or has_depth
+    ]

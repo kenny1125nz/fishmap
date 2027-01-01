@@ -14,11 +14,12 @@ from fishmap.contracts import GridSpec, ScenarioRef, SpeciesSpec
 from fishmap.features import FeatureState, derive_features
 from fishmap.fish.demo import PresenceEstimate, demo_presence
 from fishmap.hydro.synthetic import HydroState, synthetic_hydro
-from fishmap.masks import load_water_mask, resolve_data_path
+from fishmap.masks import load_depth_grid, load_water_mask, resolve_data_path
 
 DEMO_DISCLAIMER = (
-    "Synthetic demo data only. Not real bathymetry, forecasts, navigation "
-    "information, or fishing advice."
+    "Current, feature and fish-presence fields are synthetic demo data. "
+    "Aerial, chart and topographic data © LINZ CC BY 4.0. Depth is interpolated "
+    "from GWRC/LINZ bathymetry. Not for navigation or fishing advice."
 )
 
 
@@ -34,6 +35,7 @@ class DemoRun:
     presence: tuple[dict[str, PresenceEstimate], ...]
     water_mask: np.ndarray | None = None
     water_mask_hires_path: Path | None = None
+    depth: np.ndarray | None = None
     disclaimer: str = DEMO_DISCLAIMER
 
 
@@ -55,6 +57,7 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
     ]
     water_mask = load_water_mask(config.water_mask, grid)
     water_mask_hires_path = resolve_data_path(config.water_mask_hires)
+    depth = load_depth_grid(config.depth_grid, grid)
     return DemoRun(
         run_id="demo-synthetic-001",
         site=grid,
@@ -66,6 +69,7 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
         presence=presence,
         water_mask=water_mask,
         water_mask_hires_path=water_mask_hires_path,
+        depth=depth,
     )
 
 

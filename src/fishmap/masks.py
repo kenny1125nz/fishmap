@@ -45,3 +45,24 @@ def load_water_mask(relative_path: str | None, grid: GridSpec) -> np.ndarray | N
             f"Water mask shape {water.shape} does not match expected {(grid.ny, grid.nx)}"
         )
     return water
+
+
+def load_depth_grid(relative_path: str | None, grid: GridSpec) -> np.ndarray | None:
+    """Return a float ``(ny, nx)`` depth grid (metres, positive down), or None."""
+    path = resolve_data_path(relative_path)
+    if path is None:
+        return None
+    with np.load(path) as data:
+        depth = data["depth"].astype(np.float32)
+        stored_nx = int(data["nx"]) if "nx" in data else grid.nx
+        stored_ny = int(data["ny"]) if "ny" in data else grid.ny
+    if (stored_nx, stored_ny) != (grid.nx, grid.ny):
+        raise ValueError(
+            f"Depth grid {(stored_nx, stored_ny)} does not match site grid "
+            f"{(grid.nx, grid.ny)}"
+        )
+    if depth.shape != (grid.ny, grid.nx):
+        raise ValueError(
+            f"Depth shape {depth.shape} does not match expected {(grid.ny, grid.nx)}"
+        )
+    return depth
