@@ -24,6 +24,10 @@ surrounding-ocean background first.
   whole New Zealand macro region fits on screen; the macro run fits at zoom 5
   on desktop. Site mask/depth are built by `scripts/build_nz_macro_site.py`
   (GEBCO via OpenTopoData) and the viewer run by `scripts/build_nz_macro_run.py`.
+- Tide curve: only local-scale runs (Wellington Harbour and Makara Beach)
+  draw the single-site tide-height wave. At NZ macro and Wellington Coast
+  regional scale the timeline uses a neutral track/marker because one tide
+  curve is not representative across a large region.
 - Zoom/pan auto-selection: below zoom 8 the NZ macro run is active; at zoom 8+
   inside the Wellington Coast grid it switches to the 500 m coast pilot; at
   zoom 10+ inside Wellington Harbour it switches to the 160 m harbour run; at

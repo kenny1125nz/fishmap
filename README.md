@@ -62,6 +62,9 @@ Config: `configs/runs/wellington-tide.yaml`.
   viewer has no area-selector button: zoom/pan automatically switches from
   NZ macro to Wellington Coast (z≥8), Wellington Harbour (z≥10, 160 m) or
   Makara Beach (z≥11, 100 m), choosing the finer grid where regions overlap.
+  The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
+  Makara Beach); NZ macro and regional coast views use a neutral timeline
+  marker because a single tide curve is not meaningful across those scales.
 - **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
   `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
   the harbour run and selected automatically by zoom/pan. They now take their

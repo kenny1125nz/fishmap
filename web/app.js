@@ -2786,6 +2786,47 @@ function drawTideWave() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
+  const siteId = state.run?.site?.site_id;
+  const localTideCurve =
+    siteId === "wellington-harbour-demo" || siteId === "makara-beach";
+  if (!localTideCurve) {
+    // A single tide-height curve is not representative at NZ/regional scale.
+    // Keep the timeline usable with a neutral track and active-time marker.
+    const window = currentTimelineWindow();
+    const activeMinute = state.timeMinutes[state.timeIndex] ?? 0;
+    const progress = Math.max(
+      0,
+      Math.min(1, (activeMinute - window.start) / window.length),
+    );
+    const thumbWidth =
+      parseFloat(getComputedStyle(slider).getPropertyValue("--time-thumb-w")) ||
+      32;
+    const markerX =
+      thumbWidth / 2 + progress * Math.max(0, width - thumbWidth);
+    const midY = height / 2;
+    ctx.beginPath();
+    ctx.moveTo(thumbWidth / 2, midY);
+    ctx.lineTo(width - thumbWidth / 2, midY);
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.5)";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(markerX, 0);
+    ctx.lineTo(markerX, height);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(15, 118, 110, 0.45)";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(markerX, midY, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    return;
+  }
+
   const timeWindow = currentTimelineWindow();
   const samples = [];
   const startHeight = tideHeightAtMinute(minutes, heights, timeWindow.start);
