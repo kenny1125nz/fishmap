@@ -668,6 +668,7 @@ h3 {
 }
 
 .time-slider-wrap {
+  --time-thumb-w: 32px;
   position: relative;
   height: 60px;
   overflow: hidden;
@@ -687,37 +688,34 @@ h3 {
 
 #time-slider {
   position: absolute;
-  top: 50%;
-  left: 0;
+  inset: 0;
   z-index: 1;
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 10px;
+  height: 100%;
   margin: 0;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    rgba(15, 118, 110, 0.92) 0%,
-    rgba(15, 118, 110, 0.92) var(--progress, 0%),
-    rgba(255, 255, 255, 0.62) var(--progress, 0%),
-    rgba(255, 255, 255, 0.62) 100%
-  );
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.1);
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
   outline: none;
-  transform: translateY(-50%);
+}
+
+#time-slider::-webkit-slider-runnable-track {
+  height: 60px;
+  background: transparent;
 }
 
 #time-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 24px;
-  height: 24px;
-  border: 3px solid var(--accent);
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3);
+  width: 32px;
+  height: 60px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   cursor: grab;
 }
 
@@ -725,24 +723,25 @@ h3 {
   cursor: grabbing;
 }
 
-#time-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border: 3px solid var(--accent);
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.3);
-  cursor: grab;
-}
-
 #time-slider::-moz-range-track {
-  height: 10px;
-  border-radius: 999px;
+  height: 60px;
   background: transparent;
 }
 
+#time-slider::-moz-range-thumb {
+  width: 32px;
+  height: 60px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: grab;
+}
+
 #time-slider:focus-visible {
-  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.25);
+  outline: 3px solid rgba(15, 118, 110, 0.42);
+  outline-offset: -3px;
+  border-radius: 11px;
 }
 
 .time-ticks {
@@ -1617,18 +1616,22 @@ h3 {
     display: none;
   }
 
-  #time-slider {
-    height: 8px;
+  #time-slider::-webkit-slider-runnable-track {
+    height: 48px;
   }
 
   #time-slider::-webkit-slider-thumb {
-    width: 20px;
-    height: 20px;
+    width: 32px;
+    height: 48px;
+  }
+
+  #time-slider::-moz-range-track {
+    height: 48px;
   }
 
   #time-slider::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
+    width: 32px;
+    height: 48px;
   }
 
   .structure-canvas-wrap {

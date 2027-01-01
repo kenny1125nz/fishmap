@@ -2602,21 +2602,32 @@ function drawTideWave() {
   ctx.stroke();
 
   const currentMinutes = Math.max(0, Math.min(total, Number(slider.value) || 0));
-  const currentX = (currentMinutes / total) * width;
+  const progress = currentMinutes / total;
+  const thumbWidth =
+    parseFloat(getComputedStyle(slider).getPropertyValue("--time-thumb-w")) ||
+    32;
+  const markerX =
+    thumbWidth / 2 + progress * Math.max(0, width - thumbWidth);
   let markerIndex = 0;
   while (
     markerIndex < points.length - 2 &&
-    points[markerIndex + 1].x < currentX
+    points[markerIndex + 1].x < markerX
   ) {
     markerIndex += 1;
   }
   const p0 = points[markerIndex];
   const p1 = points[Math.min(points.length - 1, markerIndex + 1)];
   const dx = p1.x - p0.x || 1;
-  const fraction = Math.max(0, Math.min(1, (currentX - p0.x) / dx));
+  const fraction = Math.max(0, Math.min(1, (markerX - p0.x) / dx));
   const currentY = p0.y + (p1.y - p0.y) * fraction;
   ctx.beginPath();
-  ctx.arc(currentX, currentY, 4, 0, Math.PI * 2);
+  ctx.moveTo(markerX, 0);
+  ctx.lineTo(markerX, height);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "rgba(15, 118, 110, 0.45)";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(markerX, currentY, 4.5, 0, Math.PI * 2);
   ctx.fillStyle = "#1d4ed8";
   ctx.fill();
   ctx.lineWidth = 2;
