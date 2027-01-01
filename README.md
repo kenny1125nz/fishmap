@@ -124,10 +124,12 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   **exposed rock** (low-saturation bright mineral-coloured textured land within
   10 m of the chart waterline) from **submerged/awash rock** (bright,
   low-saturation mineral texture inside chart water), while rejecting dark
-  green/brown underwater kelp/seaweed. A **convolutional context stage** then
-  uses circular neighbourhood kernels: clustered whitewater (2 m density
-  kernel) is accepted as reef foam only where an 8 m context kernel finds
-  nearby mineral rock/shallow reef; isolated open-water sun glint is rejected.
+  green/brown underwater kelp/seaweed. Dark emergent/awash rock heads are also
+  detected from a very neutral mineral core or a dark neutral core surrounded
+  by a 5 m whitewater halo convolution kernel. A **convolutional context
+  stage** then uses circular neighbourhood kernels: clustered whitewater (2 m
+  density kernel) is accepted as reef foam only where an 8 m context kernel
+  finds nearby rock/shallow reef; isolated open-water sun glint is rejected.
   It removes isolated specks by connected-component area and mostly white
   foam/boat-like components (≥45% bright/low-saturation pixels). The detector
   returns a **pixel-level PNG mask** (orange = exposed, magenta =

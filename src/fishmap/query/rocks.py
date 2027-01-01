@@ -48,6 +48,20 @@ SUBMERGED_REDNESS_MIN = -12.0
 SUBMERGED_BRIGHTNESS_MIN = 105.0
 SUBMERGED_BRIGHTNESS_MAX = 175.0
 SUBMERGED_TEXTURE_STD_MIN = 9.0
+DARK_ROCK_STRONG_SATURATION_MAX = 0.13
+DARK_ROCK_STRONG_GREEN_EXCESS_MAX = 7.0
+DARK_ROCK_STRONG_REDNESS_MIN = -11.0
+DARK_ROCK_STRONG_TEXTURE_STD_MIN = 5.0
+DARK_ROCK_HALO_BRIGHTNESS_MIN = 145.0
+DARK_ROCK_HALO_SATURATION_MAX = 0.20
+DARK_ROCK_HALO_REDNESS_MIN = -30.0
+DARK_ROCK_HALO_RADIUS_M = 5.0
+DARK_ROCK_HALO_DENSITY_MIN = 0.10
+DARK_ROCK_SATURATION_MAX = 0.24
+DARK_ROCK_GREEN_EXCESS_MAX = 15.0
+DARK_ROCK_REDNESS_MIN = -17.0
+DARK_ROCK_TEXTURE_STD_MIN = 3.0
+DARK_ROCK_MIN_AREA_M2 = 1.5
 WHITE_OBJECT_BRIGHTNESS = 165.0
 WHITE_OBJECT_SATURATION = 0.18
 WHITE_OBJECT_REDNESS = -10.0
@@ -421,10 +435,56 @@ def detect_rocks(
     exposed = filtered & exposed_candidate
     submerged = filtered & submerged_candidate
 
+    # Dark emergent/awash rock (volcanic rock heads, reef stacks) is often too
+    # dark for the bright mineral test. Accept only either a very neutral dark
+    # mineral core or a dark neutral core surrounded by a whitewater foam halo
+    # (circular convolution kernel), which distinguishes it from open kelp.
+    foam_halo_mask = (
+        chart_water
+        & (brightness > DARK_ROCK_HALO_BRIGHTNESS_MIN)
+        & (saturation < DARK_ROCK_HALO_SATURATION_MAX)
+        & (redness > DARK_ROCK_HALO_REDNESS_MIN)
+    )
+    halo_radius_px = max(
+        2, int(round(DARK_ROCK_HALO_RADIUS_M / pixel_size_m))
+    )
+    foam_halo_density = _convolution_density(foam_halo_mask, halo_radius_px)
+    dark_strong_candidate = (
+        chart_water
+        & (brightness >= 35.0)
+        & (brightness <= 130.0)
+        & (saturation < DARK_ROCK_STRONG_SATURATION_MAX)
+        & (green_excess < DARK_ROCK_STRONG_GREEN_EXCESS_MAX)
+        & (redness > DARK_ROCK_STRONG_REDNESS_MIN)
+        & (texture >= DARK_ROCK_STRONG_TEXTURE_STD_MIN)
+    )
+    dark_halo_candidate = (
+        chart_water
+        & (brightness >= 35.0)
+        & (brightness <= 145.0)
+        & (saturation < DARK_ROCK_SATURATION_MAX)
+        & (green_excess < DARK_ROCK_GREEN_EXCESS_MAX)
+        & (redness > DARK_ROCK_REDNESS_MIN)
+        & (texture >= DARK_ROCK_TEXTURE_STD_MIN)
+        & (foam_halo_density >= DARK_ROCK_HALO_DENSITY_MIN)
+    )
+    dark_candidate = dark_strong_candidate | dark_halo_candidate
+    dark_labels, dark_component_count = ndimage.label(dark_candidate)
+    if dark_component_count:
+        dark_sizes = np.bincount(dark_labels.ravel())
+        dark_min_pixels = max(
+            6, int(round(DARK_ROCK_MIN_AREA_M2 / (pixel_size_m**2)))
+        )
+        dark_keep = dark_sizes >= dark_min_pixels
+        dark_keep[0] = False
+        dark_rock = dark_keep[dark_labels]
+    else:
+        dark_rock = dark_candidate
+
     # Convolutional context stage: whitewater is a reef/depth signal only when
-    # it forms a dense foam cluster near mineral rock/shallow reef context.
-    # Isolated sun glints over open water have neither and are rejected.
-    rock_context_mask = exposed | submerged
+    # it forms a dense foam cluster near rock/shallow-reef context. Isolated
+    # sun glints over open water have neither and are rejected.
+    rock_context_mask = exposed | submerged | dark_rock
     cluster_radius_px = max(
         2, int(round(REEF_FOAM_CLUSTER_RADIUS_M / pixel_size_m))
     )
@@ -443,12 +503,12 @@ def detect_rocks(
         & (rock_context_density >= REEF_FOAM_ROCK_CONTEXT_MIN)
     )
     unqualified_white = white_pixels & ~reef_foam
-    combined_rock = filtered | reef_foam
+    combined_rock = filtered | dark_rock | reef_foam
 
     # Pixel-level mask cropped to the selected box for crisp display on the map.
     mask_x0, mask_y0, mask_x1, mask_y1 = box_pixel_bounds(chosen)
     box_pixels = combined_rock[mask_y0:mask_y1, mask_x0:mask_x1]
-    box_exposed = exposed[mask_y0:mask_y1, mask_x0:mask_x1]
+    box_exposed = (exposed | dark_rock)[mask_y0:mask_y1, mask_x0:mask_x1]
     box_submerged = (submerged | reef_foam)[mask_y0:mask_y1, mask_x0:mask_x1]
     mask_height, mask_width = box_pixels.shape
     rock_image: str | None = None
@@ -509,15 +569,21 @@ def detect_rocks(
         "reef_foam_context_radius_m": REEF_FOAM_CONTEXT_RADIUS_M,
         "reef_foam_cluster_density_min": REEF_FOAM_CLUSTER_DENSITY_MIN,
         "reef_foam_rock_context_min": REEF_FOAM_ROCK_CONTEXT_MIN,
+        "dark_rock_halo_radius_m": DARK_ROCK_HALO_RADIUS_M,
+        "dark_rock_halo_density_min": DARK_ROCK_HALO_DENSITY_MIN,
         "min_component_area_m2": MIN_COMPONENT_AREA_M2,
         "min_component_pixels": min_pixels,
         "candidate_pixels": int(combined_rock.sum()),
         "exposed_rock_pixels": int(exposed.sum()),
+        "dark_rock_pixels": int(dark_rock.sum()),
         "submerged_rock_pixels": int(submerged.sum()),
         "reef_foam_pixels": int(reef_foam.sum()),
         "unqualified_white_rejected_pixels": int(unqualified_white.sum()),
         "exposed_rock_area_m2": round(
-            float(exposed.sum()) * (pixel_size_m**2), 2
+            float((exposed | dark_rock).sum()) * (pixel_size_m**2), 2
+        ),
+        "dark_rock_area_m2": round(
+            float(dark_rock.sum()) * (pixel_size_m**2), 2
         ),
         "submerged_rock_area_m2": round(
             float(submerged.sum()) * (pixel_size_m**2), 2
@@ -537,17 +603,20 @@ def detect_rocks(
             "low-saturation, bright mineral-coloured textured land within 10 m "
             "of chart water; submerged rock is bright, low-saturation mineral "
             "texture inside chart water, rejecting dark green/brown kelp. "
-            "Then apply circular convolution context kernels: clustered "
-            "whitewater is accepted as reef foam only when it lies near mineral "
-            "rock/shallow-reef context, while isolated/open-water sun glint is "
-            "rejected. Remove isolated specks and mostly white foam/boat-like "
-            "components; return the pixel-level mask (orange = exposed, "
-            "magenta = submerged/reef foam) and aggregate coverage per 10 m "
-            "simulation cell."
+            "Also detect dark emergent/awash rock heads using a very neutral "
+            "mineral core or a dark neutral core surrounded by a 5 m whitewater "
+            "halo convolution kernel, which rejects open kelp. Then apply "
+            "circular convolution context kernels: clustered whitewater is "
+            "accepted as reef foam only when it lies near rock/shallow-reef "
+            "context, while isolated/open-water sun glint is rejected. Remove "
+            "isolated specks and mostly white foam/boat-like components; return "
+            "the pixel-level mask (orange = exposed/dark emergent rock, magenta "
+            "= submerged/reef foam) and aggregate coverage per 10 m simulation "
+            "cell."
         ),
         "limitations": [
             "colour/texture + convolution heuristic, not a trained rock classifier",
-            "dark kelp is rejected by mineral-colour tests; bright foam clusters need nearby mineral rock context, but large shallow sand bars or foam near a single rock can still produce false positives",
+            "dark kelp is rejected by mineral-colour tests; dark foam-haloed rock can still pick up kelp close to shorebreak foam, and bright foam clusters near shallow sand can still produce false positives",
             "exposed rocks are flagged only within 10 m of chart water; inland rock is not classified",
             "zoom 19 tiles fetched on demand and cached; offline fallback is lower-resolution zoom 17",
             "not a survey-grade navigation hazard layer",
