@@ -44,7 +44,7 @@ from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 9
+NEST2D_VERSION = 10
 NEST_CELLS = 64
 NEST_TIMEZONE = "Pacific/Auckland"
 

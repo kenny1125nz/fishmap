@@ -128,11 +128,23 @@ def project_parent_flow(
     cells = np.argwhere(wet)
     n = len(cells)
     if n == 0:
+        if pad > 0:
+            sl = (slice(pad, pad + wet_orig.shape[0]), slice(pad, pad + wet_orig.shape[1]))
+            eta_cell = eta_cell[sl]
+            wet_out = wet_orig
+        else:
+            wet_out = wet
         return ProjectionResult(
-            eta=np.where(wet, eta_cell, 0.0),
-            u=np.zeros((ny, nx), dtype=np.float64),
-            v=np.zeros((ny, nx), dtype=np.float64),
-            diagnostics={"wet_cells": 0, "projection_calls": 0},
+            eta=np.where(wet_out, eta_cell, 0.0),
+            u=np.zeros(wet_out.shape, dtype=np.float64),
+            v=np.zeros(wet_out.shape, dtype=np.float64),
+            diagnostics={
+                "wet_cells": 0,
+                "projection_calls": 0,
+                "pad_cells": pad,
+                "energy_scale": 0.0,
+                "max_abs_potential": 0.0,
+            },
         )
     for idx, (j, i) in enumerate(cells):
         wet_indices[j, i] = idx
