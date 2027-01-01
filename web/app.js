@@ -2684,6 +2684,9 @@ function updateDepthControl() {
   const label = sigmaLabel(sigma, index, count);
   slider.setAttribute("aria-valuetext", label);
   slider.title = label;
+  const readout = $("depth-readout");
+  readout.textContent = `${index + 1}/${count} · σ ${sigma.toFixed(2)}`;
+  readout.title = label;
 }
 
 function selectChoice(kind, value) {

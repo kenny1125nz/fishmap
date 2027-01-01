@@ -269,7 +269,7 @@ body {
   top: 50%;
   right: 16px;
   z-index: 19;
-  width: 46px;
+  width: 70px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -350,6 +350,16 @@ body {
 .depth-slider:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
+}
+
+.depth-readout {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .point-open {
@@ -1535,7 +1545,7 @@ h3 {
 
   .depth-control {
     right: 8px;
-    width: 42px;
+    width: 66px;
     padding: 8px 6px;
   }
 
