@@ -332,7 +332,6 @@ function populateControls() {
     })),
   );
 
-  $("map-wrap").style.aspectRatio = `${run.site.nx} / ${run.site.ny}`;
   $("run-meta").textContent = `${run.scenario.mode.toUpperCase()} · ${run.scenario.source}`;
   $("run-meta").title = `Run time: ${formatTime(run.scenario.run_time)}`;
   $("footer-source").textContent = `${run.disclaimer} Source: ${run.scenario.source}.`;
@@ -355,6 +354,35 @@ function bindEvents() {
   $("map-canvas").addEventListener("click", onMapClick);
 }
 
+function setPanelExpanded(button, expanded) {
+  const body = document.getElementById(button.dataset.target);
+  if (!body) return;
+  body.hidden = !expanded;
+  button.setAttribute("aria-expanded", String(expanded));
+  button.setAttribute("aria-label", expanded ? "Collapse panel" : "Expand panel");
+  button.textContent = expanded ? "−" : "+";
+}
+
+function initPanels() {
+  const narrow = window.matchMedia("(max-width: 900px)").matches;
+  document.querySelectorAll(".panel-toggle").forEach((button) => {
+    setPanelExpanded(button, !narrow);
+    button.addEventListener("click", () => {
+      const body = document.getElementById(button.dataset.target);
+      if (!body) return;
+      const expanded = body.hidden;
+      setPanelExpanded(button, expanded);
+      if (expanded) {
+        // The profile canvas has zero size while hidden; draw after layout.
+        requestAnimationFrame(() => {
+          drawMap();
+          drawProfile();
+        });
+      }
+    });
+  });
+}
+
 async function init() {
   try {
     state.source = createDataSource();
@@ -365,6 +393,7 @@ async function init() {
     state.run = runs[0];
     populateControls();
     bindEvents();
+    initPanels();
     observeResize();
     await loadSlice();
   } catch (error) {
@@ -415,6 +444,20 @@ function updateLegend(slice) {
   $("legend-bar").style.background = legendGradient(slice.variable);
 }
 
+function getMapView(slice, width, height) {
+  // Cover the full viewport while keeping cells square; crop overflow evenly.
+  const scale = Math.max(width / slice.nx, height / slice.ny);
+  const mapWidth = slice.nx * scale;
+  const mapHeight = slice.ny * scale;
+  return {
+    scale,
+    mapWidth,
+    mapHeight,
+    offsetX: (width - mapWidth) / 2,
+    offsetY: (height - mapHeight) / 2,
+  };
+}
+
 function drawMap() {
   const canvas = $("map-canvas");
   const wrap = $("map-wrap");
@@ -429,6 +472,8 @@ function drawMap() {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
+
+  const view = getMapView(slice, width, height);
 
   const image = new ImageData(slice.nx, slice.ny);
   const colors = paletteFor(slice.variable);
@@ -462,21 +507,19 @@ function drawMap() {
   offscreen.getContext("2d").putImageData(image, 0, 0);
 
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(offscreen, 0, 0, width, height);
+  ctx.drawImage(offscreen, view.offsetX, view.offsetY, view.mapWidth, view.mapHeight);
 
   if ($("vectors-toggle").checked && slice.vectors) {
-    drawVectors(ctx, slice, width, height);
+    drawVectors(ctx, slice, view);
   }
   if (state.selected) {
-    drawSelectedMarker(ctx, slice, state.selected, width, height);
+    drawSelectedMarker(ctx, slice, state.selected, view);
   }
 }
 
-function drawVectors(ctx, slice, width, height) {
+function drawVectors(ctx, slice, view) {
   const { nx, ny, vectors } = slice;
   const stride = Math.max(6, Math.round(Math.min(nx, ny) / 9));
-  const cellW = width / nx;
-  const cellH = height / ny;
 
   let maxSpeed = 0;
   for (let k = 0; k < vectors.u.length; k++) {
@@ -484,14 +527,14 @@ function drawVectors(ctx, slice, width, height) {
   }
   if (maxSpeed < 1e-9) return;
 
-  const arrowScale = (0.72 * stride * Math.min(cellW, cellH)) / maxSpeed;
+  const arrowScale = (0.72 * stride * view.scale) / maxSpeed;
   ctx.save();
   ctx.lineCap = "round";
   ctx.shadowColor = "rgba(2, 6, 23, 0.65)";
   ctx.shadowBlur = 3;
   ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
   ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-  ctx.lineWidth = Math.max(1.1, Math.min(cellW, cellH) * 0.16);
+  ctx.lineWidth = Math.max(1.1, view.scale * 0.16);
 
   for (let j = Math.floor(stride / 2); j < ny; j += stride) {
     for (let i = Math.floor(stride / 2); i < nx; i += stride) {
@@ -502,8 +545,8 @@ function drawVectors(ctx, slice, width, height) {
       const speed = Math.hypot(u, v);
       if (speed < 0.02) continue;
 
-      const cx = (i + 0.5) * cellW;
-      const cy = height - (j + 0.5) * cellH;
+      const cx = view.offsetX + (i + 0.5) * view.scale;
+      const cy = view.offsetY + (ny - j - 0.5) * view.scale;
       const dx = u * arrowScale;
       const dy = -v * arrowScale;
       const x0 = cx - dx / 2;
@@ -535,9 +578,9 @@ function drawVectors(ctx, slice, width, height) {
   ctx.restore();
 }
 
-function drawSelectedMarker(ctx, slice, selected, width, height) {
-  const cx = ((selected.i + 0.5) / slice.nx) * width;
-  const cy = height - ((selected.j + 0.5) / slice.ny) * height;
+function drawSelectedMarker(ctx, slice, selected, view) {
+  const cx = view.offsetX + (selected.i + 0.5) * view.scale;
+  const cy = view.offsetY + (slice.ny - selected.j - 0.5) * view.scale;
   ctx.save();
   ctx.lineWidth = 2.5;
   ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
@@ -560,10 +603,12 @@ function onMapClick(event) {
   const slice = state.slice;
   if (!slice) return;
   const rect = $("map-canvas").getBoundingClientRect();
-  const xFraction = (event.clientX - rect.left) / rect.width;
-  const yFraction = (event.clientY - rect.top) / rect.height;
-  const i = Math.min(slice.nx - 1, Math.max(0, Math.floor(xFraction * slice.nx)));
-  const imageRow = Math.min(slice.ny - 1, Math.max(0, Math.floor(yFraction * slice.ny)));
+  const view = getMapView(slice, rect.width, rect.height);
+  const px = event.clientX - rect.left;
+  const py = event.clientY - rect.top;
+  const i = Math.floor((px - view.offsetX) / view.scale);
+  const imageRow = Math.floor((py - view.offsetY) / view.scale);
+  if (i < 0 || i >= slice.nx || imageRow < 0 || imageRow >= slice.ny) return;
   const j = slice.ny - 1 - imageRow;
 
   state.selected = { i, j };

@@ -8,41 +8,43 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>Fishmap <span class="badge">SYNTHETIC DEMO</span></h1>
-      <p class="subtitle">Current → physical features → fish presence likelihood. A thin Step 0 slice for testing contracts and the UI.</p>
-    </div>
-    <div id="run-meta" class="run-meta"></div>
-  </header>
-
-  <div class="demo-note" role="note">
-    Synthetic fields only — not real bathymetry, forecasts, navigation information, or fishing advice.
+  <div id="map-wrap" class="map-wrap">
+    <canvas id="map-canvas" aria-label="Synthetic map of current and fish presence likelihood"></canvas>
   </div>
 
-  <main class="layout">
-    <section class="card map-card" aria-labelledby="map-heading">
-      <div class="controls">
-        <label>Species
-          <select id="species-select"></select>
-        </label>
-        <label>Time
-          <select id="time-select"></select>
-        </label>
-        <label>Variable
-          <select id="variable-select"></select>
-        </label>
-        <label>Depth layer
-          <select id="sigma-select"></select>
-        </label>
-        <label class="check">
-          <input type="checkbox" id="vectors-toggle" checked>
-          Current arrows
-        </label>
-      </div>
+  <div class="left-stack">
+    <header class="panel brand-panel">
+      <h1>Fishmap <span class="badge">SYNTHETIC DEMO</span></h1>
+      <p class="subtitle">Current → physical features → fish presence likelihood.</p>
+      <div id="run-meta" class="run-meta"></div>
+      <p id="footer-source" class="attribution" role="note"></p>
+    </header>
 
-      <div class="map-head">
-        <h2 id="map-heading">Map</h2>
+    <section class="panel controls-panel" aria-labelledby="controls-heading">
+      <div class="panel-head">
+        <h2 id="controls-heading">Display</h2>
+        <button type="button" class="panel-toggle" data-target="controls-body" aria-expanded="true" aria-label="Collapse display controls">−</button>
+      </div>
+      <div id="controls-body" class="panel-body">
+        <div class="controls">
+          <label>Species
+            <select id="species-select"></select>
+          </label>
+          <label>Time
+            <select id="time-select"></select>
+          </label>
+          <label class="span-2">Variable
+            <select id="variable-select"></select>
+          </label>
+          <label class="span-2">Depth layer
+            <select id="sigma-select"></select>
+          </label>
+          <label class="check span-2">
+            <input type="checkbox" id="vectors-toggle" checked>
+            Current arrows
+          </label>
+        </div>
+
         <div class="legend" aria-label="Color legend">
           <div class="legend-title">
             <span id="legend-label">—</span>
@@ -55,18 +57,18 @@
           </div>
           <div class="legend-nodata"><span class="swatch nodata"></span> No data</div>
         </div>
-      </div>
 
-      <div id="map-wrap" class="map-wrap">
-        <canvas id="map-canvas" aria-label="Synthetic map of current and fish presence likelihood"></canvas>
-        <div id="map-status" class="map-status" role="status">Loading…</div>
+        <p class="hint">Click any cell to inspect it. Arrows show synthetic current at the selected layer.</p>
       </div>
-
-      <p class="hint">Click any cell to inspect it. Arrows show synthetic current at the selected layer.</p>
     </section>
+  </div>
 
-    <aside class="card side-card" aria-labelledby="point-heading">
+  <aside class="panel point-panel" aria-labelledby="point-heading">
+    <div class="panel-head">
       <h2 id="point-heading">Point inspection</h2>
+      <button type="button" class="panel-toggle" data-target="point-body" aria-expanded="true" aria-label="Collapse point inspection">−</button>
+    </div>
+    <div id="point-body" class="panel-body">
       <div id="point-empty" class="muted">Click the map to inspect a cell.</div>
 
       <div id="point-content" hidden>
@@ -91,12 +93,10 @@
         <canvas id="profile-canvas" class="profile-canvas" aria-label="Vertical profile at the selected point"></canvas>
         <p class="hint small">σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
       </div>
-    </aside>
-  </main>
+    </div>
+  </aside>
 
-  <footer class="footer">
-    <span id="footer-source"></span>
-  </footer>
+  <div id="map-status" class="map-status" role="status">Loading…</div>
 
   <script>window.FISHMAP_DATA_MODE = "api";</script>
   <script type="module" src="/app.js"></script>
