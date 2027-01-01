@@ -120,8 +120,8 @@ def simulate_local_tide(
     if wet.ndim != 2 or wet.shape != depth.shape:
         raise ValueError("wet and depth must be matching 2D arrays")
     ny, nx = wet.shape
-    if nx < 3 or ny < 3:
-        raise ValueError("Local grid must be at least 3 x 3 cells")
+    if nx < 1 or ny < 1:
+        raise ValueError("Local grid must contain at least one cell")
 
     parent_eta = np.asarray(parent_eta, dtype=np.float64)
     parent_u = np.asarray(parent_u, dtype=np.float64)
@@ -199,12 +199,6 @@ def simulate_local_tide(
 
     local_x0 = float(local_x0)
     local_y0 = float(local_y0)
-    local_dx = float(parent_grid.dx) / nx
-    local_dy = float(parent_grid.dy) / ny
-    if abs(local_dx - dx) > 1e-6 or abs(local_dy - dy) > 1e-6:
-        raise ValueError(
-            "params.dx/dy must match the parent cell divided by local grid shape"
-        )
 
     snapshots: dict[int, tuple[np.ndarray, ...]] = {}
 
@@ -217,8 +211,8 @@ def simulate_local_tide(
                 parent_grid,
                 local_x0,
                 local_y0,
-                local_dx,
-                local_dy,
+                dx,
+                dy,
                 ny,
                 nx,
             )

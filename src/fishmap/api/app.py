@@ -44,8 +44,10 @@ detail_service = DetailService()
 
 
 class DetailRequest(BaseModel):
-    i: int
-    j: int
+    gx0: int
+    gy0: int
+    gx1: int
+    gy1: int
     time_index: int = 0
 
 
@@ -158,8 +160,10 @@ def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
     try:
         return detail_service.run(
             run_id,
-            i=request.i,
-            j=request.j,
+            gx0=request.gx0,
+            gy0=request.gy0,
+            gx1=request.gx1,
+            gy1=request.gy1,
             time_index=request.time_index,
         )
     except (NotFoundError, InvalidQueryError) as exc:

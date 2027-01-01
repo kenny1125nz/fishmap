@@ -735,11 +735,13 @@ h3 {
 .detail-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
 
 .detail-button,
+.detail-select,
 .detail-clear {
   min-height: 32px;
   padding: 6px 10px;
@@ -751,7 +753,7 @@ h3 {
 }
 
 .detail-button {
-  flex: 1;
+  flex: 1 1 150px;
   border: 1px solid #0f766e;
   background: #0f766e;
   color: #ffffff;
@@ -766,6 +768,29 @@ h3 {
   cursor: wait;
 }
 
+.detail-select {
+  flex: none;
+  border: 1px solid #0f766e;
+  background: #ffffff;
+  color: var(--accent-ink);
+}
+
+.detail-select:hover:not(:disabled),
+.detail-select.active {
+  background: #e6f4f1;
+}
+
+.detail-select.active {
+  border-color: #b45309;
+  color: #92400e;
+  background: #fffbeb;
+}
+
+.detail-select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .detail-clear {
   flex: none;
   border: 1px solid var(--line);
@@ -776,6 +801,22 @@ h3 {
 .detail-clear:hover:not(:disabled) {
   background: #e8f3f0;
   border-color: #b7e0d8;
+}
+
+.detail-selection-info {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.detail-selection-info:empty {
+  display: none;
+}
+
+.detail-selection-info.error {
+  color: #b91c1c;
+  font-weight: 600;
 }
 
 .detail-status {
@@ -794,8 +835,27 @@ h3 {
   font-weight: 600;
 }
 
+.detail-point {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.detail-point .profile-head {
+  margin-bottom: 2px;
+}
+
+.detail-stats {
+  margin: 8px 0 0;
+}
+
 .leaflet-image-layer.detail-overlay {
   image-rendering: auto;
+}
+
+.leaflet-container.detail-selecting {
+  cursor: crosshair !important;
+  user-select: none;
 }
 
 /* Narrow screens: panels become collapsible top/bottom sheets */

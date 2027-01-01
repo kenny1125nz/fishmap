@@ -97,15 +97,25 @@
 
         <div id="detail-section" class="detail-section" hidden>
           <div class="profile-head">
-            <h3>On-demand 16 m detail</h3>
+            <h3>On-demand 10 m detail</h3>
             <span id="detail-caption" class="muted small"></span>
           </div>
-          <p class="hint small">At max zoom, run a 10 × 10 nested shallow-water simulation inside the selected 160 m cell, using parent currents as boundary forcing.</p>
+          <p class="hint small">At max zoom, select an area and run a 10 m nested shallow-water simulation inside it, using parent currents as boundary forcing. Click any 10 m cell after the run to inspect it.</p>
           <div class="detail-actions">
-            <button type="button" id="detail-run" class="detail-button">Run 16 m detail (10 × 10)</button>
+            <button type="button" id="detail-select" class="detail-select" aria-pressed="false">Select area</button>
+            <button type="button" id="detail-run" class="detail-button">Run 10 m detail</button>
             <button type="button" id="detail-clear" class="detail-clear" hidden>Clear</button>
           </div>
+          <div id="detail-selection-info" class="detail-selection-info"></div>
           <div id="detail-status" class="detail-status" role="status"></div>
+          <div id="detail-point" class="detail-point" hidden>
+            <div class="profile-head">
+              <h3 id="detail-point-caption">10 m detail cell</h3>
+              <span id="detail-point-cell" class="muted small"></span>
+            </div>
+            <div id="detail-point-xy" class="muted small"></div>
+            <div id="detail-point-stats" class="stats detail-stats"></div>
+          </div>
         </div>
       </div>
     </div>

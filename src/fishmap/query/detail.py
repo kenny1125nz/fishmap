@@ -1,16 +1,17 @@
-"""On-demand 16 m local detail simulation inside one harbour-grid cell.
+"""On-demand 10 m local detail simulation for a user-selected area.
 
-Runs a 10 x 10 local shallow-water box for the selected parent cell and time,
-with:
+The local box is aligned to a global 10 m lattice over the parent site grid.
+For any selected rectangle the service runs the depth-averaged barotropic
+shallow-water solver at 10 m resolution, using:
 
 * high-resolution wet/dry geometry from the LINZ Topographic hires mask;
 * local bathymetry sampled on demand from the GWRC Rule 202A depth raster
-  (cached per parent cell), falling back to interpolated parent depth;
+  (cached globally per 10 m cell), falling back to interpolated parent depth;
 * open-boundary elevation/velocity forcing interpolated from the parent
   harbour run.
 
 Results are cached in memory and on disk (``data/cache/detail``), keyed by run,
-parent cell, time index and detail model version.
+area (global 10 m cell indices), time index and detail model version.
 """
 
 from __future__ import annotations
@@ -34,8 +35,9 @@ from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
 from fishmap.pipeline.demo import DemoRun, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError
 
-DETAIL_DIVISIONS = 10
-DETAIL_VERSION = 1
+DETAIL_CELL_SIZE_M = 10.0
+DETAIL_VERSION = 2
+MAX_DETAIL_CELLS = 900
 DEFAULT_DEPTH_CONFIG = REPO_ROOT / "configs" / "sources" / "bathymetry-wellington-harbour.yaml"
 
 
@@ -43,6 +45,18 @@ def _round_or_none(value: float, digits: int, valid: bool) -> float | None:
     if not valid or not np.isfinite(value):
         return None
     return round(float(value), digits)
+
+
+def _sample_parent_scalar(
+    field: np.ndarray, x: float, y: float, run: DemoRun
+) -> float:
+    grid = run.site
+    fx = (x - grid.x0) / grid.dx - 0.5
+    fy = (y - grid.y0) / grid.dy - 0.5
+    value = ndimage.map_coordinates(
+        field, np.array([[fy], [fx]]), order=1, mode="nearest"
+    )
+    return float(value[0])
 
 
 class DetailService:
@@ -61,6 +75,7 @@ class DetailService:
         self._parent_cache: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         self._hires_cache: dict[str, np.ndarray | None] = {}
         self._parent_depth_cache: dict[str, np.ndarray | None] = {}
+        self._depth_caches: dict[str, dict[str, float | None]] = {}
         self._cache_dir = cache_dir or (REPO_ROOT / "data" / "cache" / "detail")
         self._depth_cache_dir = depth_cache_dir or (
             REPO_ROOT / "data" / "cache" / "detail-depth"
@@ -82,6 +97,14 @@ class DetailService:
         if run.run_id != run_id:
             raise NotFoundError(f"Unknown run: {run_id}")
         return run
+
+    @staticmethod
+    def _detail_grid_shape(run: DemoRun) -> tuple[int, int]:
+        total_nx = int(round(run.site.nx * run.site.dx / DETAIL_CELL_SIZE_M))
+        total_ny = int(round(run.site.ny * run.site.dy / DETAIL_CELL_SIZE_M))
+        if total_nx < 1 or total_ny < 1:
+            raise InvalidQueryError("Site grid is too small for 10 m detail cells")
+        return total_nx, total_ny
 
     # ----------------------------------------------------------- parent data
     def _parent_arrays(
@@ -119,19 +142,10 @@ class DetailService:
         self._parent_depth_cache[run.run_id] = depth
         return depth
 
-    def _parent_local_depth(
-        self, run: DemoRun, i: int, j: int, nx: int, ny: int
-    ) -> np.ndarray:
+    def _parent_local_depth(self, run: DemoRun, *, x0: float, y0: float, dx: float, dy: float, nx: int, ny: int) -> np.ndarray:
         filled = self._parent_depth_filled(run)
-        fallback_value = float(run.depth[j, i]) if run.depth is not None else 1.0
-        if not np.isfinite(fallback_value):
-            fallback_value = 1.0
         if filled is None:
-            return np.full((ny, nx), fallback_value, dtype=np.float64)
-        x0 = run.site.x0 + i * run.site.dx
-        y0 = run.site.y0 + j * run.site.dy
-        dx = run.site.dx / nx
-        dy = run.site.dy / ny
+            return np.full((ny, nx), 1.0, dtype=np.float64)
         x = x0 + (np.arange(nx) + 0.5) * dx
         y = y0 + (np.arange(ny) + 0.5) * dy
         xx, yy = np.meshgrid(x, y)
@@ -159,20 +173,34 @@ class DetailService:
         self._hires_cache[run.run_id] = mask
         return mask
 
-    def _local_wet_mask(self, run: DemoRun, i: int, j: int) -> np.ndarray:
-        nx = ny = DETAIL_DIVISIONS
+    def _local_wet_mask(
+        self, run: DemoRun, gx0: int, gy0: int, nx: int, ny: int
+    ) -> np.ndarray:
         hires = self._hires_water_mask(run)
         if hires is None:
             if run.water_mask is None:
                 return np.ones((ny, nx), dtype=bool)
-            return np.full((ny, nx), bool(run.water_mask[j, i]), dtype=bool)
+            wet = np.zeros((ny, nx), dtype=bool)
+            for jj in range(ny):
+                global_j = gy0 + jj
+                parent_j = min(
+                    run.site.ny - 1,
+                    int(global_j * DETAIL_CELL_SIZE_M / run.site.dy),
+                )
+                for ii in range(nx):
+                    global_i = gx0 + ii
+                    parent_i = min(
+                        run.site.nx - 1,
+                        int(global_i * DETAIL_CELL_SIZE_M / run.site.dx),
+                    )
+                    wet[jj, ii] = bool(run.water_mask[parent_j, parent_i])
+            return wet
 
         height, width = hires.shape
-        total_nx = run.site.nx * nx
-        total_ny = run.site.ny * ny
+        total_nx, total_ny = self._detail_grid_shape(run)
         wet = np.zeros((ny, nx), dtype=bool)
         for jj in range(ny):
-            global_j = j * ny + jj
+            global_j = gy0 + jj
             r0 = min(
                 height,
                 max(0, int(round((total_ny - 1 - global_j) / total_ny * height))),
@@ -182,7 +210,7 @@ class DetailService:
                 max(0, int(round((total_ny - global_j) / total_ny * height))),
             )
             for ii in range(nx):
-                global_i = i * nx + ii
+                global_i = gx0 + ii
                 c0 = min(width, max(0, int(round(global_i / total_nx * width))))
                 c1 = min(
                     width, max(0, int(round((global_i + 1) / total_nx * width)))
@@ -192,8 +220,47 @@ class DetailService:
         return wet
 
     # ------------------------------------------------------------ local depth
-    def _depth_cache_path(self, run: DemoRun, i: int, j: int) -> Path:
-        return self._depth_cache_dir / run.site.site_id / f"cell-{i}-{j}.json"
+    def _depth_cache_path(self, run: DemoRun) -> Path:
+        return (
+            self._depth_cache_dir
+            / f"{run.site.site_id}-{int(DETAIL_CELL_SIZE_M)}m.json"
+        )
+
+    def _load_depth_cache(self, run: DemoRun) -> dict[str, float | None]:
+        site_id = run.site.site_id
+        cached = self._depth_caches.get(site_id)
+        if cached is not None:
+            return cached
+        path = self._depth_cache_path(run)
+        values: dict[str, float | None] = {}
+        if path.exists():
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(payload.get("values"), dict):
+                    values = {
+                        str(key): (None if value is None else float(value))
+                        for key, value in payload["values"].items()
+                    }
+            except (OSError, ValueError, TypeError):
+                values = {}
+        self._depth_caches[site_id] = values
+        return values
+
+    def _save_depth_cache(self, run: DemoRun) -> None:
+        values = self._depth_caches.get(run.site.site_id, {})
+        path = self._depth_cache_path(run)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "site_id": run.site.site_id,
+                    "cell_size_m": DETAIL_CELL_SIZE_M,
+                    "values": values,
+                },
+                separators=(",", ":"),
+            ),
+            encoding="utf-8",
+        )
 
     def _query_raster_point(
         self,
@@ -203,8 +270,8 @@ class DetailService:
         layer_id: int,
         timeout: float,
         item: tuple[int, int, float, float],
-    ) -> tuple[int, int, float | None, bool]:
-        jj, ii, x, y = item
+    ) -> tuple[str, float | None, bool]:
+        gx, gy, x, y = item
         params = {
             "f": "json",
             "geometry": f"{x:.2f},{y:.2f}",
@@ -220,124 +287,145 @@ class DetailService:
         request = urllib.request.Request(
             url, headers={"User-Agent": "fishmap-hobby/0.1 (local detail simulation)"}
         )
+        key = f"{gx},{gy}"
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             results = payload.get("results", [])
             if not results:
-                return jj, ii, None, True
+                return key, None, True
             raw = results[0].get("attributes", {}).get("Pixel Value")
             if raw in (None, "", "NoData"):
-                return jj, ii, None, True
-            return jj, ii, float(str(raw).replace(",", "")), True
+                return key, None, True
+            return key, max(float(str(raw).replace(",", "")), 0.0), True
         except Exception:
-            return jj, ii, None, False
+            return key, None, False
 
     def _sample_gwrc_depth(
         self,
         run: DemoRun,
-        i: int,
-        j: int,
+        gx0: int,
+        gy0: int,
+        nx: int,
+        ny: int,
         wet: np.ndarray,
     ) -> tuple[np.ndarray | None, dict[str, Any]]:
-        nx = ny = DETAIL_DIVISIONS
-        cache_path = self._depth_cache_path(run, i, j)
-        cached_values: list[list[float | None]] | None = None
-        cache_hit = False
-        if cache_path.exists():
-            try:
-                payload = json.loads(cache_path.read_text(encoding="utf-8"))
-                if payload.get("nx") == nx and payload.get("ny") == ny:
-                    cached_values = payload["values"]
-                    cache_hit = True
-            except (OSError, ValueError, KeyError):
-                cached_values = None
-
-        if cached_values is None:
-            if not self._enable_depth_fetch or self._depth_config is None:
-                return None, {"source": "unavailable", "cache_hit": False}
-            raster = self._depth_config.get("depth_raster") or {}
-            identify_url = raster.get("identify_url")
-            if not identify_url or "extent" not in raster:
-                return None, {"source": "unavailable", "cache_hit": False}
-            extent = raster["extent"]
-            map_extent = (
-                f"{extent['xmin']},{extent['ymin']},"
-                f"{extent['xmax']},{extent['ymax']}"
-            )
-            image_display = raster.get("image_display", "1332,1308,96")
-            layer_id = int(raster.get("layer_id", 111))
-            sampling = self._depth_config.get("sampling", {})
-            timeout = float(sampling.get("timeout_seconds", 30))
-            workers = max(1, int(sampling.get("concurrency", 6)))
-            x0 = run.site.x0 + i * run.site.dx
-            y0 = run.site.y0 + j * run.site.dy
-            dx = run.site.dx / nx
-            dy = run.site.dy / ny
-            points = [
-                (jj, ii, x0 + (ii + 0.5) * dx, y0 + (jj + 0.5) * dy)
-                for jj in range(ny)
-                for ii in range(nx)
-                if wet[jj, ii]
-            ]
-            self._depth_cache_dir.mkdir(parents=True, exist_ok=True)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                results = list(
-                    pool.map(
-                        lambda item: self._query_raster_point(
-                            identify_url,
-                            map_extent,
-                            image_display,
-                            layer_id,
-                            timeout,
-                            item,
-                        ),
-                        points,
-                    )
-                )
-            values: list[list[float | None]] = [[None] * nx for _ in range(ny)]
-            had_error = False
-            for jj, ii, value, ok in results:
-                values[jj][ii] = max(value, 0.0) if value is not None else None
-                if not ok:
-                    had_error = True
-            cached_values = values
-            if not had_error:
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                cache_path.write_text(
-                    json.dumps(
-                        {
-                            "site_id": run.site.site_id,
-                            "i": i,
-                            "j": j,
-                            "nx": nx,
-                            "ny": ny,
-                            "values": values,
-                        },
-                        separators=(",", ":"),
-                    ),
-                    encoding="utf-8",
-                )
-
-        assert cached_values is not None
+        cache = self._load_depth_cache(run)
         depth = np.full((ny, nx), np.nan, dtype=np.float64)
+        missing_points: list[tuple[int, int, float, float]] = []
+        cache_hits = 0
         for jj in range(ny):
             for ii in range(nx):
-                value = cached_values[jj][ii]
-                if value is not None:
-                    depth[jj, ii] = float(value)
+                if not wet[jj, ii]:
+                    continue
+                gx = gx0 + ii
+                gy = gy0 + jj
+                key = f"{gx},{gy}"
+                if key in cache:
+                    value = cache[key]
+                    if value is not None:
+                        depth[jj, ii] = value
+                        cache_hits += 1
+                    continue
+                missing_points.append(
+                    (
+                        gx,
+                        gy,
+                        run.site.x0 + (gx + 0.5) * DETAIL_CELL_SIZE_M,
+                        run.site.y0 + (gy + 0.5) * DETAIL_CELL_SIZE_M,
+                    )
+                )
+
+        live_samples = 0
+        fetched = 0
+        if (
+            missing_points
+            and self._enable_depth_fetch
+            and self._depth_config is not None
+        ):
+            raster = self._depth_config.get("depth_raster") or {}
+            identify_url = raster.get("identify_url")
+            if identify_url and "extent" in raster:
+                extent = raster["extent"]
+                map_extent = (
+                    f"{extent['xmin']},{extent['ymin']},"
+                    f"{extent['xmax']},{extent['ymax']}"
+                )
+                image_display = raster.get("image_display", "1332,1308,96")
+                layer_id = int(raster.get("layer_id", 111))
+                sampling = self._depth_config.get("sampling", {})
+                timeout = float(sampling.get("timeout_seconds", 30))
+                workers = max(1, int(sampling.get("concurrency", 6)))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = list(
+                        pool.map(
+                            lambda item: self._query_raster_point(
+                                identify_url,
+                                map_extent,
+                                image_display,
+                                layer_id,
+                                timeout,
+                                item,
+                            ),
+                            missing_points,
+                        )
+                    )
+                added_any = False
+                for key, value, ok in results:
+                    if not ok:
+                        continue
+                    cache[key] = value
+                    added_any = True
+                    fetched += 1
+                    if value is not None:
+                        live_samples += 1
+                if added_any:
+                    self._save_depth_cache(run)
+                for jj in range(ny):
+                    for ii in range(nx):
+                        if not wet[jj, ii] or np.isfinite(depth[jj, ii]):
+                            continue
+                        value = cache.get(f"{gx0 + ii},{gy0 + jj}")
+                        if value is not None:
+                            depth[jj, ii] = value
+
+        if not cache and fetched == 0:
+            return None, {
+                "source": "unavailable",
+                "cache_hits": 0,
+                "live_samples": 0,
+            }
+        sampled = int((np.isfinite(depth) & wet).sum())
         return depth, {
             "source": "gwrc_depth_raster",
-            "cache_hit": cache_hit,
+            "cache_hits": cache_hits,
+            "live_samples": live_samples,
+            "sampled_cells": sampled,
         }
 
     def _local_depth(
-        self, run: DemoRun, i: int, j: int, wet: np.ndarray
+        self,
+        run: DemoRun,
+        gx0: int,
+        gy0: int,
+        nx: int,
+        ny: int,
+        wet: np.ndarray,
     ) -> tuple[np.ndarray, dict[str, Any]]:
+        x0 = run.site.x0 + gx0 * DETAIL_CELL_SIZE_M
+        y0 = run.site.y0 + gy0 * DETAIL_CELL_SIZE_M
         parent_local = self._parent_local_depth(
-            run, i, j, wet.shape[1], wet.shape[0]
+            run,
+            x0=x0,
+            y0=y0,
+            dx=DETAIL_CELL_SIZE_M,
+            dy=DETAIL_CELL_SIZE_M,
+            nx=nx,
+            ny=ny,
         )
-        raster_depth, raster_meta = self._sample_gwrc_depth(run, i, j, wet)
+        raster_depth, raster_meta = self._sample_gwrc_depth(
+            run, gx0, gy0, nx, ny, wet
+        )
         if raster_depth is None:
             depth = parent_local
             source = "parent_depth_fallback"
@@ -349,13 +437,14 @@ class DetailService:
             missing_cells = int((~valid & wet).sum())
             depth = np.where(valid, raster_depth, parent_local)
             if missing_cells == 0:
-                source = raster_meta.get("source", "gwrc_depth_raster")
+                source = "gwrc_depth_raster"
             else:
-                source = f"{raster_meta.get('source', 'gwrc_depth_raster')}+parent_fallback"
+                source = "gwrc_depth_raster+parent_fallback"
         depth = np.where(wet, np.maximum(depth, 1.0), 0.0)
         return depth, {
             "source": source,
-            "raster_cache_hit": bool(raster_meta.get("cache_hit")),
+            "raster_cache_hits": int(raster_meta.get("cache_hits", 0)),
+            "raster_live_samples": int(raster_meta.get("live_samples", 0)),
             "raster_sampled_cells": sampled_cells,
             "parent_filled_cells": missing_cells,
         }
@@ -365,24 +454,38 @@ class DetailService:
         self,
         run_id: str,
         *,
-        i: int,
-        j: int,
+        gx0: int,
+        gy0: int,
+        gx1: int,
+        gy1: int,
         time_index: int = 0,
     ) -> dict[str, Any]:
         run = self._get_run(run_id)
         grid = run.site
-        if not (0 <= i < grid.nx and 0 <= j < grid.ny):
+        total_nx, total_ny = self._detail_grid_shape(run)
+        if not (
+            0 <= gx0 < gx1 <= total_nx and 0 <= gy0 < gy1 <= total_ny
+        ):
             raise InvalidQueryError(
-                f"Cell (i={i}, j={j}) is outside grid {grid.nx} x {grid.ny}"
+                f"Detail area must be within the 10 m grid 0..{total_nx} x 0..{total_ny}"
             )
         if not 0 <= time_index < len(run.times):
             raise InvalidQueryError(
                 f"time_index must be between 0 and {len(run.times) - 1}"
             )
-        if run.water_mask is not None and not bool(run.water_mask[j, i]):
-            raise InvalidQueryError("Selected cell is land; choose a water cell")
+        nx = gx1 - gx0
+        ny = gy1 - gy0
+        cell_count = nx * ny
+        if cell_count > MAX_DETAIL_CELLS:
+            raise InvalidQueryError(
+                f"Detail area too large: {nx} x {ny} = {cell_count} cells "
+                f"(max {MAX_DETAIL_CELLS})"
+            )
 
-        cache_key = f"{run_id}:v{DETAIL_VERSION}:i{i}:j{j}:t{time_index}"
+        cache_key = (
+            f"{run_id}:v{DETAIL_VERSION}:"
+            f"gx{gx0}-{gx1}:gy{gy0}-{gy1}:t{time_index}"
+        )
         cached = self._memory_cache.get(cache_key)
         if cached is not None:
             return {**cached, "cached": True}
@@ -390,7 +493,7 @@ class DetailService:
         cache_path = (
             self._cache_dir
             / run_id
-            / f"i{i}-j{j}-t{time_index}-v{DETAIL_VERSION}.json"
+            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}-v{DETAIL_VERSION}.json"
         )
         if cache_path.exists():
             try:
@@ -413,19 +516,20 @@ class DetailService:
                     pass
 
             started = time.perf_counter()
-            nx = ny = DETAIL_DIVISIONS
-            wet0 = self._local_wet_mask(run, i, j)
+            wet0 = self._local_wet_mask(run, gx0, gy0, nx, ny)
             if not wet0.any():
                 raise InvalidQueryError(
-                    "Selected cell contains no open water at 16 m resolution"
+                    "Selected area contains no open water at 10 m resolution"
                 )
-            depth0, depth_meta = self._local_depth(run, i, j, wet0)
+            depth0, depth_meta = self._local_depth(
+                run, gx0, gy0, nx, ny, wet0
+            )
             parent_eta, parent_u, parent_v = self._parent_arrays(run)
-            local_x0 = grid.x0 + i * grid.dx
-            local_y0 = grid.y0 + j * grid.dy
-            local_dx = grid.dx / nx
-            local_dy = grid.dy / ny
-            params = LocalTideParameters(dx=local_dx, dy=local_dy)
+            local_x0 = grid.x0 + gx0 * DETAIL_CELL_SIZE_M
+            local_y0 = grid.y0 + gy0 * DETAIL_CELL_SIZE_M
+            params = LocalTideParameters(
+                dx=DETAIL_CELL_SIZE_M, dy=DETAIL_CELL_SIZE_M
+            )
             try:
                 sim = simulate_local_tide(
                     wet=wet0,
@@ -451,24 +555,30 @@ class DetailService:
             depth_flat = sim.depth.reshape(-1)
             speed_values = [
                 _round_or_none(speed_flat[index], 6, bool(wet_flat[index]))
-                for index in range(nx * ny)
+                for index in range(cell_count)
             ]
             values_depth = [
                 _round_or_none(depth_flat[index], 2, bool(wet_flat[index]))
-                for index in range(nx * ny)
+                for index in range(cell_count)
             ]
             u_values = [
                 _round_or_none(u_flat[index], 6, bool(wet_flat[index]))
-                for index in range(nx * ny)
+                for index in range(cell_count)
             ]
             v_values = [
                 _round_or_none(v_flat[index], 6, bool(wet_flat[index]))
-                for index in range(nx * ny)
+                for index in range(cell_count)
             ]
             wet_speed = sim.speed[wet]
             wet_depth = sim.depth[wet]
-            parent_u_at_cell = float(parent_u[time_index, j, i])
-            parent_v_at_cell = float(parent_v[time_index, j, i])
+            center_x = local_x0 + 0.5 * nx * DETAIL_CELL_SIZE_M
+            center_y = local_y0 + 0.5 * ny * DETAIL_CELL_SIZE_M
+            parent_u_at_center = _sample_parent_scalar(
+                parent_u[time_index], center_x, center_y, run
+            )
+            parent_v_at_center = _sample_parent_scalar(
+                parent_v[time_index], center_x, center_y, run
+            )
             runtime = time.perf_counter() - started
 
             payload: dict[str, Any] = {
@@ -478,32 +588,33 @@ class DetailService:
                 "detail": True,
                 "detail_version": DETAIL_VERSION,
                 "variable": "current_speed",
-                "label": "16 m detail current speed",
+                "label": "10 m detail current speed",
                 "unit": "m/s",
                 "value_range": [0.0, 0.5],
                 "time": run.times[time_index].isoformat(),
                 "time_index": time_index,
-                "parent_i": i,
-                "parent_j": j,
-                "parent_nx": grid.nx,
-                "parent_ny": grid.ny,
+                "gx0": gx0,
+                "gy0": gy0,
+                "gx1": gx1,
+                "gy1": gy1,
                 "nx": nx,
                 "ny": ny,
-                "dx": local_dx,
-                "dy": local_dy,
+                "dx": DETAIL_CELL_SIZE_M,
+                "dy": DETAIL_CELL_SIZE_M,
                 "x0": local_x0,
                 "y0": local_y0,
                 "nztm_bounds": [
                     local_x0,
                     local_y0,
-                    local_x0 + nx * local_dx,
-                    local_y0 + ny * local_dy,
+                    local_x0 + nx * DETAIL_CELL_SIZE_M,
+                    local_y0 + ny * DETAIL_CELL_SIZE_M,
                 ],
                 "values": speed_values,
                 "mask": [bool(item) for item in wet_flat],
                 "depth": values_depth,
                 "vectors": {"u": u_values, "v": v_values},
                 "stats": {
+                    "grid_cells": cell_count,
                     "wet_cells": int(wet.sum()),
                     "dry_cells": int((~wet).sum()),
                     "speed_min_cm_s": (
@@ -528,14 +639,16 @@ class DetailService:
                         round(float(wet_depth.max()), 2) if wet_depth.size else 0.0
                     ),
                     "parent_speed_cm_s": round(
-                        math.hypot(parent_u_at_cell, parent_v_at_cell) * 100.0, 3
+                        math.hypot(parent_u_at_center, parent_v_at_center) * 100.0,
+                        3,
                     ),
-                    "parent_u_cm_s": round(parent_u_at_cell * 100.0, 3),
-                    "parent_v_cm_s": round(parent_v_at_cell * 100.0, 3),
+                    "parent_u_cm_s": round(parent_u_at_center * 100.0, 3),
+                    "parent_v_cm_s": round(parent_v_at_center * 100.0, 3),
                 },
                 "diagnostics": {
                     **sim.diagnostics,
                     "runtime_seconds": round(runtime, 3),
+                    "cell_size_m": DETAIL_CELL_SIZE_M,
                     "mask_source": (
                         "LINZ Topographic hires coastline"
                         if self._hires_water_mask(run) is not None
@@ -550,8 +663,7 @@ class DetailService:
                     "limitations": [
                         "one-way nested prototype: local box does not feed back to parent",
                         "tide-only barotropic physics; no wind, waves, wetting/drying or structures",
-                        "high-resolution depth sampled from GWRC 10 m raster where available, "
-                        "parent interpolation fallback elsewhere",
+                        "depth sampled from GWRC ~10 m raster where available, parent interpolation fallback elsewhere",
                         "not calibrated or validated; not for navigation",
                     ],
                 },

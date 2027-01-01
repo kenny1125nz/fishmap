@@ -19,16 +19,28 @@ const state = {
   timeSpanMinutes: 1,
   detail: null,
   detailKey: null,
+  detailBounds: null,
   detailOverlay: null,
   detailOutline: null,
   detailArrowLayer: null,
+  detailBorderRenderer: null,
+  detailCellOutline: null,
+  detailPoint: null,
   detailRunning: false,
   detailToken: 0,
+  areaSelection: null,
+  areaPreview: null,
+  areaSelecting: false,
+  areaDragStart: null,
+  areaDragLastLatLng: null,
+  lastAreaSelectionTime: 0,
 };
 
 const API_BASE =
   window.FISHMAP_API_BASE ??
   (window.FISHMAP_DATA_MODE === "static" ? "https://fishmap-api.lifejourney.today" : "");
+const DETAIL_CELL_SIZE_M = 10;
+const MAX_DETAIL_CELLS = 900;
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
 const SPEED_SCALE_MAX = 0.5; // m/s; fixed reference for colour scale and arrow length
@@ -91,11 +103,17 @@ async function fetchJSON(url, options) {
   return response.json();
 }
 
-async function requestRunDetail({ runId, i, j, timeIndex }) {
+async function requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
   return fetchJSON(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/detail`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ i, j, time_index: timeIndex }),
+    body: JSON.stringify({
+      gx0,
+      gy0,
+      gx1,
+      gy1,
+      time_index: timeIndex,
+    }),
   });
 }
 
@@ -131,8 +149,8 @@ function createApiSource() {
       });
       return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/point?${params.toString()}`);
     },
-    async runDetail({ runId, i, j, timeIndex }) {
-      return requestRunDetail({ runId, i, j, timeIndex });
+    async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
+      return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
     },
   };
 }
@@ -325,8 +343,8 @@ function createStaticSource() {
         labels,
       };
     },
-    async runDetail({ runId, i, j, timeIndex }) {
-      return requestRunDetail({ runId, i, j, timeIndex });
+    async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
+      return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
     },
   };
 }
@@ -554,19 +572,121 @@ function isMaxZoom() {
   return state.map.getZoom() >= state.map.getMaxZoom() - 0.01;
 }
 
-function detailGeoBounds(i, j) {
+function detailGridMetrics() {
+  const site = state.run.site;
+  const totalNx = Math.max(
+    1,
+    Math.round((site.nx * site.dx) / DETAIL_CELL_SIZE_M),
+  );
+  const totalNy = Math.max(
+    1,
+    Math.round((site.ny * site.dy) / DETAIL_CELL_SIZE_M),
+  );
+  return {
+    totalNx,
+    totalNy,
+    cellsPerParentX: site.dx / DETAIL_CELL_SIZE_M,
+    cellsPerParentY: site.dy / DETAIL_CELL_SIZE_M,
+  };
+}
+
+function projectedGridFrame() {
   const bounds = gridGeoBounds();
+  return {
+    nw: L.CRS.EPSG3857.project(bounds.getNorthWest()),
+    se: L.CRS.EPSG3857.project(bounds.getSouthEast()),
+  };
+}
+
+function selectionGeoBounds(selection) {
+  const metrics = detailGridMetrics();
+  const { nw, se } = projectedGridFrame();
+  const fx0 = selection.gx0 / metrics.totalNx;
+  const fx1 = selection.gx1 / metrics.totalNx;
+  const fy0 = selection.gy0 / metrics.totalNy;
+  const fy1 = selection.gy1 / metrics.totalNy;
+  const xW = nw.x + fx0 * (se.x - nw.x);
+  const xE = nw.x + fx1 * (se.x - nw.x);
+  const yS = se.y + fy0 * (nw.y - se.y);
+  const yN = se.y + fy1 * (nw.y - se.y);
+  return L.latLngBounds(
+    L.CRS.EPSG3857.unproject(L.point(xW, yS)),
+    L.CRS.EPSG3857.unproject(L.point(xE, yN)),
+  );
+}
+
+function makeAreaSelection(gx0, gy0, gx1, gy1) {
+  return {
+    gx0,
+    gy0,
+    gx1,
+    gy1,
+    nx: gx1 - gx0,
+    ny: gy1 - gy0,
+    bounds: selectionGeoBounds({ gx0, gy0, gx1, gy1 }),
+  };
+}
+
+function defaultAreaSelectionForCell(i, j) {
+  const site = state.run.site;
+  const metrics = detailGridMetrics();
+  const cellsX = Math.max(1, Math.round(site.dx / DETAIL_CELL_SIZE_M));
+  const cellsY = Math.max(1, Math.round(site.dy / DETAIL_CELL_SIZE_M));
+  const nx = Math.min(10, cellsX);
+  const ny = Math.min(10, cellsY);
+  let gx0 = i * cellsX + Math.floor((cellsX - nx) / 2);
+  let gy0 = j * cellsY + Math.floor((cellsY - ny) / 2);
+  gx0 = Math.max(0, Math.min(metrics.totalNx - nx, gx0));
+  gy0 = Math.max(0, Math.min(metrics.totalNy - ny, gy0));
+  return makeAreaSelection(gx0, gy0, gx0 + nx, gy0 + ny);
+}
+
+function snapAreaFromProjected(pointA, pointB) {
+  const metrics = detailGridMetrics();
+  const { nw, se } = projectedGridFrame();
+  const spanX = se.x - nw.x;
+  const spanY = nw.y - se.y;
+  const fx1 = (pointA.x - nw.x) / spanX;
+  const fx2 = (pointB.x - nw.x) / spanX;
+  const fy1 = (pointA.y - se.y) / spanY;
+  const fy2 = (pointB.y - se.y) / spanY;
+  const fxMin = Math.max(0, Math.min(1, Math.min(fx1, fx2)));
+  const fxMax = Math.max(0, Math.min(1, Math.max(fx1, fx2)));
+  const fyMin = Math.max(0, Math.min(1, Math.min(fy1, fy2)));
+  const fyMax = Math.max(0, Math.min(1, Math.max(fy1, fy2)));
+  let gx0 = Math.floor(fxMin * metrics.totalNx + 1e-9);
+  let gx1 = Math.ceil(fxMax * metrics.totalNx - 1e-9);
+  let gy0 = Math.floor(fyMin * metrics.totalNy + 1e-9);
+  let gy1 = Math.ceil(fyMax * metrics.totalNy - 1e-9);
+  gx0 = Math.max(0, Math.min(metrics.totalNx - 1, gx0));
+  gx1 = Math.max(gx0 + 1, Math.min(metrics.totalNx, gx1));
+  gy0 = Math.max(0, Math.min(metrics.totalNy - 1, gy0));
+  gy1 = Math.max(gy0 + 1, Math.min(metrics.totalNy, gy1));
+  return makeAreaSelection(gx0, gy0, gx1, gy1);
+}
+
+function cellIndexAtLatLng(latlng, bounds, nx, ny) {
+  const frame = gridProjectionFrame({ nx, ny }, bounds);
+  const projected = L.CRS.EPSG3857.project(latlng);
+  const i = Math.floor(
+    ((projected.x - frame.nw.x) / (frame.se.x - frame.nw.x)) * nx,
+  );
+  const j = Math.floor(
+    ((projected.y - frame.se.y) / (frame.nw.y - frame.se.y)) * ny,
+  );
+  return { i, j };
+}
+
+function subCellGeoBounds(bounds, i, j, nx, ny) {
   const nw = L.CRS.EPSG3857.project(bounds.getNorthWest());
   const se = L.CRS.EPSG3857.project(bounds.getSouthEast());
-  const gridNx = state.run.site.nx;
-  const gridNy = state.run.site.ny;
-  const xW = nw.x + (i / gridNx) * (se.x - nw.x);
-  const xE = nw.x + ((i + 1) / gridNx) * (se.x - nw.x);
-  const yNorth = se.y + ((j + 1) / gridNy) * (nw.y - se.y);
-  const ySouth = se.y + (j / gridNy) * (nw.y - se.y);
+  const xW = nw.x + (i / nx) * (se.x - nw.x);
+  const xE = nw.x + ((i + 1) / nx) * (se.x - nw.x);
+  const yS = se.y + (j / ny) * (nw.y - se.y);
+  const yN = se.y + ((j + 1) / ny) * (nw.y - se.y);
   return L.latLngBounds(
-    L.CRS.EPSG3857.unproject(L.point(xW, ySouth)),
-    L.CRS.EPSG3857.unproject(L.point(xE, yNorth)),
+    L.CRS.EPSG3857.unproject(L.point(xW, yS)),
+    L.CRS.EPSG3857.unproject(L.point(xE, yN)),
   );
 }
 
@@ -577,24 +697,120 @@ function setDetailStatus(text, isError = false) {
   element.classList.toggle("error", isError);
 }
 
+function ensureAreaPreview() {
+  if (!state.areaPreview) {
+    state.areaPreview = L.rectangle(
+      L.latLngBounds([
+        [-41.28, 174.76],
+        [-41.27, 174.77],
+      ]),
+      {
+        renderer: state.detailBorderRenderer,
+        pane: "detailArrowPane",
+        interactive: false,
+        color: "#38bdf8",
+        weight: 2.5,
+        dashArray: "7 5",
+        fillColor: "#38bdf8",
+        fillOpacity: 0.12,
+        className: "detail-area-preview",
+      },
+    );
+  }
+  return state.areaPreview;
+}
+
+function showAreaPreview(bounds) {
+  if (!state.map) return;
+  const rect = ensureAreaPreview();
+  rect.setBounds(bounds);
+  if (!state.map.hasLayer(rect)) rect.addTo(state.map);
+}
+
+function hideAreaPreview() {
+  if (state.areaPreview && state.map && state.map.hasLayer(state.areaPreview)) {
+    state.map.removeLayer(state.areaPreview);
+  }
+}
+
+function refreshAreaPreview() {
+  if (!state.map) return;
+  if (state.areaSelecting && state.areaDragStart && state.areaDragLastLatLng) {
+    const start = L.CRS.EPSG3857.unproject(state.areaDragStart);
+    showAreaPreview(L.latLngBounds(start, state.areaDragLastLatLng));
+    return;
+  }
+  if (!isMaxZoom() || state.detail || !state.areaSelection) {
+    hideAreaPreview();
+    return;
+  }
+  showAreaPreview(state.areaSelection.bounds);
+}
+
 function updateDetailControls() {
   const section = $("detail-section");
   if (!section) return;
   const visible = isMaxZoom();
   section.hidden = !visible;
-  if (!visible) return;
-  const selected = state.selected;
-  $("detail-caption").textContent = selected
-    ? `cell i ${selected.i} · j ${selected.j} · 10 × 10 @ 16 m`
-    : "select a cell";
-  const button = $("detail-run");
-  button.disabled = Boolean(state.detailRunning) || !selected;
-  button.textContent = state.detailRunning
-    ? "Running 16 m simulation…"
-    : "Run 16 m detail (10 × 10)";
+  if (!visible) {
+    refreshAreaPreview();
+    return;
+  }
+  if (!state.areaSelection && state.selected) {
+    state.areaSelection = defaultAreaSelectionForCell(
+      state.selected.i,
+      state.selected.j,
+    );
+  }
+  const selection = state.areaSelection;
+  const cells = selection ? selection.nx * selection.ny : 0;
+  const tooLarge = Boolean(selection) && cells > MAX_DETAIL_CELLS;
+  $("detail-caption").textContent = selection
+    ? `${selection.nx} × ${selection.ny} cells @ 10 m · ${selection.nx * DETAIL_CELL_SIZE_M} × ${selection.ny * DETAIL_CELL_SIZE_M} m`
+    : "no area selected";
+  const selectButton = $("detail-select");
+  selectButton.textContent = state.areaSelecting
+    ? "Cancel selection"
+    : "Select area";
+  selectButton.disabled = Boolean(state.detailRunning);
+  selectButton.classList.toggle("active", state.areaSelecting);
+  selectButton.setAttribute("aria-pressed", String(state.areaSelecting));
+  const runButton = $("detail-run");
+  runButton.disabled =
+    Boolean(state.detailRunning) || state.areaSelecting || !selection || tooLarge;
+  runButton.textContent = state.detailRunning
+    ? "Running 10 m simulation…"
+    : selection
+      ? `Run 10 m detail (${selection.nx} × ${selection.ny})`
+      : "Run 10 m detail";
   const clear = $("detail-clear");
   clear.hidden = !state.detail;
   clear.disabled = Boolean(state.detailRunning);
+  const info = $("detail-selection-info");
+  if (info) {
+    if (state.areaSelecting) {
+      info.textContent = "Map dragging is paused: drag a box on the map to select a new detail area.";
+      info.classList.remove("error");
+    } else if (tooLarge) {
+      info.textContent = `Selection too large: ${cells} cells (max ${MAX_DETAIL_CELLS}). Select a smaller area.`;
+      info.classList.add("error");
+    } else {
+      info.textContent =
+        "Use Select area to draw a different 10 m detail box on the map.";
+      info.classList.remove("error");
+    }
+  }
+  refreshAreaPreview();
+}
+
+function clearDetailPoint() {
+  if (state.detailCellOutline && state.map) {
+    state.map.removeLayer(state.detailCellOutline);
+  }
+  state.detailCellOutline = null;
+  state.detailPoint = null;
+  const point = $("detail-point");
+  if (point) point.hidden = true;
 }
 
 function removeDetailLayers() {
@@ -607,6 +823,8 @@ function removeDetailLayers() {
   }
   state.detailOutline = null;
   state.detailArrowLayer?.setSlice(null);
+  clearDetailPoint();
+  state.detailBounds = null;
 }
 
 function clearDetail(message = "", isError = false) {
@@ -616,12 +834,79 @@ function clearDetail(message = "", isError = false) {
   state.detail = null;
   state.detailKey = null;
   setDetailStatus(message, isError);
+  refreshAreaPreview();
   updateDetailControls();
+}
+
+function renderDetailPoint(i, j) {
+  const result = state.detail;
+  if (!result || !state.detailBounds) return;
+  const index = j * result.nx + i;
+  const wet = Boolean(result.mask[index]);
+  const speed = result.values[index];
+  const depth = result.depth[index];
+  const u = result.vectors?.u?.[index];
+  const v = result.vectors?.v?.[index];
+  state.detailPoint = { i, j };
+  $("detail-point").hidden = false;
+  $("detail-point-caption").textContent = wet
+    ? "10 m detail cell · water"
+    : "10 m detail cell · land";
+  $("detail-point-cell").textContent = `i ${i} · j ${j}`;
+  $("detail-point-xy").textContent =
+    `${Math.round(result.x0 + (i + 0.5) * result.dx).toLocaleString("en-NZ")}, ` +
+    `${Math.round(result.y0 + (j + 0.5) * result.dy).toLocaleString("en-NZ")}`;
+  const stats = [
+    { label: "Current speed", value: formatCmS(speed) },
+    {
+      label: "Water depth",
+      value: depth === null || depth === undefined ? "—" : `${depth.toFixed(2)} m`,
+    },
+    { label: "Eastward current", value: formatCmS(u) },
+    { label: "Northward current", value: formatCmS(v) },
+  ];
+  const statsElement = $("detail-point-stats");
+  statsElement.innerHTML = "";
+  for (const item of stats) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "stat";
+    const label = document.createElement("div");
+    label.className = "label";
+    label.textContent = item.label;
+    const value = document.createElement("div");
+    value.className = "value";
+    value.textContent = item.value;
+    wrapper.append(label, value);
+    statsElement.append(wrapper);
+  }
+  if (state.detailCellOutline && state.map) {
+    state.map.removeLayer(state.detailCellOutline);
+  }
+  const cellBounds = subCellGeoBounds(
+    state.detailBounds,
+    i,
+    j,
+    result.nx,
+    result.ny,
+  );
+  state.detailCellOutline = L.rectangle(cellBounds, {
+    renderer: state.detailBorderRenderer,
+    pane: "detailArrowPane",
+    interactive: false,
+    color: "#ffffff",
+    weight: 2.5,
+    opacity: 1,
+    fillColor: "#22d3ee",
+    fillOpacity: 0.35,
+    className: "detail-cell-highlight",
+  }).addTo(state.map);
+  $("detail-point").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 function showDetail(result, key) {
   removeDetailLayers();
-  const bounds = detailGeoBounds(result.parent_i, result.parent_j);
+  const bounds = selectionGeoBounds(result);
+  state.detailBounds = bounds;
   const detailSlice = {
     run_id: result.run_id,
     variable: "current_speed",
@@ -677,10 +962,9 @@ function showDetail(result, key) {
     stats.speed_max_cm_s,
     2,
   )} cm/s`;
-  const layerLabel = result.detail ? "16 m detail" : "detail";
   setDetailStatus(
-    `${layerLabel}${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
-      result.nx * result.ny
+    `10 m detail${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
+      stats.grid_cells ?? result.nx * result.ny
     } wet · ${range} · mean ${formatNumber(
       stats.speed_mean_cm_s,
       2,
@@ -688,35 +972,44 @@ function showDetail(result, key) {
       diag.n_steps
     } steps`,
   );
+  refreshAreaPreview();
   updateDetailControls();
 }
 
 async function runDetail() {
-  if (!state.run || !state.source || !state.slice || !state.selected) return;
-  if (!isMaxZoom()) return;
-  const i = state.selected.i;
-  const j = state.selected.j;
+  if (!state.run || !state.source || !state.slice || !state.areaSelection) return;
+  if (!isMaxZoom() || state.areaSelecting) return;
+  const selection = state.areaSelection;
+  const { gx0, gy0, gx1, gy1, nx, ny } = selection;
+  if (nx * ny > MAX_DETAIL_CELLS) return;
   const timeIndex = state.timeIndex;
-  const key = `${state.run.run_id}:${i}:${j}:${timeIndex}`;
+  const key = `${state.run.run_id}:${gx0}-${gx1}:${gy0}-${gy1}:${timeIndex}`;
   removeDetailLayers();
   state.detail = null;
   state.detailKey = null;
   const token = ++state.detailToken;
   state.detailRunning = true;
   updateDetailControls();
-  setDetailStatus("Running 16 m local simulation (30 min warm-up)…");
+  setDetailStatus(
+    `Running 10 m local simulation (${nx} × ${ny} cells, 30 min warm-up)…`,
+  );
   try {
     const result = await state.source.runDetail({
       runId: state.run.run_id,
-      i,
-      j,
+      gx0,
+      gy0,
+      gx1,
+      gy1,
       timeIndex,
     });
     if (token !== state.detailToken) return;
+    const current = state.areaSelection;
     if (
-      !state.selected ||
-      state.selected.i !== i ||
-      state.selected.j !== j ||
+      !current ||
+      current.gx0 !== gx0 ||
+      current.gy0 !== gy0 ||
+      current.gx1 !== gx1 ||
+      current.gy1 !== gy1 ||
       state.timeIndex !== timeIndex ||
       !isMaxZoom()
     ) {
@@ -732,6 +1025,71 @@ async function runDetail() {
     setDetailStatus(`Detail failed: ${error.message}`, true);
     updateDetailControls();
   }
+}
+
+function onAreaMouseDown(event) {
+  if (!state.areaSelecting || !state.map) return;
+  state.areaDragStart = L.CRS.EPSG3857.project(event.latlng);
+  state.areaDragLastLatLng = event.latlng;
+  showAreaPreview(L.latLngBounds(event.latlng, event.latlng));
+}
+
+function onAreaMouseMove(event) {
+  if (!state.areaSelecting || !state.areaDragStart) return;
+  state.areaDragLastLatLng = event.latlng;
+  const start = L.CRS.EPSG3857.unproject(state.areaDragStart);
+  showAreaPreview(L.latLngBounds(start, event.latlng));
+}
+
+function finishAreaSelection(latlng) {
+  if (!state.areaSelecting || !state.areaDragStart || !state.map) return;
+  const endPoint = L.CRS.EPSG3857.project(latlng);
+  const selection = snapAreaFromProjected(state.areaDragStart, endPoint);
+  state.areaDragStart = null;
+  state.areaDragLastLatLng = null;
+  state.lastAreaSelectionTime = performance.now();
+  state.areaSelection = selection;
+  state.areaSelecting = false;
+  state.map.dragging.enable();
+  state.map.getContainer().classList.remove("detail-selecting");
+  const cells = selection.nx * selection.ny;
+  if (cells > MAX_DETAIL_CELLS) {
+    setDetailStatus(
+      `Selected area is too large (${selection.nx} × ${selection.ny} = ${cells} cells; max ${MAX_DETAIL_CELLS}).`,
+      true,
+    );
+  } else {
+    setDetailStatus("Area selected — run the 10 m detail simulation.");
+  }
+  refreshAreaPreview();
+  updateDetailControls();
+}
+
+function onAreaMouseUp(event) {
+  finishAreaSelection(event.latlng);
+}
+
+function setAreaSelecting(active) {
+  if (!state.map) return;
+  if (active) {
+    if (state.detailRunning) return;
+    clearDetail();
+    state.areaSelecting = true;
+    state.areaDragStart = null;
+    state.areaDragLastLatLng = null;
+    state.map.dragging.disable();
+    state.map.getContainer().classList.add("detail-selecting");
+    setDetailStatus("Drag a box on the map to select a 10 m detail area.");
+  } else {
+    state.areaSelecting = false;
+    state.areaDragStart = null;
+    state.areaDragLastLatLng = null;
+    state.map.dragging.enable();
+    state.map.getContainer().classList.remove("detail-selecting");
+    setDetailStatus("");
+  }
+  refreshAreaPreview();
+  updateDetailControls();
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -926,6 +1284,9 @@ function setupMap() {
   }).addTo(map);
   map.on("click", onMapClick);
   map.on("zoomend", updateDetailControls);
+  map.on("mousedown", onAreaMouseDown);
+  map.on("mousemove", onAreaMouseMove);
+  map.on("mouseup", onAreaMouseUp);
 }
 
 function setStatus(text, isError = false) {
@@ -1175,8 +1536,16 @@ function bindEvents() {
     state.arrowLayer?.redraw();
     state.detailArrowLayer?.redraw();
   });
+  $("detail-select").addEventListener("click", () =>
+    setAreaSelecting(!state.areaSelecting),
+  );
   $("detail-run").addEventListener("click", runDetail);
   $("detail-clear").addEventListener("click", () => clearDetail());
+  window.addEventListener("mouseup", () => {
+    if (state.areaSelecting && state.areaDragStart && state.areaDragLastLatLng) {
+      finishAreaSelection(state.areaDragLastLatLng);
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopTimePlayback();
   });
@@ -1258,8 +1627,7 @@ async function loadSlice() {
     }
     state.selected.i = Math.min(slice.nx - 1, Math.max(0, state.selected.i));
     state.selected.j = Math.min(slice.ny - 1, Math.max(0, state.selected.j));
-    const detailKey = `${state.run.run_id}:${state.selected.i}:${state.selected.j}:${state.timeIndex}`;
-    if (state.detail && state.detailKey !== detailKey) {
+    if (state.detail && state.detail.time_index !== state.timeIndex) {
       clearDetail();
     } else {
       updateDetailControls();
@@ -1298,17 +1666,31 @@ function updateLegend(slice) {
 function onMapClick(event) {
   const slice = state.slice;
   if (!slice || !state.map) return;
+  if (state.areaSelecting) return;
+  if (performance.now() - state.lastAreaSelectionTime < 300) return;
+
+  if (
+    state.detail &&
+    state.detailBounds &&
+    state.detailBounds.contains(event.latlng)
+  ) {
+    const { i, j } = cellIndexAtLatLng(
+      event.latlng,
+      state.detailBounds,
+      state.detail.nx,
+      state.detail.ny,
+    );
+    if (i >= 0 && i < state.detail.nx && j >= 0 && j < state.detail.ny) {
+      renderDetailPoint(i, j);
+      return;
+    }
+  }
+  if (state.detailPoint) clearDetailPoint();
+
   const bounds = gridGeoBounds();
   if (!bounds.contains(event.latlng)) return;
 
-  const frame = gridProjectionFrame(slice, bounds);
-  const projected = L.CRS.EPSG3857.project(event.latlng);
-  const i = Math.floor(
-    ((projected.x - frame.nw.x) / (frame.se.x - frame.nw.x)) * slice.nx,
-  );
-  const j = Math.floor(
-    ((projected.y - frame.se.y) / (frame.nw.y - frame.se.y)) * slice.ny,
-  );
+  const { i, j } = cellIndexAtLatLng(event.latlng, bounds, slice.nx, slice.ny);
   if (i < 0 || i >= slice.nx || j < 0 || j >= slice.ny) return;
 
   const changed =
@@ -1316,6 +1698,7 @@ function onMapClick(event) {
   state.selected = { i, j };
   updateSelectedMarker();
   if (changed) {
+    state.areaSelection = defaultAreaSelectionForCell(i, j);
     clearDetail();
   } else {
     updateDetailControls();

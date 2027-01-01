@@ -92,29 +92,35 @@ API endpoints:
 - `GET /api/runs/{run_id}/slice?variable=presence&species=kahawai&time_index=0&sigma_index=0&include_vectors=true`
 - `GET /api/runs/{run_id}/point?x=...&y=...&species=kahawai&time_index=0`
 - `GET /api/runs/{run_id}/profile?variable=presence&species=kahawai&x=...&y=...&time_index=0`
-- `POST /api/runs/{run_id}/detail` with JSON `{"i": 59, "j": 75, "time_index": 36}`
+- `POST /api/runs/{run_id}/detail` with JSON
+  `{"gx0": 835, "gy0": 803, "gx1": 845, "gy1": 813, "time_index": 36}`
+  (global 10 m cell indices)
 
-### On-demand 16 m detail
+### On-demand 10 m detail
 
-At the maximum map zoom (18), the point panel exposes a **Run 16 m detail
-(10 × 10)** button for the selected 160 m harbour cell. It posts to the local
-API, which runs a one-way nested 10 × 10 shallow-water box at 16 m resolution:
+At the maximum map zoom (18), the point panel exposes **Select area** and
+**Run 10 m detail** controls. The default selection is a 100 m × 100 m box
+(10 × 10 cells at 10 m) centred inside the currently selected 160 m harbour
+cell; **Select area** lets you drag any rectangle on the map. The selection is
+snapped outward to the global 10 m grid and limited to 900 cells.
+
+The local API runs a one-way nested shallow-water box at 10 m cell size:
 
 - wet/dry geometry sampled from the LINZ Topographic hires coastline mask;
-- local depth sampled on demand from the GWRC Rule 202A depth raster at 16 m
-  cell centres (cached per cell under `data/cache/detail-depth/`, parent-depth
+- local depth sampled on demand from the GWRC Rule 202A depth raster at 10 m
+  cell centres (cached globally under `data/cache/detail-depth/`, parent-depth
   fallback when the raster is unavailable);
 - open-boundary elevation and boundary-face velocity forcing interpolated from
   the parent harbour run, with a 30-minute local warm-up ending at the selected
   time;
-- results cached per run/cell/time under `data/cache/detail/`.
+- results cached per run/area/time under `data/cache/detail/`.
 
-The detail result is drawn inside the selected 160 m cell with a
-high-contrast double border (dark casing + amber line) so it is clearly
-distinct from the parent overlay. The static Cloudflare Pages viewer calls the
-same endpoint on
-`https://fishmap-api.lifejourney.today`, which is tunneled to the local API
-(`127.0.0.1:8787`). The local tunnel config is
+The result is drawn inside the selected area with a high-contrast double border
+(dark casing + amber line). Clicking any small 10 m cell after the run selects
+it for local point inspection (speed, depth, and eastward/northward current)
+and highlights that cell on the map. The static Cloudflare Pages viewer calls
+the same endpoint on `https://fishmap-api.lifejourney.today`, which is tunneled
+to the local API (`127.0.0.1:8787`). The local tunnel config is
 `~/.cloudflared/fishmap-api.yml`; backend CORS allows the Pages and local
 origins. This is a prototype for local relative patterns (tide only, fixed
 mask, no structures/waves) and does not feed back into the harbour model.
