@@ -37,7 +37,7 @@ FALLBACK_ZOOM = 17
 MARGIN_M = 25.0
 CELL_SIZE_M = 10.0
 
-EXPOSED_NEAR_WATER_M = 10.0
+EXPOSED_NEAR_WATER_M = 4.0
 MINERAL_SATURATION_MAX = 0.20
 MINERAL_REDNESS_MIN = -16.0
 MINERAL_BRIGHTNESS_MIN = 72.0
@@ -600,7 +600,7 @@ def detect_rocks(
         "kept_components": kept_components,
         "method": (
             "Separate exposed and submerged rock from kelp: exposed rock is "
-            "low-saturation, bright mineral-coloured textured land within 10 m "
+            "low-saturation, bright mineral-coloured textured land within 4 m "
             "of chart water; submerged rock is bright, low-saturation mineral "
             "texture inside chart water, rejecting dark green/brown kelp. "
             "Also detect dark emergent/awash rock heads using a very neutral "
@@ -617,7 +617,7 @@ def detect_rocks(
         "limitations": [
             "colour/texture + convolution heuristic, not a trained rock classifier",
             "dark kelp is rejected by mineral-colour tests; dark foam-haloed rock can still pick up kelp close to shorebreak foam, and bright foam clusters near shallow sand can still produce false positives",
-            "exposed rocks are flagged only within 10 m of chart water; inland rock is not classified",
+            "exposed rocks are flagged only within 4 m of chart water; inland rock is not classified",
             "zoom 19 tiles fetched on demand and cached; offline fallback is lower-resolution zoom 17",
             "not a survey-grade navigation hazard layer",
         ],

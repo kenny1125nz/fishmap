@@ -122,7 +122,7 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   19 is fetched on demand and cached under `data/cache/detail-aerial/`
   (offline fallback: local zoom 17 cache). A colour/texture heuristic separates
   **exposed rock** (low-saturation bright mineral-coloured textured land within
-  10 m of the chart waterline) from **submerged/awash rock** (bright,
+  4 m of the chart waterline) from **submerged/awash rock** (bright,
   low-saturation mineral texture inside chart water), while rejecting dark
   green/brown underwater kelp/seaweed. Dark emergent/awash rock heads are also
   detected from a very neutral mineral core or a dark neutral core surrounded
