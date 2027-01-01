@@ -104,7 +104,7 @@ API endpoints:
 
 ### On-demand 10 m detail
 
-At the maximum map zoom (18), the 🔬 detail button enters area-selection mode.
+At the maximum map zoom (18), the 🔍 detail button enters area-selection mode.
 Drag any rectangle on the map and the 10 m simulation runs automatically when
 released; drag again to replace it. The default selection is a 100 m × 100 m
 box (10 × 10 cells at 10 m) centred inside the currently selected 160 m harbour
