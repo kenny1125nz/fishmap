@@ -68,6 +68,13 @@ dynamic 2D grids centred on the current view and caches each frame on disk:
   cell (Makara 100 m, Harbour 160 m, Coast 500 m, otherwise macro), falling
   back to the parent nest. This is deliberately a bridge: arbitrary-region
   shoreline/bathymetry ingestion is still coarse outside existing sites.
+- When a fixed local run covers at least 40% of a dynamic grid (e.g. the
+  500 m/250 m dynamic layers around Makara over `wellington-coast-001`), the
+  dynamic frame uses a parent-aligned bilinear downscale of that fixed run
+  onto the child mask/depth instead of re-solving from an inconsistent coarse
+  field. This keeps the intermediate dynamic layers consistent with the fixed
+  local runs and their children (Makara is likewise regenerated from
+  `wellington-coast-001`).
 - Times are 169 hourly frames (7 local days, `Pacific/Auckland`) matching the
   other forecast runs; each frame is solved on demand and cached under
   `data/cache/nest2d/` keyed by grid and target time. Switching time or
@@ -92,9 +99,12 @@ NIWA/NZROMS/BRAN/Cook Strait observations). It should add:
 
 Makara Beach, Wellington south coast, harbour entrance, east coast:
 50–500 m grids forced by the Level 1 regional field. The existing
-`makara-wave-001` / `wellington-coast-001` runs are provisional local pilots
-built before Level 0 existed; they are useful for UI/data plumbing tests but
-should be replaced by nests driven from Level 1 + Level 0.
+`makara-wave-001` / `wellington-coast-001` runs are provisional local pilots.
+`makara-wave-001` is now parent-aligned from `wellington-coast-001` (parent
+fields sampled onto the 100 m Makara mask/depth, no independent macro/wind
+drift) so the Makara layer matches its parent; `wellington-coast-001` still
+uses the NZ macro background + wind/wave-drift pilot and should eventually be
+driven by a true Cook Strait/regional nest.
 
 ## Level 3 — 10 m detail
 

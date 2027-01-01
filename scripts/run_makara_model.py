@@ -42,6 +42,7 @@ from fishmap.hydro.tides import TideSeries  # noqa: E402
 from fishmap.masks import load_depth_grid, load_water_mask  # noqa: E402
 from fishmap.providers.macro import load_macro_grid, sample_macro_series  # noqa: E402
 from fishmap.providers.wave import interpolate_forecast_to_times  # noqa: E402
+from fishmap.pipeline.demo import get_available_runs  # noqa: E402
 
 SITE_CONFIG = REPO_ROOT / "configs" / "sites" / "makara-beach.yaml"
 WELLINGTON_TIDE_CONFIG = REPO_ROOT / "configs" / "runs" / "wellington-tide.yaml"
@@ -79,6 +80,11 @@ def main() -> None:
         "--use-macro-background",
         action="store_true",
         help="Use the NZ surrounding-seas macro ocean grid as the base current/sea-level field instead of the local tide solver",
+    )
+    parser.add_argument(
+        "--parent-run",
+        default=None,
+        help="Force this nested 2D local run from an existing parent run id (e.g. wellington-coast-001)",
     )
     args = parser.parse_args()
     site_config = load_site_config(args.site_config)
@@ -143,7 +149,60 @@ def main() -> None:
     )
     n_times = len(output_times)
     macro_meta = None
-    if args.use_macro_background:
+    parent_meta = None
+    if args.parent_run:
+        from fishmap.query.nest2d import Nest2DService
+
+        runs = {run.run_id: run for run in get_available_runs()}
+        parent_run = runs.get(args.parent_run)
+        if parent_run is None:
+            raise RuntimeError(f"Parent run not found: {args.parent_run}")
+        px0, py0, px1, py1 = parent_run.site.bounds
+        gx0, gy0, gx1, gy1 = grid.bounds
+        if not (px0 <= gx0 and py0 <= gy0 and gx1 <= px1 and gy1 <= py1):
+            raise RuntimeError(
+                f"Parent run {parent_run.run_id} does not cover child grid {grid.site_id}"
+            )
+        snapshot_service = Nest2DService()
+        base_u = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
+        base_v = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
+        eta = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
+        started = time.time()
+        for t, target_time in enumerate(output_times):
+            snapshot = snapshot_service._static_run_snapshot(parent_run, target_time)
+            eta_s, u_s, v_s = snapshot_service.sample_parent_to_grid(grid, snapshot)
+            base_u[t] = np.where(wet, u_s, 0.0).astype(np.float32)
+            base_v[t] = np.where(wet, v_s, 0.0).astype(np.float32)
+            eta[t] = np.where(wet, eta_s, 0.0).astype(np.float32)
+            if (t + 1) % 48 == 0 or t == n_times - 1:
+                print(
+                    f"  parent-aligned frame {t + 1}/{n_times} ({time.time() - started:.1f} s)",
+                    flush=True,
+                )
+        simulation_times = output_times
+        simulation_diagnostics = {
+            "frames": n_times,
+            "wet_cells": int(wet.sum()),
+            "parent_run_id": parent_run.run_id,
+            "parent_cells": [parent_run.site.nx, parent_run.site.ny],
+            "parent_cell_size_m": parent_run.site.dx,
+            "mean_speed_min_m_s": round(
+                float(np.min(np.hypot(base_u, base_v)[:, wet].mean(axis=1))), 4
+            ),
+            "mean_speed_max_m_s": round(
+                float(np.max(np.hypot(base_u, base_v)[:, wet].mean(axis=1))), 4
+            ),
+        }
+        parent_meta = {
+            "run_id": parent_run.run_id,
+            "scenario_source": parent_run.scenario.source,
+            "method": "parent-aligned 2D downscale (bilinear parent fields on local mask/depth)",
+        }
+        print(
+            f"Using parent run {parent_run.run_id} for nested 2D Makara forcing",
+            flush=True,
+        )
+    elif args.use_macro_background:
         macro = load_macro_grid()
         macro_meta = macro.get("metadata", {}).get("source", {})
         center_x = grid.x0 + 0.5 * grid.nx * grid.dx
@@ -216,6 +275,10 @@ def main() -> None:
     wave_v = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
     shallow_scale = np.clip(np.where(wet, depth, 0.0) / 10.0, 0.0, 1.0)
     for t in range(n_times):
+        if args.parent_run:
+            # Parent run already contains its wind/wave-drift response. Adding
+            # a second local drift here would break parent/child correspondence.
+            continue
         # Meteorological direction is "from"; drift is toward +180 degrees.
         wind_toward = math.radians((float(wind_dir_from[t]) + 180.0) % 360.0)
         wu = WIND_DRIFT_FACTOR * float(wind_speed[t]) * math.sin(wind_toward)
@@ -269,10 +332,14 @@ def main() -> None:
             "mode": "forecast",
             "run_time": start.isoformat(),
             "source": (
-                "NZ macro background + Open-Meteo wave/wind (wind drift + deep-water Stokes-drift parameterization)"
-                if args.use_macro_background
-                else "Coastal pilot: LINZ Wellington tide proxy + Open-Meteo wave/wind "
-                "(wind drift + deep-water Stokes-drift parameterization)"
+                f"Parent-aligned 2D downscale forced by parent run {args.parent_run}"
+                if args.parent_run
+                else (
+                    "NZ macro background + Open-Meteo wave/wind (wind drift + deep-water Stokes-drift parameterization)"
+                    if args.use_macro_background
+                    else "Coastal pilot: LINZ Wellington tide proxy + Open-Meteo wave/wind "
+                    "(wind drift + deep-water Stokes-drift parameterization)"
+                )
             ),
         },
         "anchor": {
@@ -283,16 +350,29 @@ def main() -> None:
         },
         "model": {
             "type": (
-                "NZ macro background + wind drift + wave Stokes-drift pilot"
-                if args.use_macro_background
-                else "barotropic tide + wind drift + wave Stokes-drift pilot"
+                f"parent-aligned 2D downscale child of {args.parent_run}"
+                if args.parent_run
+                else (
+                    "NZ macro background + wind drift + wave Stokes-drift pilot"
+                    if args.use_macro_background
+                    else "barotropic tide + wind drift + wave Stokes-drift pilot"
+                )
             ),
-            "params": params.__dict__,
+            "params": (
+                {"interpolation": "bilinear parent field sample onto local cell centres"}
+                if args.parent_run
+                else params.__dict__
+            ),
+            "parent_run": parent_meta,
             "limitations": [
                 (
-                    "base currents/sea level come from 1-degree NZ surrounding-seas macro grid (Open-Meteo), not a local tide nest"
-                    if args.use_macro_background
-                    else "tide heights/currents use LINZ Wellington port predictions as a coastal proxy"
+                    f"parent fields come from {args.parent_run} (500 m) sampled onto the 100 m Makara mask/depth; local 100 m dynamics beyond the parent field are not yet re-solved"
+                    if args.parent_run
+                    else (
+                        "base currents/sea level come from 1-degree NZ surrounding-seas macro grid (Open-Meteo), not a local tide nest"
+                        if args.use_macro_background
+                        else "tide heights/currents use LINZ Wellington port predictions as a coastal proxy"
+                    )
                 ),
                 "no nearshore wave breaking/refraction/radiation-stress/rip-current physics yet",
                 "wind drift is a depth-uniform 1.5% wind-speed approximation",

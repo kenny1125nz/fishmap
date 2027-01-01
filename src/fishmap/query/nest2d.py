@@ -24,6 +24,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import numpy as np
+from scipy import ndimage
 
 from fishmap.config import REPO_ROOT
 from fishmap.contracts import (
@@ -41,7 +42,7 @@ from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 1
+NEST2D_VERSION = 2
 NEST_CELLS = 48
 NEST_TIMEZONE = "Pacific/Auckland"
 
@@ -337,6 +338,13 @@ class Nest2DService:
             if macro.water_mask is not None
             else np.ones(eta.shape, dtype=bool)
         )
+        if wet.any() and not wet.all():
+            indices = ndimage.distance_transform_edt(
+                ~wet, return_distances=False, return_indices=True
+            )
+            eta = eta[indices[0], indices[1]]
+            u = u[indices[0], indices[1]]
+            v = v[indices[0], indices[1]]
         depth = (
             np.nan_to_num(np.asarray(macro.depth, dtype=np.float64), nan=20.0)
             if macro.depth is not None
@@ -351,6 +359,134 @@ class Nest2DService:
             wet=wet,
             depth=depth,
             diagnostics={"source": "nz-macro-001", "time": target_time.isoformat()},
+        )
+
+    def _matching_static_parent(self, grid: GridSpec) -> DemoRun | None:
+        """Use a fixed local 2D run as parent when it covers most of this grid."""
+        cx0, cy0, cx1, cy1 = grid.bounds
+        child_area = max(1.0, (cx1 - cx0) * (cy1 - cy0))
+        center_x = 0.5 * (cx0 + cx1)
+        center_y = 0.5 * (cy0 + cy1)
+        candidates: list[tuple[float, DemoRun]] = []
+        for run in get_available_runs():
+            if run.site.site_id == "nz-macro":
+                continue
+            if run.water_mask is None:
+                continue
+            sx0, sy0, sx1, sy1 = run.site.bounds
+            if not (sx0 <= center_x <= sx1 and sy0 <= center_y <= sy1):
+                continue
+            overlap_x = max(0.0, min(cx1, sx1) - max(cx0, sx0))
+            overlap_y = max(0.0, min(cy1, sy1) - max(cy0, sy0))
+            overlap = (overlap_x * overlap_y) / child_area
+            if overlap >= 0.4:
+                candidates.append((run.site.dx, run))
+        if not candidates:
+            return None
+        # Prefer the fixed run that covers the child best; ties go to finer grids.
+        def score(item: tuple[float, DemoRun]) -> tuple[float, float]:
+            _dx, run = item
+            sx0, sy0, sx1, sy1 = run.site.bounds
+            overlap_x = max(0.0, min(cx1, sx1) - max(cx0, sx0))
+            overlap_y = max(0.0, min(cy1, sy1) - max(cy0, sy0))
+            overlap = (overlap_x * overlap_y) / child_area
+            return (-overlap, run.site.dx)
+
+        candidates.sort(key=score)
+        return candidates[0][1]
+
+    def _static_run_snapshot(self, run: DemoRun, target_time: datetime) -> NestFrame:
+        tz = ZoneInfo(NEST_TIMEZONE)
+        target = target_time.astimezone(tz)
+        times = [
+            value.astimezone(tz) if value.tzinfo is not None else value.replace(tzinfo=tz)
+            for value in run.times
+        ]
+        if target <= times[0]:
+            lo = hi = 0
+            fraction = 0.0
+        elif target >= times[-1]:
+            lo = hi = len(times) - 1
+            fraction = 0.0
+        else:
+            hi = next(index for index, value in enumerate(times) if value >= target)
+            lo = max(0, hi - 1)
+            span = (times[hi] - times[lo]).total_seconds()
+            fraction = ((target - times[lo]).total_seconds() / span) if span > 0 else 0.0
+
+        def arrays(index: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+            state = run.hydro[index]
+            eta = np.nan_to_num(np.asarray(state.zeta, dtype=np.float64), nan=0.0)
+            u = np.nan_to_num(np.mean(state.u, axis=0), nan=0.0)
+            v = np.nan_to_num(np.mean(state.v, axis=0), nan=0.0)
+            return eta, u, v
+
+        if fraction <= 0.0 or lo == hi:
+            eta, u, v = arrays(lo)
+        else:
+            eta0, u0, v0 = arrays(lo)
+            eta1, u1, v1 = arrays(hi)
+            eta = (1.0 - fraction) * eta0 + fraction * eta1
+            u = (1.0 - fraction) * u0 + fraction * u1
+            v = (1.0 - fraction) * v0 + fraction * v1
+        wet = (
+            np.asarray(run.water_mask, dtype=bool).copy()
+            if run.water_mask is not None
+            else np.ones(eta.shape, dtype=bool)
+        )
+        if wet.any() and not wet.all():
+            indices = ndimage.distance_transform_edt(
+                ~wet, return_distances=False, return_indices=True
+            )
+            eta = eta[indices[0], indices[1]]
+            u = u[indices[0], indices[1]]
+            v = v[indices[0], indices[1]]
+        depth = (
+            np.nan_to_num(np.asarray(run.depth, dtype=np.float64), nan=20.0)
+            if run.depth is not None
+            else np.full(eta.shape, 20.0, dtype=np.float64)
+        )
+        depth = np.where(wet, np.maximum(depth, 1.0), 0.0)
+        return NestFrame(
+            grid=run.site,
+            eta=eta,
+            u=u,
+            v=v,
+            wet=wet,
+            depth=depth,
+            diagnostics={
+                "source": run.run_id,
+                "model": run.scenario.source,
+                "time": target_time.isoformat(),
+            },
+        )
+
+    @staticmethod
+    def sample_parent_to_grid(
+        grid: GridSpec,
+        parent_frame: NestFrame,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Bilinearly sample a parent snapshot onto child cell centres."""
+        parent = parent_frame.grid
+        x = grid.x0 + (np.arange(grid.nx) + 0.5) * grid.dx
+        y = grid.y0 + (np.arange(grid.ny) + 0.5) * grid.dy
+        xx, yy = np.meshgrid(x, y)
+        fx = (xx - parent.x0) / parent.dx - 0.5
+        fy = (yy - parent.y0) / parent.dy - 0.5
+        coords = np.array([fy, fx])
+        eta = ndimage.map_coordinates(
+            parent_frame.eta, coords, order=1, mode="nearest"
+        )
+        u = ndimage.map_coordinates(
+            parent_frame.u, coords, order=1, mode="nearest"
+        )
+        v = ndimage.map_coordinates(
+            parent_frame.v, coords, order=1, mode="nearest"
+        )
+        return (
+            np.asarray(eta, dtype=np.float64),
+            np.asarray(u, dtype=np.float64),
+            np.asarray(v, dtype=np.float64),
         )
 
     # ---------------------------------------------------------- geometry/solve
@@ -497,12 +633,43 @@ class Nest2DService:
             return cached
         with self._lock:
             parent_grid, _parent_dx = self._parent_grid(grid)
+            static_parent = (
+                self._matching_static_parent(grid)
+                if parent_grid is not None
+                else None
+            )
             if parent_grid is None:
                 parent_frame = self._macro_snapshot(target_time)
+            elif static_parent is not None:
+                parent_frame = self._static_run_snapshot(static_parent, target_time)
             else:
                 parent_frame = self._compute_frame(parent_grid, target_time)
             wet, depth = self._geometry_from_parent(grid, parent_frame)
             started = time.perf_counter()
+            if static_parent is not None:
+                eta_s, u_s, v_s = self.sample_parent_to_grid(grid, parent_frame)
+                u_s = np.where(wet, u_s, 0.0)
+                v_s = np.where(wet, v_s, 0.0)
+                eta_s = np.where(wet, eta_s, 0.0)
+                frame = NestFrame(
+                    grid=grid,
+                    eta=eta_s,
+                    u=u_s,
+                    v=v_s,
+                    wet=wet,
+                    depth=depth,
+                    diagnostics={
+                        "model": "parent-aligned 2D downscale from fixed local run",
+                        "parent_run_id": static_parent.run_id,
+                        "parent_dx": int(parent_frame.grid.dx),
+                        "target_time": target_time.isoformat(),
+                        "wet_cells": int(wet.sum()),
+                        "runtime_seconds": round(time.perf_counter() - started, 3),
+                        "cached": False,
+                    },
+                )
+                self._store_frame(frame, target_time)
+                return frame
             if not wet.any() or not (
                 wet[0, :].any()
                 or wet[-1, :].any()

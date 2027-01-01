@@ -24,14 +24,21 @@ radiation-stress / rip-current physics is still the next step.
   models include ECMWF/NOAA WW3). No API key is required for the public
   endpoint; check Open-Meteo terms before heavier/commercial use.
 - Model pilot (`scripts/run_makara_model.py`, run id `makara-wave-001`), now
-  regenerated with `--use-macro-background`:
-  - background currents/sea level: sampled from the NZ surrounding-seas macro
-    grid (`nz-macro-001`) at the site centre (no standalone local tide proxy);
-  - wind: 10 m wind converted to a depth-uniform 1.5% wind-drift vector;
-  - waves: deep-water Stokes drift `U_s = omega * k * (Hs/2)^2` directed
-    toward wave direction + 180°, linearly attenuated in <10 m water;
-  - hourly outputs for 7 local days, summed into the run's `u`/`v`/`speed`
-    fields. The NPZ also stores base/wind/wave components and forcing arrays.
+  regenerated with `--parent-run wellington-coast-001`:
+  - base currents/sea level: sampled bilinearly from the immediate parent
+    Wellington Coast 500 m simulation (`wellington-coast-001`) onto each 100 m
+    Makara wet cell, so the Makara layer corresponds to its parent layer
+    instead of independently sampling a different macro point + local
+    wind/Stokes drift (which previously caused the two layers to disagree);
+  - the parent run already includes its own macro background + wind/Stokes
+    drift response, so no second local drift is added (the previous independent
+    local addition would double-count and break parent/child correspondence);
+  - hourly outputs for 7 local days. Makara-local wave/wind arrays are still
+    stored as auxiliary forecast context, but do not alter the parent-forced
+    currents until nearshore wave physics is implemented;
+  - limitation: this is a parent-aligned downscale onto the local 100 m
+    mask/depth, not yet a re-solved 100 m hydrodynamics; local reef-scale
+    dynamics remain in the user-selected 10 m 3D detail model.
 - Viewer: there is no area-selector button anymore. The active dataset follows
   map zoom and pan: NZ macro at low zoom, Wellington Coast from zoom 8 inside
   its bounds, Wellington Harbour from zoom 10, and Makara Beach from zoom 11
@@ -79,3 +86,12 @@ The regional run is also regenerated under the NZ macro background. It is a
 using the same detail + aerial/rock pipeline, but the parent bathymetry is
 coarse (GEBCO) and the wind/wave drift is spatially uniform; the next step is
 a Cook Strait regional nest between the NZ macro and these coast grids.
+
+Makara parent-aligned rebuild command:
+
+`python3 scripts/run_makara_model.py --site-config configs/sites/makara-beach.yaml --forecast data/raw/forecast/makara-open-meteo.json --run-id makara-wave-001 --interval-minutes 60 --parent-run wellington-coast-001`
+
+The on-demand 2D viewport nests also switch to parent-aligned downscale when
+a fixed local run covers their grid (e.g. the 500 m / 250 m dynamic layers
+above Makara use `wellington-coast-001` as parent), so zooming across
+Wellington Coast → dynamic nest → Makara Beach remains consistent.
