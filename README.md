@@ -61,11 +61,11 @@ Config: `configs/runs/wellington-tide.yaml`.
 - Viewer note: forecast time is a large floating, time-proportional slider at
   the bottom of the page covering the full week. Today's region has 15-minute
   tick marks; other days use 3-hourly steps. Day labels are clickable, and the
-  play/pause button advances every 0.5 s for the long timeline. The current-speed colour scale adapts per
-  slice to its 80th percentile (floored at 0.06 m/s and shown as `≥ max`) and
-  arrows are scaled to the 90th percentile. This keeps the weaker basin
-  currents visible while the much faster entrance choke saturates the scale;
-  point statistics show the actual values.
+  play/pause button advances every 0.5 s for the long timeline. Current speed
+  uses a smooth square-root colour scale from 0 to 0.50 m/s (labelled
+  `√ scale`), so weak basin currents and strong choke currents share one
+  continuous gradient without clipping; arrows are scaled to the 90th
+  percentile. Point statistics show the actual values.
 
 ## Run the demo
 

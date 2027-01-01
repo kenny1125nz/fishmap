@@ -23,11 +23,12 @@ const UI_VARIABLES = ["current_speed", "presence", "depth"];
 
 const PALETTES = {
   current_speed: [
-    [232, 243, 248],
-    [154, 206, 227],
-    [61, 145, 196],
-    [240, 185, 90],
-    [214, 96, 46],
+    [236, 245, 249],
+    [180, 220, 235],
+    [105, 180, 215],
+    [45, 125, 180],
+    [235, 185, 95],
+    [210, 95, 50],
   ],
   presence: [
     [247, 252, 240],
@@ -422,7 +423,13 @@ function buildFieldCanvas(slice) {
         image.data[p + 3] = 0; // no-data cells let the aerial basemap show through
         continue;
       }
-      const color = sampleColor(colors, (value - low) / span);
+      // Current speed uses a square-root scale (0..0.5 m/s) so weak basin
+      // currents and strong choke currents both get a smooth colour gradient.
+      const normalized =
+        slice.variable === "current_speed"
+          ? Math.sqrt(Math.max(0, value) / 0.5)
+          : (value - low) / span;
+      const color = sampleColor(colors, normalized);
       image.data[p] = Math.round(color[0]);
       image.data[p + 1] = Math.round(color[1]);
       image.data[p + 2] = Math.round(color[2]);
@@ -994,10 +1001,6 @@ async function loadSlice() {
     if (token !== state.sliceToken) return;
 
     state.slice = slice;
-    if (slice.variable === "current_speed") {
-      slice.value_range = adaptiveSpeedRange(slice);
-      slice.saturated_scale = true;
-    }
     updateLegend(slice);
     if (!state.selected) {
       state.selected = { i: Math.floor(slice.nx / 2), j: Math.floor(slice.ny / 2) };
@@ -1018,31 +1021,19 @@ async function loadSlice() {
   }
 }
 
-function adaptiveSpeedRange(slice) {
-  // Basin currents are much weaker than the entrance choke. Use the 80th
-  // percentile of the current slice (floored at 0.06 m/s) so the harbour
-  // interior is visible while the choke saturates high (legend shows ≥ max).
-  const values = [];
-  for (let index = 0; index < slice.values.length; index++) {
-    const value = slice.values[index];
-    if (value !== null && value !== undefined && slice.mask[index]) values.push(value);
-  }
-  if (!values.length) return [0, 0.5];
-  values.sort((a, b) => a - b);
-  const p80 = values[Math.min(values.length - 1, Math.floor(values.length * 0.8))];
-  const upper = Math.max(0.06, Math.min(0.5, Math.ceil(p80 * 20) / 20));
-  return [0, upper];
-}
-
 function updateLegend(slice) {
   const speciesSuffix = slice.species ? ` — ${slice.species.label}` : "";
   $("legend-label").textContent = `${slice.label}${speciesSuffix}`;
-  $("legend-unit").textContent = `(${slice.unit})`;
-  $("legend-min").textContent = formatAxisValue(slice.value_range[0]);
-  $("legend-max").textContent = slice.saturated_scale
-    ? `≥${formatAxisValue(slice.value_range[1])}`
-    : formatAxisValue(slice.value_range[1]);
+  const isSpeed = slice.variable === "current_speed";
+  $("legend-unit").textContent = isSpeed
+    ? `(${slice.unit} · √ scale)`
+    : `(${slice.unit})`;
+  $("legend-min").textContent = formatAxisValue(isSpeed ? 0 : slice.value_range[0]);
+  $("legend-max").textContent = formatAxisValue(isSpeed ? 0.5 : slice.value_range[1]);
   $("legend-bar").style.background = legendGradient(slice.variable);
+  $("legend-bar").title = isSpeed
+    ? "Square-root colour scale: 0–0.50 m/s (low basin speeds expanded, high choke speeds compressed)"
+    : "";
 }
 
 function onMapClick(event) {
