@@ -7,6 +7,7 @@ backend.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -20,7 +21,7 @@ from fishmap.contracts import (
 )
 from fishmap.pipeline.demo import DemoRun, build_demo_run
 
-WEB_FILES = ("index.html", "styles.css", "app.js", "favicon.svg")
+WEB_FILES = ("index.html", "styles.css", "app.js", "favicon.svg", "_headers")
 DATA_MODE_MARKER = 'window.FISHMAP_DATA_MODE = "api";'
 
 
@@ -67,12 +68,20 @@ def export_static_site(
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    styles_hash = hashlib.sha256((web / "styles.css").read_bytes()).hexdigest()[:10]
+    app_hash = hashlib.sha256((web / "app.js").read_bytes()).hexdigest()[:10]
+    asset_version = f"{app_hash}-{styles_hash}"
     for name in WEB_FILES:
         if name == "index.html":
             html = (web / name).read_text(encoding="utf-8")
             if DATA_MODE_MARKER not in html:
                 raise ValueError(f"Missing data-mode marker in {web / name}")
-            html = html.replace(DATA_MODE_MARKER, 'window.FISHMAP_DATA_MODE = "static";')
+            html = html.replace(
+                DATA_MODE_MARKER,
+                f'window.FISHMAP_DATA_MODE = "static";\n  window.FISHMAP_ASSET_VERSION = "{asset_version}";',
+            )
+            html = html.replace("/styles.css", f"/styles.css?v={styles_hash}")
+            html = html.replace("/app.js", f"/app.js?v={app_hash}")
             (out / name).write_text(html, encoding="utf-8")
         else:
             shutil.copy2(web / name, out / name)

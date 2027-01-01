@@ -46,6 +46,11 @@ const state = {
 const API_BASE =
   window.FISHMAP_API_BASE ??
   (window.FISHMAP_DATA_MODE === "static" ? "https://fishmap-api.lifejourney.today" : "");
+const STATIC_ASSET_VERSION = window.FISHMAP_ASSET_VERSION ?? "";
+const staticUrl = (path) =>
+  STATIC_ASSET_VERSION
+    ? `${path}?v=${encodeURIComponent(STATIC_ASSET_VERSION)}`
+    : path;
 const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
 
@@ -214,13 +219,16 @@ function createStaticSource() {
     }
     return cache.get(key);
   };
-  const fetchRun = () => cachedFetch("run", "/data/run.json");
+  const fetchRun = () => cachedFetch("run", staticUrl("/data/run.json"));
   const fetchTime = (timeIndex) =>
-    cachedFetch(`time:${timeIndex}`, `/data/times/t${timeIndex}.json`);
+    cachedFetch(
+      `time:${timeIndex}`,
+      staticUrl(`/data/times/t${timeIndex}.json`),
+    );
   const fetchSpecies = (timeIndex, species) =>
     cachedFetch(
       `species:${timeIndex}:${species}`,
-      `/data/times/t${timeIndex}-${species}.json`,
+      staticUrl(`/data/times/t${timeIndex}-${species}.json`),
     );
 
   const findSpecies = (run, speciesId) => {
@@ -246,7 +254,7 @@ function createStaticSource() {
       return [await fetchRun()];
     },
     getHiresMaskUrl() {
-      return "/data/water-mask-hires.png";
+      return staticUrl("/data/water-mask-hires.png");
     },
 
     async getSlice({ variable, species, timeIndex, sigmaIndex }) {
