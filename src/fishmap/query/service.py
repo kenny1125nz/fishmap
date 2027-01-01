@@ -1,0 +1,316 @@
+"""Query service for slices, profiles, and points.
+
+The service only reads published run data. In Step 0 there is one in-memory
+synthetic run; later it can be backed by stored run artifacts without changing
+the API shape.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+
+from fishmap.contracts import (
+    REQUIRES_SPECIES,
+    VARIABLES,
+    VARIABLE_ORDER,
+    RunSummary,
+    SpeciesSpec,
+)
+from fishmap.pipeline.demo import DemoRun, get_demo_run
+
+
+class QueryError(Exception):
+    """Base class for query failures."""
+
+
+class NotFoundError(QueryError):
+    """Requested run or resource does not exist."""
+
+
+class InvalidQueryError(QueryError):
+    """Query parameters are invalid for the requested run."""
+
+
+class QueryService:
+    def __init__(self, run: DemoRun | None = None):
+        self._run = run
+
+    # ------------------------------------------------------------------ runs
+    def _get_run(self, run_id: str) -> DemoRun:
+        run = self._run if self._run is not None else get_demo_run()
+        if run.run_id != run_id:
+            raise NotFoundError(f"Unknown run: {run_id}")
+        return run
+
+    def _summary(self, run: DemoRun) -> RunSummary:
+        return RunSummary(
+            run_id=run.run_id,
+            site=run.site,
+            scenario=run.scenario,
+            times=run.times,
+            species=run.species,
+            variables=[VARIABLES[name] for name in VARIABLE_ORDER],
+            disclaimer=run.disclaimer,
+        )
+
+    def list_runs(self) -> list[RunSummary]:
+        run = self._run if self._run is not None else get_demo_run()
+        return [self._summary(run)]
+
+    def get_run(self, run_id: str) -> RunSummary:
+        return self._summary(self._get_run(run_id))
+
+    # --------------------------------------------------------------- helpers
+    @staticmethod
+    def _check_time_index(run: DemoRun, time_index: int) -> None:
+        if not 0 <= time_index < len(run.times):
+            raise InvalidQueryError(
+                f"time_index must be between 0 and {len(run.times) - 1}"
+            )
+
+    @staticmethod
+    def _check_sigma_index(run: DemoRun, sigma_index: int) -> None:
+        if not 0 <= sigma_index < run.site.n_sigma:
+            raise InvalidQueryError(
+                f"sigma_index must be between 0 and {run.site.n_sigma - 1}"
+            )
+
+    @staticmethod
+    def _get_species(run: DemoRun, species_id: str | None) -> SpeciesSpec | None:
+        if species_id is None:
+            return None
+        for species in run.species:
+            if species.id == species_id:
+                return species
+        valid = ", ".join(species.id for species in run.species)
+        raise InvalidQueryError(f"Unknown species: {species_id}. Expected one of: {valid}")
+
+    @staticmethod
+    def _resolve_array(
+        run: DemoRun,
+        time_index: int,
+        variable: str,
+        species: SpeciesSpec | None,
+    ) -> tuple[np.ndarray, np.ndarray | None]:
+        if variable not in VARIABLES:
+            valid = ", ".join(VARIABLE_ORDER)
+            raise InvalidQueryError(f"Unknown variable: {variable}. Expected one of: {valid}")
+        if variable in REQUIRES_SPECIES and species is None:
+            raise InvalidQueryError(f"species is required for variable {variable!r}")
+
+        hydro = run.hydro[time_index]
+        features = run.features[time_index]
+        if variable == "current_speed":
+            return features.speed, None
+        if variable == "vorticity":
+            return features.vorticity, None
+        if variable == "u":
+            return hydro.u, None
+        if variable == "v":
+            return hydro.v, None
+
+        assert species is not None  # guarded above
+        estimate = run.presence[time_index][species.id]
+        if variable == "presence":
+            return estimate.probability, estimate.valid_mask
+        return estimate.confidence, estimate.valid_mask
+
+    @staticmethod
+    def _cell_index(run: DemoRun, x: float, y: float) -> tuple[int, int]:
+        grid = run.site
+        index_i = math.floor((x - grid.x0) / grid.dx)
+        index_j = math.floor((y - grid.y0) / grid.dy)
+        if not (0 <= index_i < grid.nx and 0 <= index_j < grid.ny):
+            raise InvalidQueryError("Point is outside the site grid")
+        return index_i, index_j
+
+    @staticmethod
+    def _value_or_none(value: float, valid: bool) -> float | None:
+        if not valid or not np.isfinite(value):
+            return None
+        return round(float(value), 6)
+
+    # --------------------------------------------------------------- slices
+    def slice(
+        self,
+        run_id: str,
+        *,
+        variable: str,
+        species: str | None = None,
+        time_index: int = 0,
+        sigma_index: int = 0,
+        include_vectors: bool = False,
+    ) -> dict[str, Any]:
+        run = self._get_run(run_id)
+        self._check_time_index(run, time_index)
+        self._check_sigma_index(run, sigma_index)
+        selected_species = self._get_species(run, species)
+        array, valid_mask = self._resolve_array(
+            run, time_index, variable, selected_species
+        )
+
+        values_2d = array[sigma_index]
+        if valid_mask is None:
+            valid_2d = np.isfinite(values_2d)
+        else:
+            valid_2d = valid_mask[sigma_index]
+
+        flat_values = values_2d.reshape(-1)
+        flat_valid = valid_2d.reshape(-1)
+        values = [
+            self._value_or_none(value, bool(valid))
+            for value, valid in zip(flat_values, flat_valid)
+        ]
+        meta = VARIABLES[variable]
+
+        result: dict[str, Any] = {
+            "run_id": run.run_id,
+            "site_id": run.site.site_id,
+            "mode": run.scenario.mode,
+            "variable": variable,
+            "label": meta.label,
+            "unit": meta.unit,
+            "value_range": list(meta.value_range),
+            "species": (
+                selected_species.model_dump()
+                if selected_species is not None and variable in REQUIRES_SPECIES
+                else None
+            ),
+            "time": run.times[time_index].isoformat(),
+            "time_index": time_index,
+            "sigma_index": sigma_index,
+            "sigma": run.site.sigma_centers[sigma_index],
+            "nx": run.site.nx,
+            "ny": run.site.ny,
+            "x0": run.site.x0,
+            "y0": run.site.y0,
+            "dx": run.site.dx,
+            "dy": run.site.dy,
+            "values": values,
+            "mask": flat_valid.astype(bool).tolist(),
+        }
+
+        if include_vectors:
+            hydro = run.hydro[time_index]
+            result["vectors"] = {
+                "u": hydro.u[sigma_index].reshape(-1).round(6).tolist(),
+                "v": hydro.v[sigma_index].reshape(-1).round(6).tolist(),
+            }
+        return result
+
+    # ---------------------------------------------------------------- point
+    def point(
+        self,
+        run_id: str,
+        *,
+        x: float,
+        y: float,
+        species: str | None,
+        time_index: int = 0,
+    ) -> dict[str, Any]:
+        run = self._get_run(run_id)
+        self._check_time_index(run, time_index)
+        selected_species = self._get_species(run, species)
+        if selected_species is None:
+            raise InvalidQueryError("species is required for point queries")
+        index_i, index_j = self._cell_index(run, x, y)
+
+        profile_variables = (
+            "current_speed",
+            "u",
+            "v",
+            "vorticity",
+            "presence",
+            "confidence",
+        )
+        profiles: dict[str, list[float | None]] = {}
+        presence_valid_any = False
+        for name in profile_variables:
+            array, valid_mask = self._resolve_array(
+                run, time_index, name, selected_species
+            )
+            column = array[:, index_j, index_i]
+            if valid_mask is None:
+                valid_column = np.isfinite(column)
+            else:
+                valid_column = valid_mask[:, index_j, index_i]
+            profiles[name] = [
+                self._value_or_none(value, bool(valid))
+                for value, valid in zip(column, valid_column)
+            ]
+            if name == "presence":
+                presence_valid_any = bool(np.any(valid_column))
+
+        return {
+            "run_id": run.run_id,
+            "site_id": run.site.site_id,
+            "mode": run.scenario.mode,
+            "x": run.site.x0 + (index_i + 0.5) * run.site.dx,
+            "y": run.site.y0 + (index_j + 0.5) * run.site.dy,
+            "i": index_i,
+            "j": index_j,
+            "valid": presence_valid_any,
+            "time": run.times[time_index].isoformat(),
+            "time_index": time_index,
+            "species": selected_species.model_dump(),
+            "sigma_centers": run.site.sigma_centers,
+            "profiles": profiles,
+            "units": {name: VARIABLES[name].unit for name in profiles},
+            "labels": {name: VARIABLES[name].label for name in profiles},
+        }
+
+    # -------------------------------------------------------------- profile
+    def profile(
+        self,
+        run_id: str,
+        *,
+        variable: str,
+        x: float,
+        y: float,
+        species: str | None = None,
+        time_index: int = 0,
+    ) -> dict[str, Any]:
+        run = self._get_run(run_id)
+        self._check_time_index(run, time_index)
+        selected_species = self._get_species(run, species)
+        index_i, index_j = self._cell_index(run, x, y)
+        array, valid_mask = self._resolve_array(
+            run, time_index, variable, selected_species
+        )
+
+        column = array[:, index_j, index_i]
+        if valid_mask is None:
+            valid_column = np.isfinite(column)
+        else:
+            valid_column = valid_mask[:, index_j, index_i]
+        values = [
+            self._value_or_none(value, bool(valid))
+            for value, valid in zip(column, valid_column)
+        ]
+        meta = VARIABLES[variable]
+        return {
+            "run_id": run.run_id,
+            "site_id": run.site.site_id,
+            "mode": run.scenario.mode,
+            "variable": variable,
+            "label": meta.label,
+            "unit": meta.unit,
+            "value_range": list(meta.value_range),
+            "species": (
+                selected_species.model_dump()
+                if selected_species is not None and variable in REQUIRES_SPECIES
+                else None
+            ),
+            "x": run.site.x0 + (index_i + 0.5) * run.site.dx,
+            "y": run.site.y0 + (index_j + 0.5) * run.site.dy,
+            "i": index_i,
+            "j": index_j,
+            "time": run.times[time_index].isoformat(),
+            "time_index": time_index,
+            "sigma_centers": run.site.sigma_centers,
+            "values": values,
+            "mask": valid_column.astype(bool).tolist(),
+        }

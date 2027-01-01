@@ -1,0 +1,65 @@
+"""Assemble the Step 0 synthetic run: hydro → features → fish presence."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
+
+from fishmap.config import DEFAULT_SITE_CONFIG, load_site_config
+from fishmap.contracts import GridSpec, ScenarioRef, SpeciesSpec
+from fishmap.features import FeatureState, derive_features
+from fishmap.fish.demo import PresenceEstimate, demo_presence
+from fishmap.hydro.synthetic import HydroState, synthetic_hydro
+
+DEMO_DISCLAIMER = (
+    "Synthetic demo data only. Not real bathymetry, forecasts, navigation "
+    "information, or fishing advice."
+)
+
+
+@dataclass(frozen=True)
+class DemoRun:
+    run_id: str
+    site: GridSpec
+    scenario: ScenarioRef
+    times: list[datetime]
+    species: list[SpeciesSpec]
+    hydro: tuple[HydroState, ...]
+    features: tuple[FeatureState, ...]
+    presence: tuple[dict[str, PresenceEstimate], ...]
+    disclaimer: str = DEMO_DISCLAIMER
+
+
+def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
+    config = load_site_config(Path(config_path))
+    grid = config.site
+    n_times = len(config.times_hours)
+    if n_times == 0:
+        raise ValueError("Site config must contain at least one time offset")
+
+    hydro = tuple(synthetic_hydro(grid, index, n_times) for index in range(n_times))
+    features = tuple(derive_features(state, grid) for state in hydro)
+    presence = tuple(
+        {species.id: demo_presence(grid, species.id, feature_state) for species in config.species}
+        for feature_state in features
+    )
+    times = [
+        config.scenario.run_time + timedelta(hours=hours) for hours in config.times_hours
+    ]
+    return DemoRun(
+        run_id="demo-synthetic-001",
+        site=grid,
+        scenario=config.scenario,
+        times=times,
+        species=config.species,
+        hydro=hydro,
+        features=features,
+        presence=presence,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_demo_run() -> DemoRun:
+    return build_demo_run()

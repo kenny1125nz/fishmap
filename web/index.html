@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fishmap — synthetic demo</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Fishmap <span class="badge">SYNTHETIC DEMO</span></h1>
+      <p class="subtitle">Current → physical features → fish presence likelihood. A thin Step 0 slice for testing contracts and the UI.</p>
+    </div>
+    <div id="run-meta" class="run-meta"></div>
+  </header>
+
+  <div class="demo-note" role="note">
+    Synthetic fields only — not real bathymetry, forecasts, navigation information, or fishing advice.
+  </div>
+
+  <main class="layout">
+    <section class="card map-card" aria-labelledby="map-heading">
+      <div class="controls">
+        <label>Species
+          <select id="species-select"></select>
+        </label>
+        <label>Time
+          <select id="time-select"></select>
+        </label>
+        <label>Variable
+          <select id="variable-select"></select>
+        </label>
+        <label>Depth layer
+          <select id="sigma-select"></select>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="vectors-toggle" checked>
+          Current arrows
+        </label>
+      </div>
+
+      <div class="map-head">
+        <h2 id="map-heading">Map</h2>
+        <div class="legend" aria-label="Color legend">
+          <div class="legend-title">
+            <span id="legend-label">—</span>
+            <span id="legend-unit" class="muted"></span>
+          </div>
+          <div class="legend-bar-row">
+            <span id="legend-min">0</span>
+            <div id="legend-bar" class="legend-bar"></div>
+            <span id="legend-max">1</span>
+          </div>
+          <div class="legend-nodata"><span class="swatch nodata"></span> No data</div>
+        </div>
+      </div>
+
+      <div id="map-wrap" class="map-wrap">
+        <canvas id="map-canvas" aria-label="Synthetic map of current and fish presence likelihood"></canvas>
+        <div id="map-status" class="map-status" role="status">Loading…</div>
+      </div>
+
+      <p class="hint">Click any cell to inspect it. Arrows show synthetic current at the selected layer.</p>
+    </section>
+
+    <aside class="card side-card" aria-labelledby="point-heading">
+      <h2 id="point-heading">Point inspection</h2>
+      <div id="point-empty" class="muted">Click the map to inspect a cell.</div>
+
+      <div id="point-content" hidden>
+        <div class="point-head">
+          <div>
+            <div class="label">Grid cell</div>
+            <div id="point-cell" class="value">—</div>
+          </div>
+          <div>
+            <div class="label">NZTM easting, northing</div>
+            <div id="point-xy" class="value small">—</div>
+          </div>
+        </div>
+
+        <div id="point-valid" class="valid-row"></div>
+        <div id="point-stats" class="stats"></div>
+
+        <div class="profile-head">
+          <h3>Vertical profile</h3>
+          <span id="profile-caption" class="muted small"></span>
+        </div>
+        <canvas id="profile-canvas" class="profile-canvas" aria-label="Vertical profile at the selected point"></canvas>
+        <p class="hint small">σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <span id="footer-source"></span>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

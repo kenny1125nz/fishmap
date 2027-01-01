@@ -1,0 +1,121 @@
+"""Thin FastAPI service for the Fishmap demo.
+
+The API only reads the run through :class:`QueryService`. It does not contain
+solver or fish-model logic.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+
+from fishmap.contracts import RunSummary
+from fishmap.query import InvalidQueryError, NotFoundError, QueryService
+
+WEB_DIR = Path(__file__).resolve().parents[3] / "web"
+
+app = FastAPI(
+    title="Fishmap",
+    version="0.1.0",
+    description="Synthetic Step 0 demo API. Not real forecasts or fishing advice.",
+)
+service = QueryService()
+
+
+def _raise_http(exc: Exception) -> None:
+    if isinstance(exc, NotFoundError):
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/runs", response_model=list[RunSummary])
+def list_runs() -> list[RunSummary]:
+    return service.list_runs()
+
+
+@app.get("/api/runs/{run_id}", response_model=RunSummary)
+def get_run(run_id: str) -> RunSummary:
+    try:
+        return service.get_run(run_id)
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise  # unreachable; keeps type checkers quiet
+
+
+@app.get("/api/runs/{run_id}/slice")
+def get_slice(
+    run_id: str,
+    variable: str,
+    species: str | None = None,
+    time_index: int = 0,
+    sigma_index: int = 0,
+    include_vectors: bool = False,
+) -> dict[str, Any]:
+    try:
+        return service.slice(
+            run_id,
+            variable=variable,
+            species=species,
+            time_index=time_index,
+            sigma_index=sigma_index,
+            include_vectors=include_vectors,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.get("/api/runs/{run_id}/point")
+def get_point(
+    run_id: str,
+    x: float,
+    y: float,
+    species: str,
+    time_index: int = 0,
+) -> dict[str, Any]:
+    try:
+        return service.point(
+            run_id,
+            x=x,
+            y=y,
+            species=species,
+            time_index=time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.get("/api/runs/{run_id}/profile")
+def get_profile(
+    run_id: str,
+    variable: str,
+    x: float,
+    y: float,
+    species: str | None = None,
+    time_index: int = 0,
+) -> dict[str, Any]:
+    try:
+        return service.profile(
+            run_id,
+            variable=variable,
+            x=x,
+            y=y,
+            species=species,
+            time_index=time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+if WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

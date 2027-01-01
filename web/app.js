@@ -1,0 +1,633 @@
+const state = {
+  run: null,
+  slice: null,
+  selected: null, // { i, j }
+  point: null,
+  sliceToken: 0,
+  pointToken: 0,
+};
+
+const UI_VARIABLES = ["current_speed", "presence"];
+
+const PALETTES = {
+  current_speed: [
+    [11, 29, 58],
+    [29, 78, 137],
+    [42, 157, 143],
+    [233, 196, 106],
+    [244, 162, 97],
+  ],
+  presence: [
+    [247, 252, 240],
+    [204, 235, 197],
+    [123, 204, 196],
+    [44, 140, 190],
+    [8, 64, 129],
+  ],
+  default: [
+    [241, 245, 249],
+    [148, 163, 184],
+    [51, 65, 85],
+  ],
+};
+
+const NO_DATA_RGB = [203, 213, 225];
+
+const $ = (id) => document.getElementById(id);
+
+async function fetchJSON(url) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const body = await response.json();
+      if (body && body.detail) detail = body.detail;
+    } catch {
+      // Keep the status text when the body is not JSON.
+    }
+    throw new Error(detail || `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
+function formatTime(iso) {
+  // Keep the scenario's wall-clock time instead of converting to the browser timezone.
+  const match = String(iso).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]}` : String(iso);
+}
+
+function formatNumber(value, digits = 2) {
+  if (value === null || value === undefined) return "—";
+  return Number(value).toFixed(digits);
+}
+
+function formatAxisValue(value) {
+  if (Math.abs(value) >= 100) return value.toFixed(0);
+  if (Math.abs(value) >= 10) return value.toFixed(1);
+  return value.toFixed(2);
+}
+
+function variableMeta(id) {
+  return state.run?.variables.find((item) => item.id === id) ?? null;
+}
+
+function rgb(color) {
+  return `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+}
+
+function paletteFor(variable) {
+  return PALETTES[variable] || PALETTES.default;
+}
+
+function legendGradient(variable) {
+  const colors = paletteFor(variable);
+  const stops = colors.map(
+    (color, index) => `${rgb(color)} ${((index / (colors.length - 1)) * 100).toFixed(0)}%`,
+  );
+  return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
+
+function sampleColor(colors, value) {
+  const clamped = Math.min(1, Math.max(0, value));
+  const scaled = clamped * (colors.length - 1);
+  const lower = Math.min(colors.length - 2, Math.floor(scaled));
+  const mix = scaled - lower;
+  const a = colors[lower];
+  const b = colors[lower + 1];
+  return [
+    a[0] + (b[0] - a[0]) * mix,
+    a[1] + (b[1] - a[1]) * mix,
+    a[2] + (b[2] - a[2]) * mix,
+  ];
+}
+
+function setStatus(text, isError = false) {
+  const status = $("map-status");
+  status.textContent = text;
+  status.classList.toggle("error", isError);
+}
+
+function fillSelect(select, options) {
+  select.innerHTML = "";
+  for (const option of options) {
+    const element = document.createElement("option");
+    element.value = option.value;
+    element.textContent = option.label;
+    select.append(element);
+  }
+}
+
+function sigmaLabel(sigma, index, count) {
+  const descriptor = index === 0 ? "near surface" : index === count - 1 ? "near bed" : "mid-water";
+  return `${index + 1}/${count} · σ ${sigma.toFixed(2)} · ${descriptor}`;
+}
+
+function populateControls() {
+  const run = state.run;
+  fillSelect(
+    $("species-select"),
+    run.species.map((species) => ({ value: species.id, label: species.label })),
+  );
+  fillSelect(
+    $("time-select"),
+    run.times.map((iso, index) => ({ value: String(index), label: formatTime(iso) })),
+  );
+  const variables = UI_VARIABLES.map((id) => variableMeta(id)).filter(Boolean);
+  fillSelect(
+    $("variable-select"),
+    variables.map((meta) => ({ value: meta.id, label: meta.label })),
+  );
+  const sigmaCount = run.site.sigma_centers.length;
+  fillSelect(
+    $("sigma-select"),
+    run.site.sigma_centers.map((sigma, index) => ({
+      value: String(index),
+      label: sigmaLabel(sigma, index, sigmaCount),
+    })),
+  );
+
+  $("map-wrap").style.aspectRatio = `${run.site.nx} / ${run.site.ny}`;
+  $("run-meta").textContent = `${run.scenario.mode.toUpperCase()} · ${run.scenario.source}`;
+  $("run-meta").title = `Run time: ${formatTime(run.scenario.run_time)}`;
+  $("footer-source").textContent = `${run.disclaimer} Source: ${run.scenario.source}.`;
+}
+
+function observeResize() {
+  const observer = new ResizeObserver(() => {
+    drawMap();
+    drawProfile();
+  });
+  observer.observe($("map-wrap"));
+  observer.observe($("profile-canvas"));
+}
+
+function bindEvents() {
+  for (const id of ["species-select", "time-select", "variable-select", "sigma-select"]) {
+    $(id).addEventListener("change", () => loadSlice());
+  }
+  $("vectors-toggle").addEventListener("change", () => drawMap());
+  $("map-canvas").addEventListener("click", onMapClick);
+}
+
+async function init() {
+  try {
+    const runs = await fetchJSON("/api/runs");
+    if (!Array.isArray(runs) || runs.length === 0) {
+      throw new Error("No runs available");
+    }
+    state.run = runs[0];
+    populateControls();
+    bindEvents();
+    observeResize();
+    await loadSlice();
+  } catch (error) {
+    setStatus(`Error: ${error.message}`, true);
+  }
+}
+
+async function loadSlice() {
+  if (!state.run) return;
+  const params = new URLSearchParams({
+    variable: $("variable-select").value,
+    time_index: $("time-select").value,
+    sigma_index: $("sigma-select").value,
+    include_vectors: "true",
+  });
+  const species = $("species-select").value;
+  if (species) params.set("species", species);
+
+  const token = ++state.sliceToken;
+  setStatus("Loading…");
+  try {
+    const slice = await fetchJSON(
+      `/api/runs/${encodeURIComponent(state.run.run_id)}/slice?${params.toString()}`,
+    );
+    if (token !== state.sliceToken) return;
+
+    state.slice = slice;
+    updateLegend(slice);
+    if (!state.selected) {
+      state.selected = { i: Math.floor(slice.nx / 2), j: Math.floor(slice.ny / 2) };
+    }
+    state.selected.i = Math.min(slice.nx - 1, Math.max(0, state.selected.i));
+    state.selected.j = Math.min(slice.ny - 1, Math.max(0, state.selected.j));
+
+    setStatus(
+      `${slice.label} · ${formatTime(slice.time)} · ${slice.nx} × ${slice.ny} cells · click a cell`,
+    );
+    drawMap();
+    await loadPoint();
+  } catch (error) {
+    if (token !== state.sliceToken) return;
+    setStatus(`Error: ${error.message}`, true);
+  }
+}
+
+function updateLegend(slice) {
+  const speciesSuffix = slice.species ? ` — ${slice.species.label}` : "";
+  $("legend-label").textContent = `${slice.label}${speciesSuffix}`;
+  $("legend-unit").textContent = `(${slice.unit})`;
+  $("legend-min").textContent = formatAxisValue(slice.value_range[0]);
+  $("legend-max").textContent = formatAxisValue(slice.value_range[1]);
+  $("legend-bar").style.background = legendGradient(slice.variable);
+}
+
+function drawMap() {
+  const canvas = $("map-canvas");
+  const wrap = $("map-wrap");
+  const slice = state.slice;
+  const width = wrap.clientWidth;
+  const height = wrap.clientHeight;
+  if (!slice || width === 0 || height === 0) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const image = new ImageData(slice.nx, slice.ny);
+  const colors = paletteFor(slice.variable);
+  const [low, high] = slice.value_range;
+  const span = high - low || 1;
+
+  for (let j = 0; j < slice.ny; j++) {
+    const imageRow = slice.ny - 1 - j; // north is up
+    for (let i = 0; i < slice.nx; i++) {
+      const index = j * slice.nx + i;
+      const p = (imageRow * slice.nx + i) * 4;
+      const value = slice.values[index];
+      if (value === null || value === undefined || !slice.mask[index]) {
+        image.data[p] = NO_DATA_RGB[0];
+        image.data[p + 1] = NO_DATA_RGB[1];
+        image.data[p + 2] = NO_DATA_RGB[2];
+        image.data[p + 3] = 255;
+        continue;
+      }
+      const color = sampleColor(colors, (value - low) / span);
+      image.data[p] = Math.round(color[0]);
+      image.data[p + 1] = Math.round(color[1]);
+      image.data[p + 2] = Math.round(color[2]);
+      image.data[p + 3] = 255;
+    }
+  }
+
+  const offscreen = document.createElement("canvas");
+  offscreen.width = slice.nx;
+  offscreen.height = slice.ny;
+  offscreen.getContext("2d").putImageData(image, 0, 0);
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(offscreen, 0, 0, width, height);
+
+  if ($("vectors-toggle").checked && slice.vectors) {
+    drawVectors(ctx, slice, width, height);
+  }
+  if (state.selected) {
+    drawSelectedMarker(ctx, slice, state.selected, width, height);
+  }
+}
+
+function drawVectors(ctx, slice, width, height) {
+  const { nx, ny, vectors } = slice;
+  const stride = Math.max(6, Math.round(Math.min(nx, ny) / 9));
+  const cellW = width / nx;
+  const cellH = height / ny;
+
+  let maxSpeed = 0;
+  for (let k = 0; k < vectors.u.length; k++) {
+    maxSpeed = Math.max(maxSpeed, Math.hypot(vectors.u[k], vectors.v[k]));
+  }
+  if (maxSpeed < 1e-9) return;
+
+  const arrowScale = (0.72 * stride * Math.min(cellW, cellH)) / maxSpeed;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.shadowColor = "rgba(2, 6, 23, 0.65)";
+  ctx.shadowBlur = 3;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+  ctx.lineWidth = Math.max(1.1, Math.min(cellW, cellH) * 0.16);
+
+  for (let j = Math.floor(stride / 2); j < ny; j += stride) {
+    for (let i = Math.floor(stride / 2); i < nx; i += stride) {
+      const index = j * nx + i;
+      const u = vectors.u[index];
+      const v = vectors.v[index];
+      if (u === null || v === null) continue;
+      const speed = Math.hypot(u, v);
+      if (speed < 0.02) continue;
+
+      const cx = (i + 0.5) * cellW;
+      const cy = height - (j + 0.5) * cellH;
+      const dx = u * arrowScale;
+      const dy = -v * arrowScale;
+      const x0 = cx - dx / 2;
+      const y0 = cy - dy / 2;
+      const x1 = cx + dx / 2;
+      const y1 = cy + dy / 2;
+
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      const angle = Math.atan2(dy, dx);
+      const head = Math.max(3.5, Math.min(7, Math.hypot(dx, dy) * 0.32));
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(
+        x1 - head * Math.cos(angle - Math.PI / 6),
+        y1 - head * Math.sin(angle - Math.PI / 6),
+      );
+      ctx.lineTo(
+        x1 - head * Math.cos(angle + Math.PI / 6),
+        y1 - head * Math.sin(angle + Math.PI / 6),
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawSelectedMarker(ctx, slice, selected, width, height) {
+  const cx = ((selected.i + 0.5) / slice.nx) * width;
+  const cy = height - ((selected.j + 0.5) / slice.ny) * height;
+  ctx.save();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function onMapClick(event) {
+  const slice = state.slice;
+  if (!slice) return;
+  const rect = $("map-canvas").getBoundingClientRect();
+  const xFraction = (event.clientX - rect.left) / rect.width;
+  const yFraction = (event.clientY - rect.top) / rect.height;
+  const i = Math.min(slice.nx - 1, Math.max(0, Math.floor(xFraction * slice.nx)));
+  const imageRow = Math.min(slice.ny - 1, Math.max(0, Math.floor(yFraction * slice.ny)));
+  const j = slice.ny - 1 - imageRow;
+
+  state.selected = { i, j };
+  drawMap();
+  loadPoint();
+}
+
+async function loadPoint() {
+  const slice = state.slice;
+  const selected = state.selected;
+  if (!state.run || !slice || !selected) return;
+
+  const x = slice.x0 + (selected.i + 0.5) * slice.dx;
+  const y = slice.y0 + (selected.j + 0.5) * slice.dy;
+  const params = new URLSearchParams({
+    x: String(x),
+    y: String(y),
+    species: $("species-select").value,
+    time_index: $("time-select").value,
+  });
+
+  const token = ++state.pointToken;
+  try {
+    const point = await fetchJSON(
+      `/api/runs/${encodeURIComponent(state.run.run_id)}/point?${params.toString()}`,
+    );
+    if (token !== state.pointToken) return;
+    state.point = point;
+    renderPoint();
+  } catch (error) {
+    if (token !== state.pointToken) return;
+    state.point = null;
+    $("point-content").hidden = true;
+    $("point-empty").hidden = false;
+    $("point-empty").textContent = `Could not load point: ${error.message}`;
+  }
+}
+
+function renderPoint() {
+  const point = state.point;
+  if (!point) return;
+
+  $("point-empty").hidden = true;
+  $("point-content").hidden = false;
+  $("point-cell").textContent = `i ${point.i} · j ${point.j}`;
+  $("point-xy").textContent =
+    `${Math.round(point.x).toLocaleString("en-NZ")}, ${Math.round(point.y).toLocaleString("en-NZ")}`;
+
+  const validRow = $("point-valid");
+  validRow.textContent = point.valid
+    ? "Data present"
+    : "No data — outside demo coverage";
+  validRow.className = `valid-row ${point.valid ? "ok" : "missing"}`;
+
+  const sigmaIndex = Number($("sigma-select").value);
+  const profiles = point.profiles;
+  const speed = profiles.current_speed?.[sigmaIndex];
+  const u = profiles.u?.[sigmaIndex];
+  const v = profiles.v?.[sigmaIndex];
+  const presence = profiles.presence?.[sigmaIndex];
+  const confidence = profiles.confidence?.[sigmaIndex];
+  const hasPresence = presence !== null && presence !== undefined;
+
+  const stats = [
+    {
+      label: "Current speed",
+      value: speed === null || speed === undefined ? "—" : `${speed.toFixed(2)} m/s`,
+    },
+    {
+      label: "Presence likelihood",
+      value: hasPresence ? presence.toFixed(2) : "—",
+    },
+    {
+      label: "Confidence",
+      value: hasPresence ? formatNumber(confidence, 2) : "—",
+    },
+    {
+      label: "Current (u, v)",
+      value:
+        u === null || u === undefined || v === null || v === undefined
+          ? "—"
+          : `${u.toFixed(2)}, ${v.toFixed(2)} m/s`,
+    },
+  ];
+
+  const statsElement = $("point-stats");
+  statsElement.innerHTML = "";
+  for (const item of stats) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "stat";
+    const label = document.createElement("div");
+    label.className = "label";
+    label.textContent = item.label;
+    const value = document.createElement("div");
+    value.className = "value";
+    value.textContent = item.value;
+    wrapper.append(label, value);
+    statsElement.append(wrapper);
+  }
+
+  const variable = $("variable-select").value;
+  const meta = variableMeta(variable);
+  const selectedSigma = Number(point.sigma_centers[sigmaIndex]).toFixed(2);
+  const speciesSuffix = variable === "presence" ? ` · ${point.species.label}` : "";
+  $("profile-caption").textContent =
+    `${meta?.label ?? variable}${speciesSuffix} · σ ${selectedSigma} selected`;
+
+  drawProfile();
+}
+
+function drawProfile() {
+  const canvas = $("profile-canvas");
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const point = state.point;
+  const variable = $("variable-select").value;
+  const meta = variableMeta(variable);
+  if (!point || !meta) return;
+
+  const values = point.profiles[variable] || [];
+  const sigmas = point.sigma_centers;
+  const [low, high] = meta.value_range;
+  const span = high - low || 1;
+  const margin = { top: 18, right: 16, bottom: 30, left: 46 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+  const accent = variable === "presence" ? "#1d4ed8" : "#0f766e";
+  const ink = "#475569";
+  const grid = "#e2e8f0";
+
+  ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = grid;
+  ctx.fillStyle = ink;
+
+  for (let k = 0; k <= 2; k++) {
+    const fraction = k / 2;
+    const x = margin.left + fraction * plotW;
+    const value = low + fraction * span;
+    ctx.beginPath();
+    ctx.moveTo(x, margin.top);
+    ctx.lineTo(x, margin.top + plotH);
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(formatAxisValue(value), x, margin.top + plotH + 8);
+  }
+
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  sigmas.forEach((sigma, index) => {
+    const y = margin.top + sigma * plotH;
+    ctx.strokeStyle = grid;
+    ctx.beginPath();
+    ctx.moveTo(margin.left, y);
+    ctx.lineTo(margin.left + plotW, y);
+    ctx.stroke();
+    if (index === 0 || index === sigmas.length - 1 || index === Math.floor(sigmas.length / 2)) {
+      ctx.fillStyle = ink;
+      ctx.fillText(`σ ${sigma.toFixed(2)}`, margin.left - 8, y);
+    }
+  });
+
+  ctx.fillStyle = ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText(
+    meta.unit === "probability" ? "likelihood" : meta.unit,
+    margin.left + plotW / 2,
+    height - 14,
+  );
+  ctx.save();
+  ctx.translate(11, margin.top + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("depth (σ)", 0, 0);
+  ctx.restore();
+
+  const selectedIndex = Number($("sigma-select").value);
+  if (sigmas[selectedIndex] !== undefined) {
+    const y = margin.top + sigmas[selectedIndex] * plotH;
+    ctx.strokeStyle = "rgba(15, 118, 110, 0.45)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(margin.left, y);
+    ctx.lineTo(margin.left + plotW, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  const hasData = values.some((value) => value !== null && value !== undefined);
+  if (!hasData) {
+    ctx.fillStyle = ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("No data at this cell", margin.left + plotW / 2, margin.top + plotH / 2);
+    return;
+  }
+
+  const xFor = (value) => margin.left + ((value - low) / span) * plotW;
+  const yFor = (sigma) => margin.top + sigma * plotH;
+
+  ctx.strokeStyle = accent;
+  ctx.fillStyle = accent;
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  let drawing = false;
+  ctx.beginPath();
+  values.forEach((value, index) => {
+    if (value === null || value === undefined) {
+      drawing = false;
+      return;
+    }
+    const x = xFor(value);
+    const y = yFor(sigmas[index]);
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  });
+  ctx.stroke();
+
+  values.forEach((value, index) => {
+    if (value === null || value === undefined) return;
+    const x = xFor(value);
+    const y = yFor(sigmas[index]);
+    ctx.beginPath();
+    ctx.arc(x, y, index === selectedIndex ? 4.2 : 3, 0, Math.PI * 2);
+    ctx.fillStyle = index === selectedIndex ? accent : "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = accent;
+    ctx.stroke();
+  });
+}
+
+init();

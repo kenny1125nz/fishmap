@@ -1,0 +1,26 @@
+site:
+  site_id: wellington-harbour-demo
+  display_name: Wellington Harbour (synthetic demo)
+  crs: EPSG:2193
+  datum: NZTM2000
+  vertical_datum: Chart Datum (synthetic demo)
+  x0: 1747000
+  y0: 5425000
+  dx: 50
+  dy: 50
+  nx: 120
+  ny: 80
+  n_sigma: 8
+
+scenario:
+  mode: synthetic
+  run_time: "2027-01-01T06:00:00+13:00"
+  source: fishmap synthetic demo field
+
+times_hours: [0, 2, 4]
+
+species:
+  - id: kahawai
+    label: Kahawai (demo)
+  - id: snapper
+    label: Snapper (demo)
