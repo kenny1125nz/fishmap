@@ -1,0 +1,15 @@
+area_id: wellington-coast-pilot
+site_config: configs/sites/wellington-coast.yaml
+
+# GEBCO 2020 15-arc-second subset via the public OpenTopoData API.
+dataset: gebco2020
+endpoint: https://api.opentopodata.org/v1/gebco2020
+batch_size: 100
+requests_per_second: 1.0
+min_depth_m: 2.0
+raw_dir: data/raw/bathymetry
+raw_name: wellington-coast-gebco2020.json
+output_dir: data/processed/depth
+output_name: wellington-coast-depth
+attribution: "GEBCO Compilation Group (2020) GEBCO 2020 Grid; subset via OpenTopoData"
+source_url: https://www.gebco.net/

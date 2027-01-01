@@ -49,6 +49,7 @@ RUN_ID = "makara-wave-001"
 FORECAST_DAYS = 7
 SPINUP_HOURS = 24
 OUTPUT_INTERVAL_MINUTES = 60
+DT_SECONDS = 2.0
 WIND_DRIFT_FACTOR = 0.015
 
 
@@ -67,6 +68,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site-config", type=Path, default=SITE_CONFIG)
     parser.add_argument("--forecast", type=Path, default=FORECAST_PATH)
+    parser.add_argument("--run-id", default=RUN_ID)
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    parser.add_argument("--spinup-hours", type=float, default=SPINUP_HOURS)
+    parser.add_argument("--interval-minutes", type=float, default=OUTPUT_INTERVAL_MINUTES)
+    parser.add_argument("--dt-seconds", type=float, default=DT_SECONDS)
     args = parser.parse_args()
     site_config = load_site_config(args.site_config)
     grid = site_config.site
@@ -98,17 +104,18 @@ def main() -> None:
         datetime.now(timezone).date(), dt_time.min, tzinfo=timezone
     )
     forecast_end = forecast_start + timedelta(days=FORECAST_DAYS)
-    start = forecast_start - timedelta(hours=SPINUP_HOURS)
+    start = forecast_start - timedelta(hours=float(args.spinup_hours))
+    interval_minutes = float(args.interval_minutes)
     output_times = [
-        forecast_start + timedelta(minutes=index * OUTPUT_INTERVAL_MINUTES)
+        forecast_start + timedelta(minutes=index * interval_minutes)
         for index in range(
-            int(FORECAST_DAYS * 24 * 60 / OUTPUT_INTERVAL_MINUTES) + 1
+            int(round(FORECAST_DAYS * 24 * 60 / interval_minutes)) + 1
         )
     ]
     params = TideModelParameters(
         dx=grid.dx,
         dy=grid.dy,
-        dt_seconds=2.0,
+        dt_seconds=float(args.dt_seconds),
         gravity=9.81,
         drag_coefficient=0.0025,
         horizontal_viscosity=10.0,
@@ -118,8 +125,8 @@ def main() -> None:
         include_advection=True,
     )
     print(
-        f"Makara pilot run {RUN_ID}: {start.isoformat()} -> {forecast_end.isoformat()} | "
-        f"{len(output_times)} hourly outputs | wet cells {int(wet.sum())}",
+        f"Coastal pilot run {args.run_id}: {start.isoformat()} -> {forecast_end.isoformat()} | "
+        f"{len(output_times)} outputs | wet cells {int(wet.sum())}",
         flush=True,
     )
     started = time.time()
@@ -176,8 +183,9 @@ def main() -> None:
     u_total = u_total.astype(np.float32)
     v_total = v_total.astype(np.float32)
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    npz_path = OUTPUT_DIR / f"{RUN_ID}.npz"
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    npz_path = output_dir / f"{args.run_id}.npz"
     np.savez_compressed(
         npz_path,
         times=np.array([value.isoformat() for value in simulation.times], dtype=str),
@@ -201,13 +209,13 @@ def main() -> None:
         nztm_bounds=np.asarray(grid.bounds, dtype=np.float64),
     )
     metadata = {
-        "run_id": RUN_ID,
+        "run_id": args.run_id,
         "generated_at": datetime.now(timezone).isoformat(),
         "scenario": {
             "mode": "forecast",
             "run_time": start.isoformat(),
             "source": (
-                "Makara pilot: LINZ Wellington tide proxy + Open-Meteo wave/wind "
+                "Coastal pilot: LINZ Wellington tide proxy + Open-Meteo wave/wind "
                 "(wind drift + deep-water Stokes-drift parameterization)"
             ),
         },
@@ -221,12 +229,12 @@ def main() -> None:
             "type": "barotropic tide + wind drift + wave Stokes-drift pilot",
             "params": params.__dict__,
             "limitations": [
-                "tide heights/currents use LINZ Wellington port predictions as a Makara proxy",
+                "tide heights/currents use LINZ Wellington port predictions as a coastal proxy",
                 "no nearshore wave breaking/refraction/radiation-stress/rip-current physics yet",
                 "wind drift is a depth-uniform 1.5% wind-speed approximation",
                 "Stokes drift is a deep-water approximation attenuated linearly in <10 m water",
-                "100 m pilot grid; 10 m local detail still refines selected boxes",
-                "not calibrated or validated against Makara/Cape Terawhiti current measurements",
+                "pilot grid; 10 m local detail still refines selected boxes",
+                "not calibrated or validated against coastal current measurements",
                 "not for navigation or fishing advice",
             ],
         },
@@ -234,7 +242,7 @@ def main() -> None:
             "port": tide_config["port"],
             "mean_sea_level_m": tide_config["mean_sea_level_m"],
             "attribution": tide_config["attribution"],
-            "proxy_note": "Wellington port tide used as Makara open-coast tide proxy in pilot",
+            "proxy_note": "Wellington port tide used as open-coast tide proxy in pilot",
         },
         "forecast": {
             "source": forecast.get("attribution", ""),
@@ -261,11 +269,11 @@ def main() -> None:
             "wind_speed_max_m_s": round(float(np.nanmax(wind_speed)), 2),
         },
     }
-    json_path = OUTPUT_DIR / f"{RUN_ID}.json"
+    json_path = output_dir / f"{args.run_id}.json"
     json_path.write_text(
         json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    print(f"Saved Makara run: {npz_path} | {json_path}", flush=True)
+    print(f"Saved coastal pilot run: {npz_path} | {json_path}", flush=True)
 
 
 if __name__ == "__main__":

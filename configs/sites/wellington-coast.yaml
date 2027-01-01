@@ -1,0 +1,32 @@
+site:
+  site_id: wellington-coast-pilot
+  display_name: Wellington Coast (pilot)
+  crs: EPSG:2193
+  datum: NZTM2000
+  vertical_datum: Chart Datum (pilot estimate)
+  # 26 km × 25 km regional pilot: Makara/Cape Terawhiti to south coast/Baring Head.
+  x0: 1736000
+  y0: 5413000
+  dx: 500
+  dy: 500
+  nx: 52
+  ny: 50
+  n_sigma: 8
+
+scenario:
+  mode: forecast
+  run_time: "2027-01-02T00:00:00+13:00"
+  source: "Wellington Coast pilot: Open-Meteo wave/wind + tide-driven barotropic pilot"
+
+times_hours: [0, 3, 6]
+
+species:
+  - id: kahawai
+    label: Kahawai (demo)
+  - id: snapper
+    label: Snapper (demo)
+
+water_mask: data/processed/masks/wellington-coast-water-mask.npz
+water_mask_hires: data/processed/masks/wellington-coast-water-mask-hires.png
+depth_grid: data/processed/depth/wellington-coast-depth.npz
+hydro_run: data/processed/hydro/wellington-coast-001.json

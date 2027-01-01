@@ -2415,7 +2415,12 @@ function buildRunBar() {
       value: run.run_id,
       label: String(run.site?.display_name ?? run.run_id).replace(/\s*\([^)]*\)\s*$/, ""),
       title: `Area: ${run.site?.display_name ?? run.run_id}`,
-      emoji: run.site?.site_id === "makara-beach" ? "🌊" : "🏙️",
+      emoji:
+        run.site?.site_id === "makara-beach"
+          ? "🌊"
+          : run.site?.site_id === "wellington-coast-pilot"
+            ? "🧭"
+            : "🏙️",
     })),
     (value) => {
       if (value === state.run?.run_id) return;

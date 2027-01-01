@@ -51,3 +51,28 @@ References for the next physics step are summarised in the conversation and
 linked from the NIWA Cook Strait literature: Hadfield & Stevens (2020) regional
 baroclinic nesting, Rapizo et al. (2015) Makara WAMOS + SWAN wave-current
 modulation, and NIWA NZWAVE-HR/Baring Head wave validation.
+
+## Wellington Coast regional pilot
+
+The same pipeline is also run as `wellington-coast-001` on a 26 km × 25 km
+regional grid (52 × 50 cells at 500 m, 8 sigma layers) covering Makara/Cape
+Terawhiti, the south coast, Wellington Harbour entrance and east to Baring Head.
+
+- Water mask: LINZ Topographic coastline (`configs/sources/linz-topo-wellington-coast.yaml`).
+- Depth fallback: GEBCO 2020 via OpenTopoData (`configs/sources/bathymetry-wellington-coast.yaml`).
+- Wave/wind: Open-Meteo Marine + weather at offshore Cook Strait point
+  (-41.27, 174.72), cached as `data/raw/forecast/wellington-coast-open-meteo.json`.
+- Current model: barotropic tide (LINZ Wellington proxy) + 1.5% wind drift +
+  deep-water Stokes drift, hourly 7-day outputs; same pilot limitations as
+  Makara (no SWAN breaking/refraction/radiation stress/rip currents yet).
+- Build/run:
+  - `python3 scripts/fetch_wave_forecast.py --config configs/sources/wellington-coast-forecast.yaml`
+  - `python3 scripts/build_coastal_mask.py --config configs/sources/linz-topo-wellington-coast.yaml`
+  - `python3 scripts/build_gebco_depth.py --config configs/sources/bathymetry-wellington-coast.yaml`
+  - `python3 scripts/run_makara_model.py --site-config configs/sites/wellington-coast.yaml --forecast data/raw/forecast/wellington-coast-open-meteo.json --run-id wellington-coast-001 --spinup-hours 12 --interval-minutes 60 --dt-seconds 6`
+
+The viewer's 🗺️ area selector lists Wellington Harbour, Makara Beach and
+Wellington Coast; selecting an area reloads the page with `?run=<run_id>`.
+The regional run is a 500 m pilot: 10 m local detail still works on demand
+inside selected boxes using the same detail + aerial/rock pipeline, but the
+parent bathymetry/currents are coarse and the wave forcing is spatially uniform.

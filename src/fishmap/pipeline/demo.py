@@ -158,12 +158,17 @@ def get_demo_run() -> DemoRun:
 def get_available_runs() -> tuple[DemoRun, ...]:
     """Return the default harbour run plus optional pilot runs when present."""
     runs = [get_demo_run()]
-    makara_config = REPO_ROOT / "configs" / "sites" / "makara-beach.yaml"
-    if makara_config.exists():
+    for relative in (
+        "configs/sites/makara-beach.yaml",
+        "configs/sites/wellington-coast.yaml",
+    ):
+        config_path = REPO_ROOT / relative
+        if not config_path.exists():
+            continue
         try:
-            makara = build_demo_run(makara_config)
-            if makara.tide_heights_m:
-                runs.append(makara)
+            pilot = build_demo_run(config_path)
+            if pilot.tide_heights_m:
+                runs.append(pilot)
         except Exception:
             # Optional pilot data may not be generated in a fresh clone.
             pass

@@ -1,0 +1,22 @@
+area_id: wellington-coast-pilot
+site_config: configs/sites/wellington-coast.yaml
+
+topo:
+  name: LINZ Basemaps Topographic vector tiles
+  base_url: https://basemaps.linz.govt.nz/v1/tiles/topographic/WebMercatorQuad
+  tile_matrix: WebMercatorQuad
+  zoom: 14
+  format: pbf
+  layer: coastline
+  attribution: "© LINZ CC BY 4.0"
+  attribution_url: https://www.linz.govt.nz/linz-copyright
+  output_dir: data/raw/linz/topographic/wellington-coast
+
+download:
+  requests_per_second: 8
+  concurrency: 6
+  timeout_seconds: 30
+  max_attempts: 4
+
+mask_output_dir: data/processed/masks
+mask_name: wellington-coast-water-mask
