@@ -139,16 +139,6 @@ body {
   scrollbar-width: thin;
 }
 
-.brand-panel h1 {
-  margin: 0 0 4px;
-  font-size: 20px;
-  letter-spacing: -0.02em;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .badge {
   display: inline-block;
   border: 1px solid var(--warn-line);
@@ -162,12 +152,6 @@ body {
   vertical-align: middle;
 }
 
-.subtitle {
-  margin: 0 0 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .run-meta {
   display: inline-block;
   max-width: 100%;
@@ -177,6 +161,21 @@ body {
   background: rgba(241, 245, 249, 0.8);
   color: var(--muted);
   font-size: 11px;
+}
+
+.map-notes {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.map-notes .run-meta {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+.map-notes .attribution {
+  font-size: 10px;
 }
 
 .attribution {
@@ -1196,19 +1195,6 @@ h3 {
     left: 10px;
     width: auto;
     max-height: 31dvh;
-  }
-
-  .brand-panel {
-    padding: 12px 14px;
-  }
-
-  .brand-panel h1 {
-    margin-bottom: 5px;
-    font-size: 18px;
-  }
-
-  .brand-panel .subtitle {
-    display: none;
   }
 
   .point-panel {

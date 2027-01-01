@@ -12,19 +12,6 @@
   <div id="map" class="map" aria-label="Map of the Wellington Harbour area with modelled tide current and demo fish presence overlays"></div>
 
   <div class="left-stack">
-    <header class="panel brand-panel">
-      <h1>Fishmap <span class="badge">PROTOTYPE</span></h1>
-      <p class="subtitle">Tide-driven current model → physical features → demo fish presence.</p>
-      <div id="run-meta" class="run-meta"></div>
-      <p id="footer-source" class="attribution" role="note"></p>
-      <p class="attribution imagery-credit">
-        Aerial imagery:
-        <a href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener">© LINZ CC BY 4.0</a>
-        ·
-        <a href="https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data" target="_blank" rel="noopener">Imagery Basemap contributors</a>
-      </p>
-    </header>
-
     <section class="panel controls-panel" aria-labelledby="controls-heading">
       <div class="panel-head">
         <h2 id="controls-heading">Display</h2>
@@ -61,6 +48,16 @@
         </div>
 
         <p class="hint">Click any cell to inspect it. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
+        <div class="map-notes">
+          <div id="run-meta" class="run-meta"></div>
+          <p id="footer-source" class="attribution" role="note"></p>
+          <p class="attribution imagery-credit">
+            Aerial imagery:
+            <a href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener">© LINZ CC BY 4.0</a>
+            ·
+            <a href="https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data" target="_blank" rel="noopener">Imagery Basemap contributors</a>
+          </p>
+        </div>
       </div>
     </section>
 
