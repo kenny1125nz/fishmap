@@ -1,0 +1,32 @@
+macro_id: nz-macro-001
+description: Coarse New Zealand surrounding-seas ocean/current/wave macro grid
+
+# 1° latitude/longitude cells (~85-110 km) around New Zealand.
+latitude_min: -48.0
+latitude_max: -33.0
+latitude_step: 1.0
+longitude_min: 164.0
+longitude_max: 180.0
+longitude_step: 1.0
+
+# Keep the macro time axis coarse: 6-hourly, 7 days.
+sample_interval_hours: 6
+forecast_days: 7
+batch_size: 40
+timezone: Pacific/Auckland
+
+marine_url: https://marine-api.open-meteo.com/v1/marine
+variables:
+  - ocean_current_velocity
+  - ocean_current_direction
+  - sea_level_height_msl
+  - sea_surface_temperature
+  - wave_height
+  - wave_period
+  - wave_direction
+
+output_dir: data/processed/macro
+output_name: nz-macro-001
+
+attribution: "Marine forecast data by Open-Meteo.com (CC BY 4.0; underlying ocean/wave models include ECMWF/NOAA/Mercator Ocean)."
+source_url: https://open-meteo.com/

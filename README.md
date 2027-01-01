@@ -51,7 +51,13 @@ Config: `configs/runs/wellington-tide.yaml`.
   Stats/diagnostics are stored in the run JSON.
 - **Stored run:** `data/processed/hydro/wellington-tide-001.{npz,json}` and
   `wellington-tide-001-max-speed.png`.
-- **Coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
+- **NZ macro layer:** `scripts/fetch_nz_macro.py` builds
+  `data/processed/macro/nz-macro-001.{npz,json}`: a 1° surrounding-seas grid
+  around New Zealand (lat -48..-33, lon 164..180), 6-hourly for 7 days, with
+  ocean current speed/direction/u/v, sea level, SST and wave height/period/
+  direction. This is the coarse Level 0 background for downscaling Cook Strait
+  and Wellington coast models; see `docs/macro-model.md`.
+- **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
   `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
   the harbour run and selectable with the 🗺️ area button in the viewer.
   They combine the barotropic tide solver (LINZ Wellington tide proxy),
