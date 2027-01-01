@@ -41,12 +41,14 @@ from fishmap.fish.demo import demo_presence
 from fishmap.hydro.projection import project_parent_flow
 from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
+from fishmap.providers.aerial_mask import rasterize_grid_aerial_mask
 from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 13
+NEST2D_VERSION = 16
 NEST_CELLS = 96
+AERIAL_MASK_MAX_DX = 250.0
 NEST_TIMEZONE = "Pacific/Auckland"
 
 # Cell sizes are doubled (or 2.5x) as we step down the hierarchy. The viewer
@@ -62,10 +64,16 @@ NEST_LEVELS: tuple[dict[str, float], ...] = (
     {"level": 4, "dx": 1000.0, "zoom_min": 11.0, "zoom_max": 12.0},
     {"level": 5, "dx": 500.0, "zoom_min": 12.0, "zoom_max": 13.0},
     {"level": 6, "dx": 250.0, "zoom_min": 13.0, "zoom_max": 14.0},
-    {"level": 7, "dx": 100.0, "zoom_min": 14.0, "zoom_max": 99.0},
+    {"level": 7, "dx": 100.0, "zoom_min": 14.0, "zoom_max": 15.0},
+    {"level": 11, "dx": 50.0, "zoom_min": 15.0, "zoom_max": 16.0},
+    {"level": 12, "dx": 25.0, "zoom_min": 16.0, "zoom_max": 17.0},
+    {"level": 13, "dx": 10.0, "zoom_min": 17.0, "zoom_max": 99.0},
 )
 _PARENT_DX = {
     20000.0: 50000.0,
+    10.0: 25.0,
+    25.0: 50.0,
+    50.0: 100.0,
     100.0: 250.0,
     250.0: 500.0,
     500.0: 1000.0,
@@ -720,6 +728,25 @@ class Nest2DService:
         if land is None:
             land = self._render_global_land(grid, 1024, 1024)
         water = ~land
+        if grid.dx <= AERIAL_MASK_MAX_DX:
+            try:
+                aerial = rasterize_grid_aerial_mask(
+                    grid,
+                    prior_water=water,
+                    size=1024,
+                    cache_version=f"v{NEST2D_VERSION}",
+                )
+            except Exception:
+                aerial = None
+            if aerial is not None:
+                water, aerial_meta = aerial
+                aerial_source = aerial_meta.get("source", "linz_aerial_classified")
+                zoom = aerial_meta.get("zoom")
+                source = (
+                    f"{aerial_source}_z{zoom}"
+                    if zoom is not None
+                    else aerial_source
+                )
         integral = np.pad(
             water.astype(np.int64).cumsum(axis=0).cumsum(axis=1),
             ((1, 0), (1, 0)),
@@ -748,6 +775,7 @@ class Nest2DService:
         depth = np.full((grid.ny, grid.nx), np.nan, dtype=np.float64)
         sources = self._static_sources()
         _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(grid)
+        use_aerial_mask = _mask_source.startswith("linz_aerial")
         parent_grid = parent_frame.grid if parent_frame is not None else None
         for j in range(grid.ny):
             y0 = grid.y0 + j * grid.dy
@@ -761,21 +789,22 @@ class Nest2DService:
                 cell_depth = float("nan")
                 # 1) Finest static local source whose bounds fully contain this
                 # cell and which has a high-resolution LINZ coastline mask.
-                for source in sources:
-                    frac = self._hires_water_fraction(source, x0, x1, y0, y1)
-                    if frac is not None:
-                        cell_wet = frac >= 0.5
-                        if cell_wet:
-                            src_grid = source["grid"]
-                            si = int((x - src_grid.x0) / src_grid.dx)
-                            sj = int((y - src_grid.y0) / src_grid.dy)
-                            si = max(0, min(src_grid.nx - 1, si))
-                            sj = max(0, min(src_grid.ny - 1, sj))
-                            if source["depth"] is not None:
-                                cell_depth = float(source["depth"][sj, si])
-                        break
+                if not use_aerial_mask:
+                    for source in sources:
+                        frac = self._hires_water_fraction(source, x0, x1, y0, y1)
+                        if frac is not None:
+                            cell_wet = frac >= 0.5
+                            if cell_wet:
+                                src_grid = source["grid"]
+                                si = int((x - src_grid.x0) / src_grid.dx)
+                                sj = int((y - src_grid.y0) / src_grid.dy)
+                                si = max(0, min(src_grid.nx - 1, si))
+                                sj = max(0, min(src_grid.ny - 1, sj))
+                                if source["depth"] is not None:
+                                    cell_depth = float(source["depth"][sj, si])
+                            break
                 # 2) Coarse static mask only when no hires source covers the cell.
-                if cell_wet is None:
+                if cell_wet is None and not use_aerial_mask:
                     for source in sources:
                         sg = source["grid"]
                         bx0, by0, bx1, by1 = sg.bounds
@@ -791,7 +820,8 @@ class Nest2DService:
                         if cell_wet and source["depth"] is not None:
                             cell_depth = float(source["depth"][sj, si])
                         break
-                # 3) Grid-level LINZ topo coastline (Natural Earth fallback).
+                # 3) Grid-level coastline mask (aerial at local detail levels,
+                # else LINZ topo with Natural Earth fallback).
                 if cell_wet is None:
                     frac = self._fraction_from_integral(
                         grid_integral, grid, x0, x1, y0, y1
@@ -1019,6 +1049,7 @@ class Nest2DService:
                 parent_frame = self._macro_snapshot(target_time)
             wet, depth = self._geometry_from_parent(grid, parent_frame)
             started = time.perf_counter()
+            _grid_water, _grid_integral, mask_source = self._grid_coastline_mask(grid)
             coast_class, coast_metrics = self._classify_coast(wet)
             model_extra: dict[str, Any] = {}
             if coast_class == "sheltered_harbour":
@@ -1086,6 +1117,7 @@ class Nest2DService:
                     "coast_model": model_name,
                     "coastline_class": coast_class,
                     "coastline_metrics": coast_metrics,
+                    "coast_mask_source": mask_source,
                     "parent_run_id": (
                         static_parent.run_id if static_parent is not None else None
                     ),
@@ -1117,7 +1149,8 @@ class Nest2DService:
         x_min, y_min, x_max, y_max = grid.bounds
         cols_x = x_min + (np.arange(size) + 0.5) / size * (x_max - x_min)
         rows_y = y_max - (np.arange(size) + 0.5) / size * (y_max - y_min)
-        for source in reversed(self._static_sources()):
+        hires_overlays = [] if _source.startswith("linz_aerial") else list(reversed(self._static_sources()))
+        for source in hires_overlays:
             hires = source.get("hires_water")
             if hires is None:
                 continue
@@ -1374,6 +1407,7 @@ class Nest2DService:
             "mask": valid_2d.reshape(-1).astype(bool).tolist(),
             "coast_model": frame.diagnostics.get("coast_model", "open_coast_projection_model"),
             "coastline_metrics": frame.diagnostics.get("coastline_metrics"),
+            "coast_mask_source": frame.diagnostics.get("coast_mask_source"),
             "coast_model_label": {
                 "open_coast_projection_model": "Open coast",
                 "sheltered_harbour_tide_model": "Sheltered harbour",

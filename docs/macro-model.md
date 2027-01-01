@@ -69,7 +69,10 @@ frame on disk:
 | 4 | 1 km | 96×96 | 11–12 |
 | 5 | 500 m | 96×96 | 12–13 |
 | 6 | 250 m | 96×96 | 13–14 |
-| 7 | 100 m | 96×96 | 14+ |
+| 7 | 100 m | 96×96 | 14–15 |
+| 11 | 50 m | 96×96 | 15–16 |
+| 12 | 25 m | 96×96 | 16–17 |
+| 13 | 10 m | 96×96 | 17+ (outside fixed 3D detail runs) |
 
 - Coarse overview grids cover the NZ macro domain directly (60×90 / 80×120 /
   120×180 cells at 20/15/10 km); finer grids are 96 × 96 cells snapped to their
@@ -81,10 +84,22 @@ frame on disk:
   samples the NZ macro snapshot at the target time; when a fixed local run
   covers at least 40% of the grid (e.g. the 500 m/250 m layers around Makara
   over `wellington-coast-001`), that fixed run is used as parent instead.
-- Local-scale dynamic grids (dx ≤ 250 m) get a local tide-height curve by
-  sampling the macro sea-level series at the grid centre (plus Wellington
-  datum), and use the same on-demand caching/mask/cohort mechanism as the
+- Local-scale dynamic grids (dx ≤ 250 m, zoom 13+) get a local tide-height
+  curve by sampling the macro sea-level series at the grid centre (plus
+  Wellington datum), and use the same on-demand caching/mask mechanism as the
   Makara pilot across all coastlines.
+- **Aerial-derived local coastline masks:** for dx ≤ 250 m the land/water mask
+  is no longer primarily the simplified vector coastline. Official LINZ Aerial
+  tiles are fetched on demand at a zoom matched to the grid (z13–z17),
+  stitched in WebMercator, classified with aerial colour cues (water blue/red
+  dominance, median denoise, ocean-connected component cleanup), with the
+  vector coastline used as fallback only for uncertain pixels (foam, deep
+  shadow, ambiguous colour). The same mask drives wet/dry geometry, flow
+  projection and viewer overlay clipping so display and simulation agree.
+- Validation: `scripts/validate_wellington_coast_aerial_masks.py` samples 12
+  Wellington coastal points at zoom 13–17 (250 m → 10 m grids). Current run:
+  60/60 samples use `linz_aerial_classified_z*` masks, all local detail grids
+  are mixed coast (water+land), no failures.
 - Each grid then runs a **coast-aware, depth-weighted divergence-free
   projection** (`hydro/projection.py`): parent velocity is sampled at child
   faces, a sparse elliptic potential correction is solved so depth-integrated
