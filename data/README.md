@@ -42,17 +42,24 @@ by tile. Not for navigation.
 
 ## Chart and water mask
 
-The water mask is built from Chart NZ 4633 Wellington Harbour (LINZ Data Service
-layer 51305, the chart layer Sea Map loads) at Web Mercator zoom 14:
+The refined water mask uses LINZ Basemaps Topographic vector tiles (`coastline`
+land polygons) as its primary source, with Chart NZ 4633 Wellington Harbour
+(LINZ Data Service layer 51305, the chart layer Sea Map loads) retained for
+intertidal fractions and comparison. Both are fetched at Web Mercator zoom 14:
 
 ```text
 data/raw/linz/charts/nz4633/{z}/{x}/{y}.png
 data/raw/linz/charts/nz4633/manifest.json
 data/raw/linz/charts/nz4633/ATTRIBUTION.txt
 
+data/raw/linz/topographic/wellington-harbour/{z}/{x}/{y}.pbf
+data/raw/linz/topographic/wellington-harbour/manifest.json
+data/raw/linz/topographic/wellington-harbour/ATTRIBUTION.txt
+
 data/processed/masks/
 ├── wellington-harbour-water-mask.npz      # grid-aligned arrays
 ├── wellington-harbour-water-mask.png      # north-up binary mask for inspection
+├── wellington-harbour-water-mask-hires.png # zoom-14 coastline mask (north-up)
 ├── wellington-harbour-water-mask.json     # metadata / thresholds / attribution
 └── wellington-harbour-water-mask-preview.jpg
 ```

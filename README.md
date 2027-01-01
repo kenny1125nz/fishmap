@@ -100,20 +100,32 @@ and `data/README.md`. Imagery dates vary by tile; not for navigation.
 
 ## Water mask
 
-The current and fish-presence overlays are limited to water using a mask built
-from **Chart NZ 4633 Wellington Harbour** (LINZ Data Service layer 51305, the
-same chart tile layer Sea Map loads). Build or rebuild it with:
+The current and fish-presence overlays are limited to water using a refined mask
+built from LINZ map data:
+
+- **Primary:** LINZ Basemaps Topographic vector tiles, `coastline` land
+  polygons, rasterised at zoom 14. A 100 × 100 cell is water when most of its
+  area is outside the land polygons.
+- **Diagnostics/fallback:** **Chart NZ 4633 Wellington Harbour** (LINZ Data
+  Service layer 51305, the same chart tile layer Sea Map loads), used for
+  intertidal fractions and comparison. On the current grid the two agree on
+  98.3% of cells.
+
+Build or rebuild with:
 
 ```bash
+pip install -e ".[dev]"   # includes mapbox-vector-tile for the script
 python scripts/build_water_mask.py
 ```
 
-It downloads the chart tiles into `data/raw/linz/charts/nz4633/` and writes
-`data/processed/masks/wellington-harbour-water-mask.{npz,png,json}` plus a
-preview image. The `npz` contains `water` (boolean, aligned to the 100 × 100
-site grid), water/intertidal/nodata fractions, and grid metadata. The site
-config points at it via `water_mask`; if absent, the demo falls back to
-unmasked fields. Chart attribution: © LINZ CC BY 4.0. Not for navigation.
+It downloads the chart tiles into `data/raw/linz/charts/nz4633/`, LINZ
+topographic vector tiles into `data/raw/linz/topographic/wellington-harbour/`,
+and writes `data/processed/masks/wellington-harbour-water-mask.{npz,png,hires.png,json}`
+plus a preview image. The `npz` contains `water` (boolean, aligned to the
+100 × 100 site grid), topographic water fractions, chart intertidal fractions,
+and grid metadata. The site config points at it via `water_mask`; if absent,
+the demo falls back to unmasked fields. LINZ data attribution: © LINZ CC BY 4.0.
+The chart is not for navigation.
 
 ## Tests
 
