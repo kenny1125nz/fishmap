@@ -386,8 +386,9 @@ body {
 
 .point-open {
   position: fixed;
-  top: 16px;
+  top: auto;
   right: 16px;
+  bottom: 16px;
   z-index: 21;
   width: 42px;
   height: 42px;
@@ -411,6 +412,23 @@ body {
 .point-open:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.map-tool.info-open {
+  position: fixed;
+  top: auto;
+  bottom: 16px;
+  left: 16px;
+  z-index: 21;
+  width: 42px;
+  height: 42px;
+}
+
+@media (min-width: 901px) and (max-width: 1150px) {
+  .point-open,
+  .map-tool.info-open {
+    bottom: 150px;
+  }
 }
 
 .point-panel {
@@ -1542,10 +1560,16 @@ h3 {
     bottom: 80px;
   }
 
+  .map-tool.info-open {
+    top: auto;
+    bottom: 80px;
+    left: 12px;
+  }
+
   .point-panel {
     top: auto;
     right: 8px;
-    bottom: 80px;
+    bottom: 132px;
     left: 8px;
     width: auto;
     max-height: 42dvh;
