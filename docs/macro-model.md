@@ -88,6 +88,12 @@ frame on disk:
   curve by sampling the macro sea-level series at the grid centre (plus
   Wellington datum), and use the same on-demand caching/mask mechanism as the
   Makara pilot across all coastlines.
+- **Depth continuity:** child depth starts from the parent field and feathers
+  in the finest static local bathymetry over 6 cells near its coverage edge,
+  then smooths over the wet mask (σ = 2 cells). This removes artificial
+  20 m-vs-100 m depth steps that previously produced false high-speed bands
+  at parent-grid boundaries; the projection then redistributes speed smoothly
+  between deep water and headlands/shallow surf.
 - **Aerial-derived local coastline masks:** for dx ≤ 250 m the land/water mask
   is no longer primarily the simplified vector coastline. Official LINZ Aerial
   tiles are fetched on demand at a zoom matched to the grid (z13–z17),

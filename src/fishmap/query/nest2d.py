@@ -46,7 +46,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 16
+NEST2D_VERSION = 17
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
 NEST_TIMEZONE = "Pacific/Auckland"
@@ -760,6 +760,34 @@ class Nest2DService:
                 self._grid_mask_cache.popitem(last=False)
         return result
 
+    @staticmethod
+    def _parent_depth_field(
+        grid: GridSpec,
+        parent_frame: NestFrame | None,
+    ) -> np.ndarray:
+        if parent_frame is None:
+            return np.full((grid.ny, grid.nx), 20.0, dtype=np.float64)
+        pgrid = parent_frame.grid
+        arr = np.asarray(parent_frame.depth, dtype=np.float64).copy()
+        valid = parent_frame.wet & np.isfinite(arr) & (arr > 0.0)
+        if valid.any() and not valid.all():
+            idx = ndimage.distance_transform_edt(
+                ~valid, return_distances=False, return_indices=True
+            )
+            arr = arr[idx[0], idx[1]]
+        elif not valid.any():
+            arr = np.full_like(arr, 20.0)
+        x = grid.x0 + (np.arange(grid.nx) + 0.5) * grid.dx
+        y = grid.y0 + (np.arange(grid.ny) + 0.5) * grid.dy
+        xx, yy = np.meshgrid(x, y)
+        fx = (xx - pgrid.x0) / pgrid.dx - 0.5
+        fy = (yy - pgrid.y0) / pgrid.dy - 0.5
+        sampled = ndimage.map_coordinates(
+            arr, np.array([fy, fx]), order=1, mode="nearest"
+        )
+        sampled = np.where(np.isfinite(sampled) & (sampled > 0.0), sampled, 20.0)
+        return np.asarray(sampled, dtype=np.float64)
+
     def _geometry_from_parent(
         self,
         grid: GridSpec,
@@ -777,6 +805,7 @@ class Nest2DService:
         _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(grid)
         use_aerial_mask = _mask_source.startswith("linz_aerial")
         parent_grid = parent_frame.grid if parent_frame is not None else None
+        parent_depths = self._parent_depth_field(grid, parent_frame)
         for j in range(grid.ny):
             y0 = grid.y0 + j * grid.dy
             y1 = y0 + grid.dy
@@ -828,37 +857,44 @@ class Nest2DService:
                     )
                     cell_wet = frac >= 0.5
                 if cell_wet:
-                    if not (np.isfinite(cell_depth) and cell_depth > 0.0):
-                        # Try any finer static depth source covering the centre.
-                        for source in sources:
-                            sg = source["grid"]
-                            if source["depth"] is None:
-                                continue
-                            bx0, by0, bx1, by1 = sg.bounds
-                            if not (bx0 <= x < bx1 and by0 <= y < by1):
-                                continue
-                            si = max(0, min(sg.nx - 1, int((x - sg.x0) / sg.dx)))
-                            sj = max(0, min(sg.ny - 1, int((y - sg.y0) / sg.dy)))
-                            val = float(source["depth"][sj, si])
-                            if np.isfinite(val) and val > 0.0:
-                                cell_depth = val
-                                break
-                    if not (np.isfinite(cell_depth) and cell_depth > 0.0) and parent_frame is not None and parent_grid is not None:
-                        px0, py0, px1, py1 = parent_grid.bounds
-                        if px0 <= x < px1 and py0 <= y < py1:
-                            pi = max(0, min(parent_grid.nx - 1, int((x - parent_grid.x0) / parent_grid.dx)))
-                            pj = max(0, min(parent_grid.ny - 1, int((y - parent_grid.y0) / parent_grid.dy)))
-                            p_depth = float(parent_frame.depth[pj, pi])
-                            if np.isfinite(p_depth) and p_depth > 0.0:
-                                cell_depth = p_depth
-                    if not (np.isfinite(cell_depth) and cell_depth > 0.0):
-                        cell_depth = 20.0
+                    # Smooth depth: start from the continuous parent depth and
+                    # feather in the finest static local bathymetry near its
+                    # coverage edge. This avoids hard 20m-vs-100m steps that
+                    # otherwise create artificial high-speed bands.
+                    p_depth = float(parent_depths[j, i])
+                    if not (np.isfinite(p_depth) and p_depth > 0.0):
+                        p_depth = 20.0
+                    final_depth = p_depth
+                    for source in sources:
+                        if source["depth"] is None:
+                            continue
+                        sg = source["grid"]
+                        bx0, by0, bx1, by1 = sg.bounds
+                        if not (bx0 <= x < bx1 and by0 <= y < by1):
+                            continue
+                        si = max(0, min(sg.nx - 1, int((x - sg.x0) / sg.dx)))
+                        sj = max(0, min(sg.ny - 1, int((y - sg.y0) / sg.dy)))
+                        val = float(source["depth"][sj, si])
+                        if not (np.isfinite(val) and val > 0.0):
+                            continue
+                        edge_dist = min(x - bx0, bx1 - x, y - by0, by1 - y)
+                        margin = max(6.0 * grid.dx, 200.0)
+                        t = float(np.clip(edge_dist / margin, 0.0, 1.0))
+                        weight = t * t * (3.0 - 2.0 * t)
+                        final_depth = p_depth * (1.0 - weight) + val * weight
+                        break
                     wet[j, i] = True
-                    depth[j, i] = cell_depth
+                    depth[j, i] = final_depth
                 else:
                     wet[j, i] = False
                     depth[j, i] = 0.0
         depth = np.where(wet, np.maximum(depth, 1.0), 0.0)
+        if wet.any():
+            wf = wet.astype(np.float64)
+            num = ndimage.gaussian_filter(np.where(wet, depth, 0.0), 2.0)
+            den = ndimage.gaussian_filter(wf, 2.0)
+            smooth_depth = np.divide(num, den, out=depth.copy(), where=den > 1e-6)
+            depth = np.where(wet, np.maximum(smooth_depth, 1.0), 0.0)
         with self._lock:
             self._geometry_cache[key] = (wet.copy(), depth.copy())
             self._geometry_cache.move_to_end(key)
