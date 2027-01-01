@@ -516,22 +516,42 @@ function updateSelectedMarker() {
   state.selectedMarker.setLatLng(cellLatLng(frame, state.selected.i, state.selected.j));
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ARROW_MIN_LENGTH = 10; // px, keeps very weak currents readable
+const ARROW_MAX_LENGTH = 36; // px at 0.50 m/s
+const ARROW_MIN_SPEED = 0.002; // m/s, below this direction is noise
+
 const ArrowLayer = window.L
   ? L.Layer.extend({
       onAdd(map) {
         this._map = map;
-        this._canvas = L.DomUtil.create("canvas", "fishmap-arrows");
-        this._canvas.style.pointerEvents = "none";
+        this._svg = document.createElementNS(SVG_NS, "svg");
+        this._svg.setAttribute("class", "fishmap-arrows");
+        this._svg.setAttribute("aria-hidden", "true");
+        this._svg.style.position = "absolute";
+        this._svg.style.overflow = "visible";
+        this._svg.style.pointerEvents = "none";
         const pane = map.getPane("arrowPane") || map.getPane("overlayPane");
-        pane.appendChild(this._canvas);
-        map.on("moveend zoomend resize viewreset", this.redraw, this);
+        pane.appendChild(this._svg);
+        map.on("moveend resize viewreset", this.redraw, this);
+        map.on("zoomstart", this.hide, this);
+        map.on("zoomend", this.showAndRedraw, this);
         this.redraw();
       },
       onRemove(map) {
-        map.off("moveend zoomend resize viewreset", this.redraw, this);
-        if (this._canvas?.parentNode) this._canvas.parentNode.removeChild(this._canvas);
-        this._canvas = null;
+        map.off("moveend resize viewreset", this.redraw, this);
+        map.off("zoomstart", this.hide, this);
+        map.off("zoomend", this.showAndRedraw, this);
+        if (this._svg?.parentNode) this._svg.parentNode.removeChild(this._svg);
+        this._svg = null;
         this._map = null;
+      },
+      hide() {
+        if (this._svg) this._svg.style.visibility = "hidden";
+      },
+      showAndRedraw() {
+        if (this._svg) this._svg.style.visibility = "visible";
+        this.redraw();
       },
       setSlice(slice) {
         this._slice = slice;
@@ -539,30 +559,22 @@ const ArrowLayer = window.L
       },
       redraw() {
         const map = this._map;
-        const canvas = this._canvas;
-        if (!map || !canvas) return;
+        const svg = this._svg;
+        if (!map || !svg) return;
         const size = map.getSize();
-        L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.round(size.x * dpr);
-        canvas.height = Math.round(size.y * dpr);
-        canvas.style.width = `${size.x}px`;
-        canvas.style.height = `${size.y}px`;
-        const ctx = canvas.getContext("2d");
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, size.x, size.y);
+        L.DomUtil.setPosition(svg, map.containerPointToLayerPoint([0, 0]));
+        svg.setAttribute("width", String(size.x));
+        svg.setAttribute("height", String(size.y));
+        svg.setAttribute("viewBox", `0 0 ${size.x} ${size.y}`);
+        while (svg.firstChild) svg.removeChild(svg.firstChild);
 
         const slice = this._slice;
         if (!slice?.vectors || !$("vectors-toggle").checked) return;
         const { nx, ny, vectors } = slice;
-        const stride = Math.max(5, Math.round(Math.min(nx, ny) / 14));
-
         const bounds = gridGeoBounds();
         const frame = gridProjectionFrame(slice, bounds);
-        const cellPoint = (i, j) => {
-          const latlng = cellLatLng(frame, i, j);
-          return map.latLngToContainerPoint(latlng);
-        };
+        const cellPoint = (i, j) =>
+          map.latLngToContainerPoint(cellLatLng(frame, i, j));
         const p0 = cellPoint(0, 0);
         const p1 = cellPoint(1, 0);
         const p2 = cellPoint(0, 1);
@@ -570,61 +582,60 @@ const ArrowLayer = window.L
           Math.hypot(p1.x - p0.x, p1.y - p0.y),
           Math.hypot(p2.x - p0.x, p2.y - p0.y),
         );
-        // Fixed reference: 0.5 m/s maps to the longest arrow. Length stays
-        // linearly proportional to speed (no percentile scaling or minimum length).
-        const maxArrowLength = 0.85 * stride * cellPx;
+        // Keep arrows about 44 px apart on screen regardless of zoom.
+        const stride = Math.max(4, Math.ceil(44 / Math.max(cellPx, 1)));
 
-        ctx.save();
-        ctx.lineCap = "round";
-        ctx.shadowColor = "rgba(2, 6, 23, 0.65)";
-        ctx.shadowBlur = 3;
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-        ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-        ctx.lineWidth = Math.max(1.1, cellPx * 0.16);
-
+        const paths = [];
         for (let j = Math.floor(stride / 2); j < ny; j += stride) {
           for (let i = Math.floor(stride / 2); i < nx; i += stride) {
             const index = j * nx + i;
             const u = vectors.u[index];
             const v = vectors.v[index];
-            if (u === null || v === null) continue;
+            if (u === null || u === undefined || v === null || v === undefined) continue;
             const speed = Math.hypot(u, v);
-            if (speed < 1e-4) continue;
-            const length = Math.min(
-              maxArrowLength * 1.05,
-              (speed / SPEED_SCALE_MAX) * maxArrowLength,
-            );
-            if (length < 1) continue; // sub-pixel arrows are not visible
+            if (speed < ARROW_MIN_SPEED) continue;
 
             const p = cellPoint(i, j);
-            const dx = (u / speed) * length;
-            const dy = -(v / speed) * length;
-            const x0 = p.x - dx / 2;
-            const y0 = p.y - dy / 2;
-            const x1 = p.x + dx / 2;
-            const y1 = p.y + dy / 2;
-            ctx.beginPath();
-            ctx.moveTo(x0, y0);
-            ctx.lineTo(x1, y1);
-            ctx.stroke();
-
-            const angle = Math.atan2(dy, dx);
-            const head = Math.max(2, Math.min(7, Math.hypot(dx, dy) * 0.32));
-            ctx.beginPath();
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(
-              x1 - head * Math.cos(angle - Math.PI / 6),
-              y1 - head * Math.sin(angle - Math.PI / 6),
+            const fraction = Math.min(1, speed / SPEED_SCALE_MAX);
+            const length =
+              ARROW_MIN_LENGTH + (ARROW_MAX_LENGTH - ARROW_MIN_LENGTH) * fraction;
+            const ux = u / speed;
+            const uy = -v / speed;
+            const x0 = p.x - (ux * length) / 2;
+            const y0 = p.y - (uy * length) / 2;
+            const x1 = p.x + (ux * length) / 2;
+            const y1 = p.y + (uy * length) / 2;
+            const head = Math.max(4.5, Math.min(7, length * 0.32));
+            const angle = Math.atan2(uy, ux);
+            const h1x = x1 - head * Math.cos(angle - Math.PI / 6);
+            const h1y = y1 - head * Math.sin(angle - Math.PI / 6);
+            const h2x = x1 - head * Math.cos(angle + Math.PI / 6);
+            const h2y = y1 - head * Math.sin(angle + Math.PI / 6);
+            // Simple line arrow: shaft + two open arrowhead strokes.
+            paths.push(
+              `M${x0.toFixed(1)} ${y0.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}` +
+                `M${h1x.toFixed(1)} ${h1y.toFixed(1)}L${x1.toFixed(1)} ${y1.toFixed(1)}` +
+                `L${h2x.toFixed(1)} ${h2y.toFixed(1)}`,
             );
-            ctx.lineTo(
-              x1 - head * Math.cos(angle + Math.PI / 6),
-              y1 - head * Math.sin(angle + Math.PI / 6),
-            );
-            ctx.closePath();
-            ctx.fill();
           }
         }
-        ctx.restore();
+        if (!paths.length) return;
+        const d = paths.join("");
+        const addPath = (stroke, width, opacity, className) => {
+          const path = document.createElementNS(SVG_NS, "path");
+          path.setAttribute("d", d);
+          path.setAttribute("fill", "none");
+          path.setAttribute("stroke", stroke);
+          path.setAttribute("stroke-width", String(width));
+          path.setAttribute("stroke-linecap", "round");
+          path.setAttribute("stroke-linejoin", "round");
+          path.setAttribute("opacity", String(opacity));
+          path.setAttribute("vector-effect", "non-scaling-stroke");
+          path.setAttribute("class", className);
+          return path;
+        };
+        svg.appendChild(addPath("rgba(2, 6, 23, 0.78)", 3.4, 0.85, "arrow-shadow"));
+        svg.appendChild(addPath("#ffffff", 1.8, 0.96, "arrow-line"));
       },
     })
   : null;

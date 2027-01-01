@@ -64,10 +64,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   play/pause button advances every 0.5 s for the long timeline. Current speed
   uses a smooth square-root colour scale from 0 to 0.50 m/s (labelled
   `√ scale`), so weak basin currents and strong choke currents share one
-  continuous gradient without clipping. Arrow length is linearly proportional
-  to current speed with a fixed reference (0.50 m/s = longest arrow); arrows are
-  therefore comparable across times and tiny at slack water. Point statistics
-  show the actual values.
+  continuous gradient without clipping. Current arrows are simple SVG line
+  arrows (shaft plus open V arrowhead) with fixed screen-space sizing: 10 px
+  minimum for weak currents and up to 36 px at 0.50 m/s. Sampling density adapts
+  to zoom, and arrows are hidden during zoom animation and redrawn crisply
+  afterward. Point statistics show the actual values.
 
 ## Run the demo
 
