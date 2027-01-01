@@ -28,7 +28,7 @@ from typing import Any
 
 import numpy as np
 from PIL import Image
-from scipy import ndimage
+from scipy import ndimage, signal
 
 from fishmap.config import REPO_ROOT
 
@@ -53,6 +53,10 @@ WHITE_OBJECT_SATURATION = 0.18
 WHITE_OBJECT_REDNESS = -10.0
 WHITE_OBJECT_FRACTION = 0.45
 MIN_COMPONENT_AREA_M2 = 1.0
+REEF_FOAM_CLUSTER_RADIUS_M = 2.0
+REEF_FOAM_CONTEXT_RADIUS_M = 8.0
+REEF_FOAM_CLUSTER_DENSITY_MIN = 0.12
+REEF_FOAM_ROCK_CONTEXT_MIN = 0.015
 EXPOSED_ROCK_RGBA = [245, 158, 11, 230]
 SUBMERGED_ROCK_RGBA = [219, 39, 119, 210]
 
@@ -60,6 +64,21 @@ AERIAL_CACHE_ROOT = REPO_ROOT / "data" / "cache" / "detail-aerial"
 LOCAL_AERIAL_ROOT = REPO_ROOT / "data" / "raw" / "linz" / "aerial"
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def _disk_kernel(radius_px: int) -> np.ndarray:
+    radius = max(1, int(radius_px))
+    yy, xx = np.ogrid[-radius : radius + 1, -radius : radius + 1]
+    kernel = ((xx * xx + yy * yy) <= radius * radius).astype(np.float64)
+    total = float(kernel.sum())
+    return kernel / total if total > 0 else kernel
+
+
+def _convolution_density(mask: np.ndarray, radius_px: int) -> np.ndarray:
+    """Local density of ``mask`` using a normalised circular convolution kernel."""
+    data = np.asarray(mask, dtype=np.float64)
+    kernel = _disk_kernel(radius_px)
+    return signal.fftconvolve(data, kernel, mode="same")
 
 
 def _new_standard_api_key() -> str:
@@ -369,16 +388,16 @@ def detect_rocks(
         & (texture >= SUBMERGED_TEXTURE_STD_MIN)
     )
     candidate = exposed_candidate | submerged_candidate
+    white_pixels = (
+        chart_water
+        & (brightness > WHITE_OBJECT_BRIGHTNESS)
+        & (saturation < WHITE_OBJECT_SATURATION)
+        & (redness > WHITE_OBJECT_REDNESS)
+    )
     min_pixels = max(6, int(round(MIN_COMPONENT_AREA_M2 / (pixel_size_m**2))))
     labels, component_count = ndimage.label(candidate)
     if component_count:
         sizes = np.bincount(labels.ravel())
-        white_pixels = (
-            chart_water
-            & (brightness > WHITE_OBJECT_BRIGHTNESS)
-            & (saturation < WHITE_OBJECT_SATURATION)
-            & (redness > WHITE_OBJECT_REDNESS)
-        )
         white_counts = np.bincount(
             labels.ravel(), weights=white_pixels.reshape(-1).astype(np.float64)
         )
@@ -402,11 +421,35 @@ def detect_rocks(
     exposed = filtered & exposed_candidate
     submerged = filtered & submerged_candidate
 
+    # Convolutional context stage: whitewater is a reef/depth signal only when
+    # it forms a dense foam cluster near mineral rock/shallow reef context.
+    # Isolated sun glints over open water have neither and are rejected.
+    rock_context_mask = exposed | submerged
+    cluster_radius_px = max(
+        2, int(round(REEF_FOAM_CLUSTER_RADIUS_M / pixel_size_m))
+    )
+    context_radius_px = max(
+        2, int(round(REEF_FOAM_CONTEXT_RADIUS_M / pixel_size_m))
+    )
+    foam_cluster_density = _convolution_density(
+        white_pixels, cluster_radius_px
+    )
+    rock_context_density = _convolution_density(
+        rock_context_mask, context_radius_px
+    )
+    reef_foam = (
+        white_pixels
+        & (foam_cluster_density >= REEF_FOAM_CLUSTER_DENSITY_MIN)
+        & (rock_context_density >= REEF_FOAM_ROCK_CONTEXT_MIN)
+    )
+    unqualified_white = white_pixels & ~reef_foam
+    combined_rock = filtered | reef_foam
+
     # Pixel-level mask cropped to the selected box for crisp display on the map.
     mask_x0, mask_y0, mask_x1, mask_y1 = box_pixel_bounds(chosen)
-    box_pixels = filtered[mask_y0:mask_y1, mask_x0:mask_x1]
+    box_pixels = combined_rock[mask_y0:mask_y1, mask_x0:mask_x1]
     box_exposed = exposed[mask_y0:mask_y1, mask_x0:mask_x1]
-    box_submerged = submerged[mask_y0:mask_y1, mask_x0:mask_x1]
+    box_submerged = (submerged | reef_foam)[mask_y0:mask_y1, mask_x0:mask_x1]
     mask_height, mask_width = box_pixels.shape
     rock_image: str | None = None
     if box_pixels.any():
@@ -438,7 +481,7 @@ def detect_rocks(
             col1 = min(width, int(math.ceil(x_right)) - crop_x0)
             if row1 <= row0 or col1 <= col0:
                 continue
-            block = filtered[row0:row1, col0:col1]
+            block = combined_rock[row0:row1, col0:col1]
             if block.size:
                 rock_fraction[j, i] = float(block.mean())
 
@@ -462,16 +505,25 @@ def detect_rocks(
         "submerged_texture_std_min": SUBMERGED_TEXTURE_STD_MIN,
         "white_object_fraction": WHITE_OBJECT_FRACTION,
         "white_objects_removed": white_objects_removed,
+        "reef_foam_cluster_radius_m": REEF_FOAM_CLUSTER_RADIUS_M,
+        "reef_foam_context_radius_m": REEF_FOAM_CONTEXT_RADIUS_M,
+        "reef_foam_cluster_density_min": REEF_FOAM_CLUSTER_DENSITY_MIN,
+        "reef_foam_rock_context_min": REEF_FOAM_ROCK_CONTEXT_MIN,
         "min_component_area_m2": MIN_COMPONENT_AREA_M2,
         "min_component_pixels": min_pixels,
-        "candidate_pixels": int(filtered.sum()),
+        "candidate_pixels": int(combined_rock.sum()),
         "exposed_rock_pixels": int(exposed.sum()),
         "submerged_rock_pixels": int(submerged.sum()),
+        "reef_foam_pixels": int(reef_foam.sum()),
+        "unqualified_white_rejected_pixels": int(unqualified_white.sum()),
         "exposed_rock_area_m2": round(
             float(exposed.sum()) * (pixel_size_m**2), 2
         ),
         "submerged_rock_area_m2": round(
             float(submerged.sum()) * (pixel_size_m**2), 2
+        ),
+        "reef_foam_area_m2": round(
+            float(reef_foam.sum()) * (pixel_size_m**2), 2
         ),
         "box_detected_pixels": int(box_pixels.sum()),
         "box_detected_area_m2": round(
@@ -485,13 +537,17 @@ def detect_rocks(
             "low-saturation, bright mineral-coloured textured land within 10 m "
             "of chart water; submerged rock is bright, low-saturation mineral "
             "texture inside chart water, rejecting dark green/brown kelp. "
-            "Remove isolated specks and mostly white foam/boat-like components; "
-            "return the pixel-level mask (orange = exposed, magenta = submerged) "
-            "and aggregate coverage per 10 m simulation cell."
+            "Then apply circular convolution context kernels: clustered "
+            "whitewater is accepted as reef foam only when it lies near mineral "
+            "rock/shallow-reef context, while isolated/open-water sun glint is "
+            "rejected. Remove isolated specks and mostly white foam/boat-like "
+            "components; return the pixel-level mask (orange = exposed, "
+            "magenta = submerged/reef foam) and aggregate coverage per 10 m "
+            "simulation cell."
         ),
         "limitations": [
-            "colour/texture heuristic, not a trained rock classifier",
-            "dark kelp is rejected by mineral-colour tests, but bright foam or very shallow sediment can still be confused with submerged rock",
+            "colour/texture + convolution heuristic, not a trained rock classifier",
+            "dark kelp is rejected by mineral-colour tests; bright foam clusters need nearby mineral rock context, but large shallow sand bars or foam near a single rock can still produce false positives",
             "exposed rocks are flagged only within 10 m of chart water; inland rock is not classified",
             "zoom 19 tiles fetched on demand and cached; offline fallback is lower-resolution zoom 17",
             "not a survey-grade navigation hazard layer",

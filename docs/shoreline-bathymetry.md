@@ -164,7 +164,10 @@ For a selected 10 m detail box:
   bed depth map and pixel-level rock mask (WebGL heightfield), while current
   arrows and vertical profiles remain on the 10 m × 10 m × 8 simulation grid.
   Exposed rock is shown in orange and submerged/awash rock in magenta; dark
-  underwater kelp is rejected by the mineral-colour thresholds.
+  underwater kelp is rejected by the mineral-colour thresholds. Whitewater is
+  admitted as reef foam only when a local convolution-density kernel finds a
+  clustered foam patch next to rock/shallow-reef context, rejecting isolated
+  open-water sun glint.
 
 ## Open questions
 

@@ -124,12 +124,16 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   **exposed rock** (low-saturation bright mineral-coloured textured land within
   10 m of the chart waterline) from **submerged/awash rock** (bright,
   low-saturation mineral texture inside chart water), while rejecting dark
-  green/brown underwater kelp/seaweed. It removes isolated specks by
-  connected-component area and mostly white foam/boat-like components (≥45%
-  bright/low-saturation pixels). The detector returns a **pixel-level PNG
-  mask** (orange = exposed, magenta = submerged; shown at aerial zoom-19
-  resolution, ~0.22 m/px) and aggregates coverage per 10 m cell for the
-  simulation. Detected rock cells with >=25% coverage become dry obstacles;
+  green/brown underwater kelp/seaweed. A **convolutional context stage** then
+  uses circular neighbourhood kernels: clustered whitewater (2 m density
+  kernel) is accepted as reef foam only where an 8 m context kernel finds
+  nearby mineral rock/shallow reef; isolated open-water sun glint is rejected.
+  It removes isolated specks by connected-component area and mostly white
+  foam/boat-like components (≥45% bright/low-saturation pixels). The detector
+  returns a **pixel-level PNG mask** (orange = exposed, magenta =
+  submerged/reef foam; shown at aerial zoom-19 resolution, ~0.22 m/px) and
+  aggregates coverage per 10 m cell for the simulation. Detected rock cells
+  with >=25% coverage become dry obstacles;
   partial coverage raises the estimated local bed by
   `min(3 m, 25% depth × roughness)` and adds bottom drag. Rock rise is an
   estimate, not surveyed bathymetry;
