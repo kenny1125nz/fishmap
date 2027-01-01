@@ -2322,6 +2322,58 @@ function onAreaMouseUp(event) {
   finishAreaSelection(event.latlng);
 }
 
+function areaLatLngFromClient(clientX, clientY) {
+  const rect = state.map.getContainer().getBoundingClientRect();
+  return state.map.containerPointToLatLng(
+    L.point(clientX - rect.left, clientY - rect.top),
+  );
+}
+
+function onAreaTouchStart(event) {
+  if (!state.areaSelecting || !state.map) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const touch = event.touches[0];
+  if (!touch) return;
+  const latlng = areaLatLngFromClient(touch.clientX, touch.clientY);
+  state.areaDragStart = L.CRS.EPSG3857.project(latlng);
+  state.areaDragLastLatLng = latlng;
+  showAreaPreview(L.latLngBounds(latlng, latlng));
+}
+
+function onAreaTouchMove(event) {
+  if (!state.areaSelecting || !state.areaDragStart || !state.map) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const touch = event.touches[0] ?? event.changedTouches[0];
+  if (!touch) return;
+  const latlng = areaLatLngFromClient(touch.clientX, touch.clientY);
+  state.areaDragLastLatLng = latlng;
+  const start = L.CRS.EPSG3857.unproject(state.areaDragStart);
+  showAreaPreview(L.latLngBounds(start, latlng));
+}
+
+function onAreaTouchEnd(event) {
+  if (!state.areaSelecting || !state.areaDragStart || !state.map) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const touch = event.changedTouches[0];
+  const latlng = touch
+    ? areaLatLngFromClient(touch.clientX, touch.clientY)
+    : state.areaDragLastLatLng;
+  if (!latlng) return;
+  finishAreaSelection(latlng);
+}
+
+function onAreaTouchCancel(event) {
+  if (!state.areaSelecting) return;
+  event.preventDefault();
+  event.stopPropagation();
+  state.areaDragStart = null;
+  state.areaDragLastLatLng = null;
+  refreshAreaPreview();
+}
+
 function setAreaSelecting(active) {
   if (!state.map) return;
   if (active) {
@@ -3145,6 +3197,25 @@ function bindEvents() {
       finishAreaSelection(state.areaDragLastLatLng);
     }
   });
+  const mapContainer = $("map");
+  if (mapContainer) {
+    mapContainer.addEventListener("touchstart", onAreaTouchStart, {
+      passive: false,
+      capture: true,
+    });
+    mapContainer.addEventListener("touchmove", onAreaTouchMove, {
+      passive: false,
+      capture: true,
+    });
+    mapContainer.addEventListener("touchend", onAreaTouchEnd, {
+      passive: false,
+      capture: true,
+    });
+    mapContainer.addEventListener("touchcancel", onAreaTouchCancel, {
+      passive: false,
+      capture: true,
+    });
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopTimePlayback();
   });
