@@ -29,6 +29,9 @@ const state = {
   detailPoint: null,
   detailRunning: false,
   detailToken: 0,
+  illustrationRunning: false,
+  illustrationShown: false,
+  illustrationToken: 0,
   areaSelection: null,
   areaPreview: null,
   areaSelecting: false,
@@ -118,6 +121,34 @@ async function requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
   });
 }
 
+async function requestIllustration({
+  runId,
+  gx0,
+  gy0,
+  gx1,
+  gy1,
+  timeIndex,
+  cellI,
+  cellJ,
+  seed,
+}) {
+  const body = {
+    gx0,
+    gy0,
+    gx1,
+    gy1,
+    time_index: timeIndex,
+  };
+  if (cellI !== null && cellI !== undefined) body.cell_i = cellI;
+  if (cellJ !== null && cellJ !== undefined) body.cell_j = cellJ;
+  if (seed !== null && seed !== undefined) body.seed = seed;
+  return fetchJSON(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/illustration`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 function createDataSource() {
   // The static export flips this flag in its copy of index.html.
   return window.FISHMAP_DATA_MODE === "static" ? createStaticSource() : createApiSource();
@@ -152,6 +183,9 @@ function createApiSource() {
     },
     async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
       return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    },
+    async generateIllustration(params) {
+      return requestIllustration(params);
     },
   };
 }
@@ -346,6 +380,9 @@ function createStaticSource() {
     },
     async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
       return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    },
+    async generateIllustration(params) {
+      return requestIllustration(params);
     },
   };
 }
@@ -843,6 +880,7 @@ function removeDetailLayers() {
   if (structurePanel) structurePanel.hidden = true;
   const structureCaption = $("structure-caption");
   if (structureCaption) structureCaption.textContent = "";
+  resetIllustration();
 }
 
 function clearDetail(message = "", isError = false) {
@@ -1523,6 +1561,144 @@ function drawDenseStructure(result, glCanvas, overlayCanvas) {
   const caption = $("structure-caption");
   if (caption) caption.textContent = captionText;
   return true;
+}
+
+function compassDirection(u, v) {
+  if (Math.abs(u) < 1e-9 && Math.abs(v) < 1e-9) return "calm";
+  const angle = ((Math.atan2(u, v) * 180) / Math.PI + 360) % 360;
+  const names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  return names[Math.floor((angle + 22.5) / 45) % 8];
+}
+
+function illustrationOverlayText(result) {
+  const stats = result.stats || {};
+  const mask = result.mask || [];
+  const u = result.vectors?.u || [];
+  const v = result.vectors?.v || [];
+  let su = 0;
+  let sv = 0;
+  let count = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || u[i] === null || u[i] === undefined) continue;
+    if (v[i] === null || v[i] === undefined) continue;
+    su += Number(u[i]);
+    sv += Number(v[i]);
+    count += 1;
+  }
+  const meanU = count ? su / count : 0;
+  const meanV = count ? sv / count : 0;
+  const meanSpeed = Math.hypot(meanU, meanV);
+  const direction = compassDirection(meanU, meanV);
+  const depthMin = stats.depth_min_m;
+  const depthMax = stats.depth_max_m;
+  const depthText =
+    depthMin !== undefined && depthMin !== null && depthMax !== undefined
+      ? `~${Number(depthMin).toFixed(0)}–${Number(depthMax).toFixed(0)} m depth`
+      : "depth estimate";
+  const rockPct = stats.rock_cells
+    ? Math.round((100 * stats.rock_cells) / Math.max(stats.wet_cells || 1, 1))
+    : 0;
+  const surfaceSpeed =
+    stats.speed_surface_mean_cm_s === null ||
+    stats.speed_surface_mean_cm_s === undefined
+      ? null
+      : stats.speed_surface_mean_cm_s / 100;
+  const bottomSpeed =
+    stats.speed_bottom_mean_cm_s === null ||
+    stats.speed_bottom_mean_cm_s === undefined
+      ? null
+      : stats.speed_bottom_mean_cm_s / 100;
+  return (
+    `${formatTime(result.time)} · ${depthText} · rock cover ${rockPct}% · ` +
+    `mean current ${direction} ${formatCmS(meanSpeed)} · ` +
+    `surface ${formatCmS(surfaceSpeed)} / bed ${formatCmS(bottomSpeed)} · ` +
+    `fishing cues: look for rock edges, current seams, foam lines and sheltered lee pockets.`
+  );
+}
+
+function resetIllustration() {
+  state.illustrationToken += 1;
+  state.illustrationRunning = false;
+  state.illustrationShown = false;
+  const image = $("illustration-image");
+  if (image) image.removeAttribute("src");
+  const wrap = $("illustration-wrap");
+  if (wrap) wrap.hidden = true;
+  const overlay = $("illustration-overlay");
+  if (overlay) overlay.textContent = "";
+  const status = $("illustration-status");
+  if (status) {
+    status.textContent = "";
+    status.classList.remove("error");
+  }
+  const button = $("illustration-generate");
+  if (button) {
+    button.disabled = false;
+    button.textContent = "Generate illustrative reef scene";
+  }
+}
+
+async function generateIllustration(regenerate = false) {
+  const result = state.detail;
+  if (!result || !state.source || state.illustrationRunning) return;
+  const token = ++state.illustrationToken;
+  const button = $("illustration-generate");
+  const status = $("illustration-status");
+  state.illustrationRunning = true;
+  button.disabled = true;
+  button.textContent = "Generating illustrative reef scene…";
+  if (status) {
+    status.textContent = "Generating on local RTX GPU (SD-Turbo)…";
+    status.classList.remove("error");
+  }
+  try {
+    const data = await state.source.generateIllustration({
+      runId: state.run.run_id,
+      gx0: result.gx0,
+      gy0: result.gy0,
+      gx1: result.gx1,
+      gy1: result.gy1,
+      timeIndex: result.time_index,
+      cellI: state.detailPoint?.i ?? null,
+      cellJ: state.detailPoint?.j ?? null,
+      seed: regenerate ? Math.floor(Math.random() * 2_000_000_000) : null,
+    });
+    if (token !== state.illustrationToken) return;
+    state.illustrationRunning = false;
+    state.illustrationShown = true;
+    const image = $("illustration-image");
+    if (image) image.src = data.image_data_url;
+    const wrap = $("illustration-wrap");
+    if (wrap) {
+      wrap.hidden = false;
+      wrap.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    const overlay = $("illustration-overlay");
+    if (overlay) overlay.textContent = illustrationOverlayText(result);
+    if (status) {
+      const modelLabel =
+        data.model === "sdxl-turbo"
+          ? "SDXL-Turbo"
+          : data.model === "sd-turbo"
+            ? "SD-Turbo"
+            : "schematic fallback";
+      status.textContent =
+        `${modelLabel} · ${data.width}×${data.height} · illustrative only${data.cached ? " · cached" : ""}`;
+    }
+    button.disabled = false;
+    button.textContent = "Regenerate illustrative reef scene";
+  } catch (error) {
+    if (token !== state.illustrationToken) return;
+    state.illustrationRunning = false;
+    button.disabled = false;
+    button.textContent = state.illustrationShown
+      ? "Regenerate illustrative reef scene"
+      : "Generate illustrative reef scene";
+    if (status) {
+      status.textContent = `Illustration failed: ${error.message}`;
+      status.classList.add("error");
+    }
+  }
 }
 
 function drawDetailStructure() {
@@ -2556,6 +2732,9 @@ function bindEvents() {
   );
   $("detail-run").addEventListener("click", runDetail);
   $("detail-clear").addEventListener("click", () => clearDetail());
+  $("illustration-generate").addEventListener("click", () =>
+    generateIllustration(state.illustrationShown),
+  );
   window.addEventListener("mouseup", () => {
     if (state.areaSelecting && state.areaDragStart && state.areaDragLastLatLng) {
       finishAreaSelection(state.areaDragLastLatLng);

@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from fishmap.contracts import RunSummary
 from fishmap.query import InvalidQueryError, NotFoundError, QueryService
 from fishmap.query.detail import DetailService
+from fishmap.query.illustration import IllustrationService
 
 WEB_DIR = Path(__file__).resolve().parents[3] / "web"
 
@@ -41,6 +42,7 @@ app.add_middleware(
 )
 service = QueryService()
 detail_service = DetailService()
+illustration_service = IllustrationService()
 
 
 class DetailRequest(BaseModel):
@@ -49,6 +51,12 @@ class DetailRequest(BaseModel):
     gx1: int
     gy1: int
     time_index: int = 0
+
+
+class IllustrationRequest(DetailRequest):
+    cell_i: int | None = None
+    cell_j: int | None = None
+    seed: int | None = None
 
 
 def _raise_http(exc: Exception) -> None:
@@ -165,6 +173,31 @@ def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
             gx1=request.gx1,
             gy1=request.gy1,
             time_index=request.time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.post("/api/runs/{run_id}/illustration")
+def post_illustration(
+    run_id: str, request: IllustrationRequest
+) -> dict[str, Any]:
+    try:
+        detail = detail_service.run(
+            run_id,
+            gx0=request.gx0,
+            gy0=request.gy0,
+            gx1=request.gx1,
+            gy1=request.gy1,
+            time_index=request.time_index,
+        )
+        return illustration_service.generate(
+            run_id,
+            detail,
+            cell_i=request.cell_i,
+            cell_j=request.cell_j,
+            seed=request.seed,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)

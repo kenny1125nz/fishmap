@@ -923,6 +923,78 @@ h3 {
   background: rgba(56, 189, 248, 0.3);
 }
 
+.illustration-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.illustration-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.illustration-head h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.illustration-button {
+  width: 100%;
+  flex: none;
+}
+
+.illustration-wrap {
+  position: relative;
+  margin: 8px 0 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b1220;
+}
+
+.illustration-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  background: #0b1220;
+}
+
+.illustration-tag {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(4px);
+}
+
+.illustration-overlay {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 18px 8px 7px;
+  background: linear-gradient(
+    to top,
+    rgba(2, 6, 23, 0.88),
+    rgba(2, 6, 23, 0.55) 65%,
+    rgba(2, 6, 23, 0)
+  );
+  color: #f8fafc;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
 .leaflet-image-layer.detail-overlay {
   image-rendering: auto;
 }

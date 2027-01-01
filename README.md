@@ -150,6 +150,16 @@ renders the **per-aerial-pixel** POC bed-depth field and pixel-level rock mask
 as a dense WebGL heightfield (depth-coloured bed, raised magenta rock pixels),
 with the selected 10 m cell’s layer-by-layer current arrows drawn on top. Only
 the flow simulation remains 10 m × 10 m × 8 sigma layers.
+
+Below the dense view, an optional **Illustrative fishing scene** button uses a
+local **SDXL-Turbo** diffusion model (RTX 3060 / `diffusers`) to generate an
+illustrative reef/cutaway image conditioned on the detail-box summary. Real
+depth range, rock cover, current direction/speed (surface and bed) and fishing
+cues are overlaid deterministically; the image is explicitly labelled
+AI-generated/not to scale and is not fed back into the simulation. See
+`docs/illustration.md`; install the optional `ml` extra and cache the model
+locally (`data/cache/huggingface/`). Falls back to a deterministic schematic if
+torch/diffusers/model are unavailable.
 Clicking any small 10 m cell selects it for local point inspection
 (depth-avg speed, POC water depth, rock cover, cell state, bed confidence/
 source) plus a real vertical current-speed profile from the 8 sigma layers. The static Cloudflare Pages

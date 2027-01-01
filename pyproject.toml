@@ -24,7 +24,11 @@ dev = [
     "pytest>=8",
 ]
 ml = [
+    "accelerate>=0.30",
+    "diffusers>=0.30",
+    "safetensors>=0.4",
     "torch>=2.2",
+    "transformers>=4.40",
 ]
 
 [tool.setuptools.packages.find]
