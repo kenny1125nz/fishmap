@@ -53,6 +53,7 @@ const staticUrl = (path) =>
     : path;
 const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
+const FORECAST_TIMEZONE = "Pacific/Auckland";
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
 const SPECIES_EMOJI = { kahawai: "🐟", snapper: "🐠" };
@@ -2435,6 +2436,25 @@ function dateKey(iso) {
   return String(iso).slice(0, 10);
 }
 
+function localDateKey(date = new Date(), timeZone = FORECAST_TIMEZONE) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const values = Object.fromEntries(
+      parts
+        .filter((part) => part.type !== "literal")
+        .map((part) => [part.type, part.value]),
+    );
+    return `${values.year}-${values.month}-${values.day}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
 function dayLabel(key) {
   const date = new Date(`${key}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return key.slice(5);
@@ -2454,8 +2474,19 @@ function buildTimeSlider() {
   slider.min = "0";
   slider.max = String(totalMinutes);
   slider.step = "15";
-  // Prefer the 09:00 flood frame on the first day; otherwise start at this first frame.
-  const preferred = times.findIndex((iso) => /T09:00/.test(String(iso)));
+  // Prefer 09:00 on today's Pacific/Auckland local date; otherwise the first
+  // frame on today or the next available frame.
+  const todayKey = localDateKey();
+  let preferred = times.findIndex(
+    (iso) => dateKey(iso) === todayKey && /T09:00/.test(String(iso)),
+  );
+  if (preferred < 0) {
+    preferred = times.findIndex((iso) => dateKey(iso) === todayKey);
+  }
+  if (preferred < 0) {
+    const nowMs = Date.now();
+    preferred = times.findIndex((iso) => Date.parse(String(iso)) >= nowMs);
+  }
   const defaultIndex = preferred >= 0 ? preferred : 0;
   state.timeIndex = defaultIndex;
 

@@ -44,11 +44,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   cosine-interpolated, anomaly relative to mean sea level; Z0 = 1.1559 m).
 - **Choke:** the real coastline and bathymetry resolve the ~2.4 km harbour
   entrance; tidal flow accelerates there and reverses between flood and ebb.
-- **Outputs:** 673 times across a week (2027-01-01 00:00 to 2027-01-08 00:00
-  NZDT) at 15-minute steps throughout, so current slack water stays aligned
-  with modelled high/low tide. The model runs from 2026-12-30 00:00 (48 h
-  spin-up) to 2027-01-08 00:00: 194,400 steps at dt = 4 s. Stats/diagnostics are
-  stored in the run JSON.
+- **Outputs:** 673 times across a week at 15-minute steps throughout, anchored
+  to today's local date in `Pacific/Auckland` (7 days from local midnight) so
+  current slack water stays aligned with modelled high/low tide. The model
+  starts 48 h earlier for spin-up and runs 194,400 steps at dt = 4 s.
+  Stats/diagnostics are stored in the run JSON.
 - **Stored run:** `data/processed/hydro/wellington-tide-001.{npz,json}` and
   `wellington-tide-001-max-speed.png`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,
@@ -63,8 +63,10 @@ Config: `configs/runs/wellington-tide.yaml`.
   drawn as a wave behind the slider and the short `HH:MM` time below the
   play/pause button. On mobile, the timeline displays a 48-hour tide window
   with a compact date ruler, and dragging slides that window across the full
-  week. Tick marks use 15-minute steps throughout. Day labels are clickable,
-  and the play/pause button advances every 0.5 s for the long timeline. Current speed
+  week. Forecast times use New Zealand local time (`Pacific/Auckland`) and the
+  initial frame defaults to 09:00 on the current local day. Tick marks use
+  15-minute steps throughout. Day labels are clickable, and the play/pause
+  button advances every 0.5 s for the long timeline. Current speed
   uses a smooth square-root colour scale from 0 to 0.50 m/s (labelled
   `√ scale`), so weak basin currents and strong choke currents share one
   continuous gradient without clipping. The viewer displays current speeds in

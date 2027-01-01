@@ -8,9 +8,10 @@ Drivers:
   * coastline/wet mask from the refined water mask.
 
 Outputs a depth-averaged (barotropic) tide run with 2D surface elevation and
-east/north currents at the configured output times (by default 15-minute steps
-across the full week). It does not include wind, waves, stratification, or
-vertical shear yet. Not for navigation.
+east/north currents at the configured output times (by default anchored to
+today's Pacific/Auckland local date, with 15-minute steps across the full week).
+It does not include wind, waves, stratification, or vertical shear yet. Not for
+navigation.
 """
 
 from __future__ import annotations
@@ -19,9 +20,10 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
@@ -83,6 +85,37 @@ def color_ramp(values: np.ndarray, vmin: float, vmax: float) -> np.ndarray:
     for channel in range(3):
         rgb[..., channel] = np.interp(t, positions, stops[:, channel])
     return rgb.astype(np.uint8)
+
+
+def resolve_simulation_window(config: dict) -> tuple[datetime, datetime, list[datetime]]:
+    sim_cfg = config["simulation"]
+    if sim_cfg.get("anchor") == "local_today":
+        timezone = ZoneInfo(
+            sim_cfg.get("timezone")
+            or config.get("tide", {}).get("timezone", "Pacific/Auckland")
+        )
+        forecast_start = datetime.combine(
+            datetime.now(timezone).date(), dt_time.min, tzinfo=timezone
+        )
+        forecast_days = int(sim_cfg.get("forecast_days", 7))
+        end = forecast_start + timedelta(days=forecast_days)
+        spinup_hours = float(sim_cfg.get("spinup_hours", 48))
+        start = forecast_start - timedelta(hours=spinup_hours)
+        interval_minutes = float(sim_cfg.get("output_interval_minutes", 15))
+        output_cfg = {
+            "output_groups": [
+                {
+                    "start": forecast_start.isoformat(),
+                    "end": end.isoformat(),
+                    "interval_minutes": interval_minutes,
+                }
+            ]
+        }
+    else:
+        start = datetime.fromisoformat(sim_cfg["start"])
+        end = datetime.fromisoformat(sim_cfg["end"])
+        output_cfg = sim_cfg
+    return start, end, resolve_output_times(output_cfg)
 
 
 def resolve_output_times(sim_cfg: dict) -> list[datetime]:
@@ -147,9 +180,7 @@ def main() -> None:
     )
 
     sim_cfg = config["simulation"]
-    start = datetime.fromisoformat(sim_cfg["start"])
-    end = datetime.fromisoformat(sim_cfg["end"])
-    output_times = resolve_output_times(sim_cfg)
+    start, end, output_times = resolve_simulation_window(config)
     params = TideModelParameters(
         dx=grid.dx,
         dy=grid.dy,
@@ -164,7 +195,7 @@ def main() -> None:
     )
 
     print(
-        f"Running tide model {config['run_id']}: {sim_cfg['start']} -> {sim_cfg['end']} | "
+        f"Running tide model {config['run_id']}: {start.isoformat()} -> {end.isoformat()} | "
         f"{int(round((end - start).total_seconds() / params.dt_seconds))} steps | "
         f"wet cells {int(wet.sum())}",
         flush=True,
@@ -224,11 +255,19 @@ def main() -> None:
 
     metadata = {
         "run_id": config["run_id"],
-        "generated_at": datetime.now().astimezone().isoformat(),
+        "generated_at": datetime.now(
+            ZoneInfo(tide_config.get("timezone", "Pacific/Auckland"))
+        ).isoformat(),
         "scenario": {
             "mode": "forecast",
             "run_time": start.isoformat(),
             "source": "LINZ Wellington tide predictions + 2D depth-averaged barotropic tide model (no wind)",
+        },
+        "anchor": {
+            "mode": sim_cfg.get("anchor", "explicit"),
+            "timezone": tide_config.get("timezone", "Pacific/Auckland"),
+            "output_start": output_times[0].isoformat(),
+            "output_end": output_times[-1].isoformat(),
         },
         "model": {
             "type": "depth-averaged shallow water (barotropic)",
