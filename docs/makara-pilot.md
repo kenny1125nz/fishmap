@@ -24,28 +24,28 @@ radiation-stress / rip-current physics is still the next step.
   models include ECMWF/NOAA WW3). No API key is required for the public
   endpoint; check Open-Meteo terms before heavier/commercial use.
 - Model pilot (`scripts/run_makara_model.py`, run id `makara-wave-001`):
-  - the fixed `makara-wave-001` dataset is retained. It was previously rebuilt
-    from the now-removed Wellington Coast regional pilot via `--parent-run
-    wellington-coast-001`, projected onto the 100 m Makara grid with
-    coastline-aware divergence-free correction (`hydro/projection.py`);
+  - the fixed `makara-wave-001` dataset is retained as legacy/reference data.
+    It was previously rebuilt from the now-removed Wellington Coast regional
+    pilot via `--parent-run wellington-coast-001`, projected onto the 100 m
+    Makara grid with coastline-aware divergence-free correction
+    (`hydro/projection.py`);
   - Makara-local wave/wind arrays are stored as auxiliary forecast context;
-  - limitation: this is a 2D reformulation, not calibrated 100 m
+  - it is not a runtime parent or auto-selected display run anymore. Makara's
+    on-demand grids use the generic coast regime and deterministic dynamic
+    parent chain just like every other coastline: 100 m ← 500 m ← 2 km ← 7 km
+    ← 12.5 km ← NZ macro, with the independent generic wind/wave layer applied
+    once on top;
+  - limitation: this remains a 2D reformulation, not calibrated 100 m
     hydrodynamics; local reef-scale dynamics remain in the user-selected 3D
-    detail model;
-  - future Makara re-generation parent handling (macro vs unified dynamic 2D
-    chain) will be decided separately; the removed Wellington Coast pilot is
-    no longer available as a parent.
+    detail model.
 - Viewer: there is no area-selector button anymore. Below zoom 7 the NZ macro
-  run is active; from zoom 7 to 17.5 the active dataset is the on-demand 2D
-  grid for the current view. At zoom 14+ all coasts use the same on-demand
-  100 m local grid (96 × 96, local tide curve, cached frames) as the Makara
-  pilot mechanism. The fixed Makara/Harbour runs are only auto-selected at
-  maximum zoom (>=17.5) inside their bounds to provide the parent run for the
-  user-selected full 10 m 3D detail. Dynamic 2D grids no longer switch to a
-  fixed local run as parent; they use the macro background directly (a unified
-  dynamic parent chain will be designed later). Static export writes
-  `/data/runs.json`, the harbour run under `/data`, and the Makara/Macro runs
-  under `/data/runs/<run_id>/`.
+  run is active; from zoom 7 through 17+ the active dataset is the on-demand
+  2D grid for the current view. At zoom 14+ all coasts use the same on-demand
+  100 m local grid (96 × 96, local tide curve, cached frames). Fixed
+  Makara/Harbour runs are not auto-selected by zoom or overlap; the viewer
+  stays on the dynamic hierarchy. Static export writes `/data/runs.json`, the
+  harbour run under `/data`, and the Makara/Macro runs under
+  `/data/runs/<run_id>/`.
 
 ## Not yet implemented
 

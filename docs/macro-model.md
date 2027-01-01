@@ -28,32 +28,46 @@ surrounding-ocean background first.
   draw the single-site tide-height wave. At NZ macro and Wellington Coast
   regional scale the timeline uses a neutral track/marker because one tide
   curve is not representative across a large region.
-- Unified zoom/pan simulation: **every zoom level from 4 to 17.5** resolves an
+- Unified zoom/pan simulation: **every zoom level from 4 to 17+** resolves an
   on-demand 2D simulation grid centred on the current view (96 × 96 cells;
   the viewport is partitioned into this grid and simulated/cached per frame).
-  The NZ macro layer is only the parent dataset for the coarsest levels, not a
-  bypass layer. At zoom 14+ every coast uses the same on-demand local 100 m
-  grid (LINZ topo/hires coastline mask, local tide curve, cached frames); the
-  configured Makara/Harbour/Coast fixed runs are **not** auto-selected as the
-  default display there. At maximum zoom (>=17.5) inside a configured fixed
-  local site the viewer switches to its finest fixed run so the original full
-  10 m 3D detail path (rock detection, dense shoreline bed, illustration)
-  remains available; outside configured sites the dynamic local grid
-  continues. 3D detail is never auto-run; the user selects a box with 🔍 from
-  zoom 10+. From zoom 10–17.5 and on dynamic runs the detail uses **elastic
-  slicing**: the selected box (≤5 km) is discretised to at most 10 × 10 local
-  3D cells with adaptive cell size so compute/response time stays bounded,
-  driven by the active 2D parent grid and its high-resolution coastline mask.
-- Coastline-adaptive models: each grid is classified from its water fraction
-  and open-boundary fraction into `open_ocean` (mostly water with wide open
-  boundaries), `sheltered_harbour` (enclosed bay/harbour) or `open_coast`.
-  `open_coast` uses the full parent-flow coastline projection with headland
-  acceleration cap and shallow taper; `open_ocean` uses a shelf projection with
-  a lower acceleration cap; `sheltered_harbour` damps open-ocean parent flow
-  with distance-from-entrance sheltering, adds tide-driven filling/emptying
-  from the local sea-level rate along the distance-from-open-water gradient,
-  and uses a higher effective depth floor / gentler taper. The active model
-  label is returned with each slice and shown in the viewer status line.
+  The NZ macro layer is only the base background, not a bypass layer. At
+  zoom 14+ every coast uses the same on-demand local 100 m grid (LINZ
+  topo/aerial coastline mask, local tide curve, cached frames). Fixed local
+  runs (`makara-wave-001`, `wellington-tide-001`) remain as legacy/reference
+  static datasets for direct API/legacy detail use, but the viewer never
+  switches to them by overlap or zoom: all display levels use the dynamic
+  2D hierarchy. 3D detail is never auto-run; the user selects a box with 🔍
+  from zoom 10+. On dynamic runs detail uses **elastic slicing**: the selected
+  box (≤5 km) is discretised to at most 10 × 10 local 3D cells with adaptive
+  cell size so compute/response time stays bounded, driven by the active 2D
+  parent grid and its high-resolution coastline mask.
+- **Three generic coastline regimes (no per-site hydro model):** each local
+  grid is classified from water fraction, open-boundary fraction, connected
+  water components and enclosure into:
+  - `open_ocean` — mostly open water: inherits the parent current/eta field
+    directly (or applies only a weak shelf projection if a little land enters);
+  - `open_coast` — the generic **Makara-style** regime: depth-weighted
+    divergence-free coastline projection, zero normal flow at land faces,
+    headland acceleration cap and 1–5 m shallow taper;
+  - `sheltered_harbour` — damps direct ocean inflow by distance from open
+    water, then solves a **volume-conserving tidal exchange** with target
+    continuity divergence from the parent sea-level rate; open-boundary cells
+    exchange water with the parent, land faces remain no-normal. It uses a
+    higher effective depth floor and gentler shallow taper.
+  Local/coastal grids (dx ≤ 500 m) take this classification from a fixed
+  24 km terrain-context window centred on the view, so the same harbour or
+  coastal headland keeps its regime across zoom levels instead of switching
+  as the viewport box grows or shrinks. The active regime and label are
+  returned with each slice and shown in the viewer status line.
+- **Independent generic wind/wave forcing layer:** separate from the three
+  hydrodynamic regimes, the dynamic grid samples the NZ macro wave field and
+  a cached generic Open-Meteo point wind forecast at the grid centre, then
+  adds a 1.5% wind drift and shallow-attenuated deep-water Stokes drift.
+  Frames store the pre-drift base current separately; child grids sample the
+  parent base field, so surface drift is applied once at each local grid and
+  never double-counted down the nested parent chain. The layer reports wind,
+  wave and drift metadata with each slice.
 
 ## On-demand nested 2D grids (zoom 7+)
 
@@ -76,7 +90,7 @@ frame on disk:
 | 7 | 100 m | 96×96 | 14–15 |
 | 11 | 50 m | 96×96 | 15–16 |
 | 12 | 25 m | 96×96 | 16–17 |
-| 13 | 10 m | 96×96 | 17+ (outside fixed 3D detail runs) |
+| 13 | 10 m | 96×96 | 17+ |
 
 - Coarse overview grids cover the NZ macro domain directly (60×90 / 80×120 /
   120×180 cells at 20/15/10 km); finer grids are 96 × 96 cells snapped to their
@@ -84,11 +98,14 @@ frame on disk:
   domain so NZTM/longitude bounds stay valid. Small pans within the inner half
   of the active grid keep the same cached grid; crossing a zoom level or
   panning near an edge resolves a new one.
-- Forcing is one-way from the parent: dynamic 2D grids sample the NZ macro
-  snapshot at the target time. Fixed local runs (Makara Beach, Wellington Harbour) are not used
-  as runtime parents for dynamic grids — switching by overlap previously
-  caused direction/speed jumps between adjacent zoom levels; a unified
-  dynamic parent chain can be introduced later.
+- **Deterministic dynamic parent chain:** overview levels (20/15/10/12.5 km)
+  take forcing from the NZ macro field; every finer level samples its
+  configured coarser dynamic parent grid at the same target time
+  (7 km ← 12.5 km; 4 km ← 12.5 km; 2 km ← 7 km; 1 km ← 4 km; 500 m ← 2 km;
+  250 m ← 1 km; 100 m ← 500 m; 50 m ← 250 m; 25 m ← 100 m; 10 m ← 50 m).
+  Parent frames are computed/cached recursively on demand. Fixed local runs
+  are never runtime parents; this replaces the old overlap-based fixed-parent
+  switching that caused direction/speed jumps between zoom levels.
 - Local-scale dynamic grids (dx ≤ 250 m, zoom 13+) get a local tide-height
   curve by sampling the macro sea-level series at the grid centre (plus
   Wellington datum), and use the same on-demand caching/mask mechanism as the
@@ -117,15 +134,15 @@ frame on disk:
   Wellington coastal points at zoom 13–17 (250 m → 10 m grids). Current run:
   60/60 samples use `linz_aerial_classified_z*` masks, all local detail grids
   are mixed coast (water+land), no failures.
-- Each grid then runs a **coast-aware, depth-weighted divergence-free
-  projection** (`hydro/projection.py`): parent velocity is sampled at child
-  faces, a sparse elliptic potential correction is solved so depth-integrated
-  transport is divergence-free with zero normal flow on coastline faces, and
-  the projected direction is kept while overall energy is restored toward the
-  sampled parent speed (accelerations capped at 1.6× local parent speed). This
-  bends flow around headlands and along bays rather than letting a uniform
-  offshore vector point straight through the coast. A 5 m effective depth
-  floor and 1–5 m shallow taper suppress unresolved surf-zone artifacts.
+- Each grid then runs the regime selected by `hydro/regimes.py` using the
+  projection solver in `hydro/projection.py`: parent velocity is sampled at
+  child faces, a sparse elliptic potential correction is solved with zero
+  normal flow on coastline faces, and the projected direction is kept with
+  energy restored toward the sampled parent speed (headland acceleration
+  capped at 1.6× local parent speed). The harbour regime adds a continuity
+  source (`div(q) = -dη/dt`) while retaining no-normal land faces so tidal
+  filling/emptying is volume-conserving. The independent wind/wave layer is
+  applied afterwards and stored separately from the parent base velocity.
 - Land/water masking uses the finest **high-resolution LINZ hires mask**
   covering each child cell footprint (majority water >= 50%), compositing the
   Makara 100 m / Harbour 160 m hires rasters. Outside those
@@ -140,8 +157,9 @@ frame on disk:
   viewer uses to clip the field overlay exactly to the shoreline.
 - `wellington-coast-001` (former 500 m regional pilot) has been removed from
   configs, runs, static export and runtime parent selection. The fixed
-  `makara-wave-001` dataset is retained; its future re-generation parent
-  handling is deferred.
+  `makara-wave-001` dataset is retained as reference/legacy data; Makara's
+  dynamic 2D grids now use the generic coast regime and deterministic dynamic
+  parent chain like every other coast.
 - Times are 169 hourly frames (7 local days, `Pacific/Auckland`) matching the
   other forecast runs; each frame is solved on demand and cached under
   `data/cache/nest2d/` keyed by grid and target time. Switching time or
@@ -150,9 +168,11 @@ frame on disk:
   with `dynamic: true` and `nest` metadata; `GET /api/nests/{run_id}/slice`,
   `/point`, and `/profile` serve the same query contract as static runs.
 - 3D detail stays explicit and is available from zoom 10+ with 🔍: elastic
-  local slices on dynamic/most static runs (adaptive ≤10×10 cells), and full
-  fixed 10 m detail at maximum zoom inside configured sites. The viewer does
-  not prefetch 3D detail.
+  local slices on dynamic/most static runs (adaptive ≤10×10 cells) below
+  maximum zoom. At maximum zoom the full 10 m detail path (rock detection,
+  dense shoreline bed POC and illustration) is served directly from the active
+  dynamic grid frame as well as legacy static runs. The viewer does not
+  prefetch 3D detail.
 
 ## Level 1 — Cook Strait / Wellington regional nest (next)
 
@@ -167,19 +187,19 @@ NIWA/NZROMS/BRAN/Cook Strait observations). It should add:
 ## Level 2 — Coast / local nests
 
 Makara Beach, Wellington south coast, harbour entrance, east coast:
-50–500 m grids forced by a future Level 1 regional field. The fixed
-`makara-wave-001` local dataset is retained; dynamic local grids currently
-sample the NZ macro background directly (Makara parent handling will be
-specified separately). The former `wellington-coast-001` 500 m regional pilot
-was removed.
+50–500 m on-demand grids forced by the deterministic dynamic parent chain and
+generic ocean/coast/harbour regimes. The fixed `makara-wave-001` local dataset
+is retained as legacy/reference data only; the former `wellington-coast-001`
+500 m regional pilot was removed.
 
 ## Level 3 — user-selected 3D detail
 
 On-demand local 3D sigma-layer detail + 3D structure view, using the active
 Level 2/2D grid as parent forcing. At zoom 10+ the 🔍 tool allows an adaptive
-elastic local slice (≤10 × 10 cells, ≤5 km box) on any static or dynamic run;
-at maximum zoom inside configured fixed sites the original full 10 m path adds
-LINZ aerial rock/foam detection, dense shoreline bed POC and illustration.
+elastic local slice (≤10 × 10 cells, ≤5 km box) on any static or dynamic run.
+At maximum zoom the full fixed 10 m path (rock detection, dense shoreline bed
+POC and illustration) is driven directly by the active dynamic 2D frame (or a
+legacy static site run where selected via API).
 
 ## Practical notes
 

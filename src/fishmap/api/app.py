@@ -43,8 +43,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 service = QueryService()
-detail_service = DetailService()
 nest2d_service = Nest2DService()
+detail_service = DetailService(nest_service=nest2d_service)
 elastic_detail_service = ElasticDetailService(nest2d_service)
 illustration_service = IllustrationService()
 

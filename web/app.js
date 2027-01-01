@@ -757,11 +757,11 @@ function updateSelectedMarker() {
   state.selectedMarker.setOpacity(1);
 }
 
-const RUN_MIN_ZOOM = {
-  "wellington-coast-pilot": STATIC_LOCAL_MIN_ZOOM,
-  "wellington-harbour-demo": STATIC_LOCAL_MIN_ZOOM,
-  "makara-beach": STATIC_LOCAL_MIN_ZOOM,
-};
+// Fixed site runs remain in the API for reference/legacy detail tooling, but
+// the viewer never switches to a fixed site run by overlap: every zoom level
+// uses the dynamic 2D hierarchy with generic ocean/coast/harbour regimes and
+// the deterministic dynamic parent chain.
+const RUN_MIN_ZOOM = {};
 
 function macroRunForView() {
   return (
@@ -954,7 +954,7 @@ function detailSelectionAllowed() {
 }
 
 function detailElasticActive() {
-  return !(isMaxZoom() && !isDynamicNestRun(state.run));
+  return !isMaxZoom();
 }
 
 function detailGridMetrics() {
@@ -2276,7 +2276,7 @@ function showDetail(result, key) {
     const status = $("illustration-status");
     if (status) {
       status.textContent =
-        "Illustrative scene is disabled for elastic slices; use fixed 10 m detail on configured sites.";
+        "Illustrative scene is disabled for elastic slices; zoom to maximum and select a detail box for full 10 m detail.";
       status.classList.remove("error");
     }
   }

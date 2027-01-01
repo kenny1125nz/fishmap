@@ -60,15 +60,34 @@ def project_parent_flow(
     taper_full_m: float = 5.0,
     pad_cells: int = 8,
     max_speed_factor: float = 1.6,
+    divergence_target: np.ndarray | None = None,
+    restore_energy: bool = True,
 ) -> ProjectionResult:
+    """Project parent flow to child geometry.
+
+    ``divergence_target`` is an optional target divergence (1/s) for
+    non-divergence-free regimes such as harbour tidal filling. In that case a
+    positive value means divergence/outflow and a negative value means
+    convergence/inflow; the continuity equation is ``div(q) = target``.
+    """
     wet_orig = np.asarray(wet, dtype=bool)
     depth_orig = np.where(
         wet_orig, np.maximum(np.asarray(depth, dtype=np.float64), 0.0), 0.0
     )
+    source_orig: np.ndarray | None = None
+    if divergence_target is not None:
+        source_orig = np.asarray(divergence_target, dtype=np.float64)
+        if source_orig.shape != wet_orig.shape:
+            raise ValueError("divergence_target must match wet mask shape")
     pad = max(0, int(pad_cells))
     if pad > 0:
         wet = np.pad(wet_orig, pad, mode="edge")
         depth = np.pad(depth_orig, pad, mode="edge")
+        source = (
+            np.pad(source_orig, pad, mode="edge")
+            if source_orig is not None
+            else None
+        )
         solve_grid = grid.model_copy(
             update={
                 "x0": grid.x0 - pad * grid.dx,
@@ -80,6 +99,7 @@ def project_parent_flow(
     else:
         wet = wet_orig
         depth = depth_orig
+        source = source_orig
         solve_grid = grid
     ny, nx = wet.shape
     dx, dy = float(solve_grid.dx), float(solve_grid.dy)
@@ -202,6 +222,11 @@ def project_parent_flow(
         if diag <= 0.0:
             diag = 1.0  # isolated wet cell: no flow
             b = 0.0
+        if source is not None:
+            # The sparse operators are written per unit face flux (without the
+            # face length); multiplying by the square cell size converts the
+            # divergence source (1/s) to the same units as the flux RHS.
+            b += float(np.sqrt(dx * dy)) * source[j, i]
         add(idx, idx, diag + 1e-10)
         rhs[idx] = b
 
@@ -254,24 +279,31 @@ def project_parent_flow(
         taper_orig = taper
         wet_check = wet
     raw_speed = np.hypot(u_cell_orig, v_cell_orig)
-    target_speed = parent_speed_orig * taper_orig
-    raw_sum = float(raw_speed[wet_check].sum())
-    target_sum = float(target_speed[wet_check].sum())
     energy_scale = 1.0
-    if raw_sum > 1e-12 and target_sum > 0.0:
-        energy_scale = float(np.clip(target_sum / raw_sum, 0.25, 8.0))
-    local_scale = np.full_like(raw_speed, energy_scale)
-    # Cap projected acceleration around headlands to a plausible multiple of
-    # the local parent speed.
-    max_factor = float(max_speed_factor)
-    cap_scale = np.where(
-        raw_speed > 1e-12,
-        max_factor * parent_speed_orig / np.maximum(raw_speed, 1e-12),
-        energy_scale,
-    )
-    local_scale = np.minimum(local_scale, cap_scale)
-    u_cell = u_cell_orig * local_scale
-    v_cell = v_cell_orig * local_scale
+    if restore_energy:
+        target_speed = parent_speed_orig * taper_orig
+        raw_sum = float(raw_speed[wet_check].sum())
+        target_sum = float(target_speed[wet_check].sum())
+        if raw_sum > 1e-12 and target_sum > 0.0:
+            energy_scale = float(np.clip(target_sum / raw_sum, 0.25, 8.0))
+        local_scale = np.full_like(raw_speed, energy_scale)
+        # Cap projected acceleration around headlands to a plausible multiple of
+        # the local parent speed.
+        max_factor = float(max_speed_factor)
+        cap_scale = np.where(
+            raw_speed > 1e-12,
+            max_factor * parent_speed_orig / np.maximum(raw_speed, 1e-12),
+            energy_scale,
+        )
+        local_scale = np.minimum(local_scale, cap_scale)
+        u_cell = u_cell_orig * local_scale
+        v_cell = v_cell_orig * local_scale
+    else:
+        # Regimes with their own continuity source (harbour tidal exchange)
+        # keep the projected velocity instead of rescaling it to the parent
+        # speed budget; still apply the local shallow-water taper.
+        u_cell = u_cell_orig * taper_orig
+        v_cell = v_cell_orig * taper_orig
     if pad > 0:
         eta_cell = eta_cell[pad : pad + wet_orig.shape[0], pad : pad + wet_orig.shape[1]]
         wet_out = wet_orig

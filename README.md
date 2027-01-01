@@ -61,41 +61,47 @@ Config: `configs/runs/wellington-tide.yaml`.
   map zoom now goes down to 4 so the whole macro region fits on screen. The
   viewer has no area-selector button: zoom/pan automatically switches from
   the NZ macro layer to on-demand 2D simulation grids at **every zoom level**
-  from 4 to 17.5 (20 km → 10 m cells; coarse overview levels cover the NZ
+  from 4 to 17+ (20 km → 10 m cells; coarse overview levels cover the NZ
   domain with 60×90 / 80×120 / 120×180 grids, finer levels use 96 × 96
   view-centred grids clamped to the NZ domain; the current view is
-  partitioned into the active grid and simulated/cached per grid/time,
-  macro-forced; fixed local runs are no longer runtime parents; each non-overview
-  grid is solved on a domain expanded by up to 24 cells per side and cropped to
-  the 96×96 visible grid so nearby structures outside the view influence the
-  flow). At zoom 14+ every
-  coast gets the same Makara-style on-demand local grid (100 → 50 → 25 → 10 m
-  at successive zoom levels) including a local tide-height curve and
-  **aerial-derived local coastline masks** (validated around Wellington with
-  `scripts/validate_wellington_coast_aerial_masks.py`: 12 coastal points ×
-  zoom 13–17, 60/60 aerial masks); configured fixed runs (Harbour 160 m,
-  Makara Beach 100 m) are only auto-selected at maximum zoom inside their
-  sites so the user-selected full 10 m 3D detail parent is available. Each grid is
-  classified by coastline geometry into open ocean, sheltered harbour/inlet or
-  open coast, and uses the corresponding projection/tide-filling model instead
-  of a single generic field. 3D detail is never auto-run; the user selects it
-  explicitly with 🔍 from zoom 10+: elastic local slices adapt cell size to
-  the chosen box (≤5 km, max 10 × 10 cells) on any dynamic/static run, while
-  full fixed 10 m detail + rock detection + illustration remains at maximum
-  zoom inside configured sites.
+  partitioned into the active grid and simulated/cached per grid/time).
+  Each grid draws forcing from a **deterministic dynamic parent chain**
+  (overview ← macro; 7 km ← 12.5 km; 4 km ← 12.5 km; 2 km ← 7 km; 1 km ← 4 km;
+  500 m ← 2 km; 250 m ← 1 km; 100 m ← 500 m; 50 m ← 250 m; 25 m ← 100 m;
+  10 m ← 50 m), never from fixed site runs or overlap switching. Each
+  non-overview grid is solved on a domain expanded by up to 24 cells per side
+  and cropped to the 96×96 visible grid so nearby structures outside the view
+  influence the flow. At zoom 14+ every coast gets the same on-demand local
+  grid (100 → 50 → 25 → 10 m at successive zoom levels) including a local
+  tide-height curve and **aerial-derived local coastline masks** (validated
+  around Wellington with `scripts/validate_wellington_coast_aerial_masks.py`:
+  12 coastal points × zoom 13–17, 60/60 aerial masks). Fixed Harbour/Makara
+  runs remain legacy/reference datasets and are not auto-selected by the
+  viewer. Each grid is classified by geometry into open ocean, open coast or
+  sheltered harbour (local dx ≤ 500 m grids use a fixed 24 km terrain-context
+  window so the regime stays stable across zoom) and uses its generic regime (ocean inheritance,
+  Makara-style coastline projection, or volume-conserving harbour tidal
+  exchange). An **independent generic wind/wave forcing layer** (macro wave
+  field + cached Open-Meteo point wind) adds wind drift and shallow-attenuated
+  Stokes drift on top without double-counting along the parent chain. 3D
+  detail is never auto-run; the user selects it explicitly with 🔍 from zoom
+  10+: elastic local slices adapt cell size to the chosen box (≤5 km, max
+  10 × 10 cells) on any dynamic/static run below maximum zoom; at maximum
+  zoom the full fixed 10 m detail path (rock/aerial detection, dense shoreline
+  bed POC and illustration) runs directly on the active dynamic grid.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.
-- **Makara Beach pilot:** `makara-wave-001` (5 km × 5 km, 100 m) is exported
-  alongside the harbour/macro runs. The former `wellington-coast-001` 500 m
-  regional pilot was removed (inaccurate from the start; using it as a runtime
-  parent also caused discontinuities between zoom levels). Dynamic 2D grids
-  are now macro-forced with no overlap-based fixed-parent switching. The
-  fixed `makara-wave-001` data is retained; its future re-generation parent
-  handling is deferred. It is an explicit pilot without SWAN
-  breaking/refraction/radiation-stress/rip-current physics yet and uses coarse
-  GEBCO bathymetry. Build/run steps and limitations are documented in
-  `docs/makara-pilot.md`.
+- **Makara Beach pilot:** `makara-wave-001` (5 km × 5 km, 100 m) is retained
+  as a legacy/reference dataset alongside the harbour/macro runs and is no
+  longer a runtime parent or auto-selected display run. The former
+  `wellington-coast-001` 500 m regional pilot was removed (inaccurate from the
+  start; using it as a runtime parent also caused discontinuities between zoom
+  levels). Makara's on-demand views now use the same generic coast regime and
+  deterministic dynamic parent chain as every other coast. It remains an
+  explicit pilot without SWAN breaking/refraction/radiation-stress/rip-current
+  physics yet and uses coarse GEBCO bathymetry. Build/run steps and
+  limitations are documented in `docs/makara-pilot.md`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,
   waves, rainfall or Coriolis, fixed wet/dry mask, 160 m grid, bathymetry is
   interpolated, tide curve from high/low tables, not calibrated against

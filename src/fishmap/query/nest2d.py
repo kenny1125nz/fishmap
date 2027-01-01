@@ -38,7 +38,13 @@ from fishmap.contracts import (
 from fishmap.contracts.grid import nztm2000_to_wgs84, wgs84_to_nztm2000
 from fishmap.features import derive_features
 from fishmap.fish.demo import demo_presence
-from fishmap.hydro.projection import project_parent_flow
+from fishmap.hydro.regimes import (
+    MODEL_LABELS,
+    RegimeClassification,
+    classify_regime,
+    solve_regime_flow,
+)
+from fishmap.hydro.windwave import WindWaveForcing
 from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.providers.aerial_mask import rasterize_grid_aerial_mask
@@ -46,7 +52,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 19
+NEST2D_VERSION = 21
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
 SIM_BUFFER_CELLS = 24
@@ -71,18 +77,24 @@ NEST_LEVELS: tuple[dict[str, float], ...] = (
     {"level": 12, "dx": 25.0, "zoom_min": 16.0, "zoom_max": 17.0},
     {"level": 13, "dx": 10.0, "zoom_min": 17.0, "zoom_max": 99.0},
 )
+# Deterministic forcing hierarchy: every finer grid samples a coarser dynamic
+# grid from this table, never a fixed site run. Overview sizes (>=10 km) take
+# their forcing directly from the NZ macro field.
 _PARENT_DX = {
     20000.0: 50000.0,
-    10.0: 25.0,
-    25.0: 50.0,
-    50.0: 100.0,
-    100.0: 250.0,
-    250.0: 500.0,
-    500.0: 1000.0,
-    1000.0: 2000.0,
-    2000.0: 5000.0,
-    5000.0: 10000.0,
+    15000.0: 50000.0,
     10000.0: 50000.0,
+    12500.0: 50000.0,
+    7000.0: 12500.0,
+    4000.0: 12500.0,
+    2000.0: 7000.0,
+    1000.0: 4000.0,
+    500.0: 2000.0,
+    250.0: 1000.0,
+    100.0: 500.0,
+    50.0: 250.0,
+    25.0: 100.0,
+    10.0: 50.0,
 }
 _RUN_ID_RE = re.compile(
     r"^nest2d-v(?P<version>\d+)-l(?P<level>\d+)-dx(?P<dx>\d+)-"
@@ -105,6 +117,11 @@ class NestFrame:
     wet: np.ndarray
     depth: np.ndarray
     diagnostics: dict[str, Any]
+    # Current/eta before the independent wind/wave surface-drift layer.  Child
+    # grids sample these fields so drift is added once at each local level,
+    # not accumulated through the nested parent chain.
+    base_u: np.ndarray | None = None
+    base_v: np.ndarray | None = None
 
 
 class Nest2DService:
@@ -127,6 +144,8 @@ class Nest2DService:
         self._grid_mask_cache: OrderedDict[str, tuple[np.ndarray, np.ndarray, str]] = OrderedDict()
         self._tide_cache: OrderedDict[str, list[float]] = OrderedDict()
         self._macro_product: dict[str, Any] | None = None
+        self._windwave = WindWaveForcing()
+        self._regime_context_cache: OrderedDict[str, RegimeClassification | None] = OrderedDict()
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -451,6 +470,12 @@ class Nest2DService:
         cy = child.y0 + 0.5 * span_y
         x0 = round((cx - 0.5 * n * parent_dx) / parent_dx) * parent_dx
         y0 = round((cy - 0.5 * n * parent_dx) / parent_dx) * parent_dx
+        mx0, my0, mx1, my1 = macro.bounds
+        width = n * parent_dx
+        if width <= (mx1 - mx0):
+            x0 = min(max(x0, mx0), mx1 - width)
+        if width <= (my1 - my0):
+            y0 = min(max(y0, my0), my1 - width)
         level = int(self._level_by_dx(parent_dx)["level"])
         parent_grid = self._make_grid(
             level=level,
@@ -548,40 +573,6 @@ class Nest2DService:
             diagnostics={"source": "nz-macro-001", "time": target_time.isoformat()},
         )
 
-    def _matching_static_parent(self, grid: GridSpec) -> DemoRun | None:
-        """Use a fixed local 2D run as parent when it covers most of this grid."""
-        cx0, cy0, cx1, cy1 = grid.bounds
-        child_area = max(1.0, (cx1 - cx0) * (cy1 - cy0))
-        center_x = 0.5 * (cx0 + cx1)
-        center_y = 0.5 * (cy0 + cy1)
-        candidates: list[tuple[float, DemoRun]] = []
-        for run in get_available_runs():
-            if run.site.site_id == "nz-macro":
-                continue
-            if run.water_mask is None:
-                continue
-            sx0, sy0, sx1, sy1 = run.site.bounds
-            if not (sx0 <= center_x <= sx1 and sy0 <= center_y <= sy1):
-                continue
-            overlap_x = max(0.0, min(cx1, sx1) - max(cx0, sx0))
-            overlap_y = max(0.0, min(cy1, sy1) - max(cy0, sy0))
-            overlap = (overlap_x * overlap_y) / child_area
-            if overlap >= 0.4:
-                candidates.append((run.site.dx, run))
-        if not candidates:
-            return None
-        # Prefer the fixed run that covers the child best; ties go to finer grids.
-        def score(item: tuple[float, DemoRun]) -> tuple[float, float]:
-            _dx, run = item
-            sx0, sy0, sx1, sy1 = run.site.bounds
-            overlap_x = max(0.0, min(cx1, sx1) - max(cx0, sx0))
-            overlap_y = max(0.0, min(cy1, sy1) - max(cy0, sy0))
-            overlap = (overlap_x * overlap_y) / child_area
-            return (-overlap, run.site.dx)
-
-        candidates.sort(key=score)
-        return candidates[0][1]
-
     def _static_run_snapshot(self, run: DemoRun, target_time: datetime) -> NestFrame:
         tz = ZoneInfo(NEST_TIMEZONE)
         target = target_time.astimezone(tz)
@@ -664,11 +655,21 @@ class Nest2DService:
         eta = ndimage.map_coordinates(
             parent_frame.eta, coords, order=1, mode="nearest"
         )
+        parent_u = (
+            parent_frame.base_u
+            if parent_frame.base_u is not None
+            else parent_frame.u
+        )
+        parent_v = (
+            parent_frame.base_v
+            if parent_frame.base_v is not None
+            else parent_frame.v
+        )
         u = ndimage.map_coordinates(
-            parent_frame.u, coords, order=1, mode="nearest"
+            parent_u, coords, order=1, mode="nearest"
         )
         v = ndimage.map_coordinates(
-            parent_frame.v, coords, order=1, mode="nearest"
+            parent_v, coords, order=1, mode="nearest"
         )
         return (
             np.asarray(eta, dtype=np.float64),
@@ -943,6 +944,16 @@ class Nest2DService:
                 v = data["v"].astype(np.float64)
                 wet = data["wet"].astype(bool)
                 depth = data["depth"].astype(np.float64)
+                base_u = (
+                    data["base_u"].astype(np.float64)
+                    if "base_u" in data
+                    else None
+                )
+                base_v = (
+                    data["base_v"].astype(np.float64)
+                    if "base_v" in data
+                    else None
+                )
                 meta_raw = data["meta"] if "meta" in data else None
             diagnostics = json.loads(str(meta_raw)) if meta_raw is not None else {}
             diagnostics["cached"] = True
@@ -954,6 +965,8 @@ class Nest2DService:
                 wet=wet,
                 depth=depth,
                 diagnostics=diagnostics,
+                base_u=base_u,
+                base_v=base_v,
             )
         except Exception:
             return None
@@ -974,99 +987,94 @@ class Nest2DService:
         path = self._cache_path(frame.grid, target_time)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp.npz")
-        np.savez_compressed(
-            tmp,
-            eta=frame.eta.astype(np.float32),
-            u=frame.u.astype(np.float32),
-            v=frame.v.astype(np.float32),
-            wet=frame.wet.astype(bool),
-            depth=frame.depth.astype(np.float32),
-            meta=np.array(json.dumps(frame.diagnostics, separators=(",", ":"))),
-        )
+        arrays = {
+            "eta": frame.eta.astype(np.float32),
+            "u": frame.u.astype(np.float32),
+            "v": frame.v.astype(np.float32),
+            "wet": frame.wet.astype(bool),
+            "depth": frame.depth.astype(np.float32),
+            "meta": np.array(json.dumps(frame.diagnostics, separators=(",", ":"))),
+        }
+        if frame.base_u is not None and frame.base_v is not None:
+            arrays["base_u"] = frame.base_u.astype(np.float32)
+            arrays["base_v"] = frame.base_v.astype(np.float32)
+        np.savez_compressed(tmp, **arrays)
         tmp.replace(path)
 
     @staticmethod
     def _classify_coast(wet: np.ndarray) -> tuple[str, dict[str, Any]]:
-        """Classify local coastline geometry into open-ocean/coast/sheltered."""
-        if wet.size == 0 or not wet.any():
-            return "land", {"water_fraction": 0.0, "open_boundary_fraction": 0.0}
-        ny, nx = wet.shape
-        water_fraction = float(wet.mean())
-        boundary = np.zeros_like(wet, dtype=bool)
-        boundary[0, :] = True
-        boundary[-1, :] = True
-        boundary[:, 0] = True
-        boundary[:, -1] = True
-        open_boundary_fraction = float(
-            (wet & boundary).sum() / max(int(boundary.sum()), 1)
-        )
-        if water_fraction >= 0.85 and open_boundary_fraction >= 0.55:
-            coast_class = "open_ocean"
-        elif open_boundary_fraction <= 0.24 or water_fraction <= 0.34:
-            coast_class = "sheltered_harbour"
-        else:
-            coast_class = "open_coast"
-        return coast_class, {
-            "water_fraction": round(water_fraction, 3),
-            "open_boundary_fraction": round(open_boundary_fraction, 3),
-        }
+        result = classify_regime(wet)
+        return result.dominant, result.metrics
 
-    def _sheltered_parent_velocities(
-        self,
-        grid: GridSpec,
-        wet: np.ndarray,
-        parent_frame: NestFrame,
-        target_time: datetime,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
-        """Sheltered-harbour logic: damp open-ocean flow and add tidal filling."""
-        eta_s, u_s, v_s = self.sample_parent_to_grid(grid, parent_frame)
-        ny, nx = wet.shape
-        open_cells = np.zeros_like(wet, dtype=bool)
-        open_cells[0, :] = wet[0, :]
-        open_cells[-1, :] = wet[-1, :]
-        open_cells[:, 0] = wet[:, 0]
-        open_cells[:, -1] = wet[:, -1]
-        if not open_cells.any():
-            open_cells = wet.copy()
-        dist_open = ndimage.distance_transform_edt(~open_cells)
-        shelter_scale = max(4.0, 0.15 * min(nx, ny))
-        shelter = np.clip(dist_open / shelter_scale, 0.0, 1.0)
-        ocean_scale = 0.25 + 0.35 * (1.0 - shelter)
-        u_syn = u_s * ocean_scale
-        v_syn = v_s * ocean_scale
+    def _context_regime(self, grid: GridSpec) -> RegimeClassification | None:
+        """Classify terrain in a fixed 24 km window independent of zoom.
 
-        # Tidal filling/emptying from the local sea-level rate, directed
-        # inward/outward along the distance-from-open-water gradient.
-        deta_dt = 0.0
-        tide_heights = self._tide_heights_m(grid)
-        times = self._times_list()
-        tz = ZoneInfo(NEST_TIMEZONE)
-        target = target_time.astimezone(tz)
-        index = next(
-            (idx for idx, value in enumerate(times) if abs((value - target).total_seconds()) < 60),
-            None,
+        A local grid can be entirely inside a harbour at high zoom and include
+        the entrance plus open coast at lower zoom, so whole-grid metrics alone
+        change regime between zoom levels.  Local/coastal grids (dx <= 500 m)
+        therefore use a terrain classification from a fixed-size, fixed-scale
+        neighbourhood centred on the view; overview/regional grids keep their
+        own broad-scale classification.
+        """
+        context_dx = 250.0
+        context_n = 96
+        center_x = grid.x0 + 0.5 * grid.nx * grid.dx
+        center_y = grid.y0 + 0.5 * grid.ny * grid.dy
+        snapped_x = round(center_x / context_dx) * context_dx
+        snapped_y = round(center_y / context_dx) * context_dx
+        x0 = snapped_x - 0.5 * context_n * context_dx
+        y0 = snapped_y - 0.5 * context_n * context_dx
+        context = self._make_grid(
+            level=6,
+            dx=context_dx,
+            x0=x0,
+            y0=y0,
+            nx=context_n,
+            ny=context_n,
         )
-        if tide_heights and index is not None:
-            if 0 < index < len(tide_heights) - 1:
-                deta_dt = (tide_heights[index + 1] - tide_heights[index - 1]) / (2 * 3600.0)
-            elif index < len(tide_heights) - 1:
-                deta_dt = (tide_heights[index + 1] - tide_heights[index]) / 3600.0
-            elif index > 0:
-                deta_dt = (tide_heights[index] - tide_heights[index - 1]) / 3600.0
-        gy, gx = np.gradient(dist_open)
-        grad_mag = np.hypot(gx, gy)
-        gx_unit = np.divide(gx, grad_mag, out=np.zeros_like(gx), where=grad_mag > 1e-9)
-        gy_unit = np.divide(gy, grad_mag, out=np.zeros_like(gy), where=grad_mag > 1e-9)
-        tide_speed_base = 0.14 * min(1.5, abs(deta_dt) / 8.0e-5)
-        tide_speed_field = tide_speed_base * (0.45 + 0.55 * shelter)
-        sign = 1.0 if deta_dt >= 0.0 else -1.0
-        u_syn = u_syn + sign * tide_speed_field * gx_unit
-        v_syn = v_syn + sign * tide_speed_field * gy_unit
-        return eta_s, u_syn, v_syn, {
-            "tide_rate_m_per_h": round(deta_dt * 3600.0, 3),
-            "tidal_current_speed_m_s": round(float(tide_speed_base), 3),
-            "shelter_mean": round(float(shelter[wet].mean()), 3) if wet.any() else 0.0,
-        }
+        key = self._grid_key(context)
+        with self._lock:
+            cached = self._regime_context_cache.get(key)
+            if cached is not None or key in self._regime_context_cache:
+                self._regime_context_cache.move_to_end(key)
+                return cached
+        land = None
+        try:
+            land = rasterize_grid_land(
+                context,
+                size=384,
+                cache_version=f"v{NEST2D_VERSION}-context",
+            )
+        except Exception:
+            land = None
+        if land is None:
+            land = self._render_global_land(context, 384, 384)
+        result = classify_regime(~land) if land is not None else None
+        if result is not None and result.dominant != "land":
+            metrics = dict(result.metrics)
+            metrics["classification_context_m"] = int(context_n * context_dx)
+            metrics["classification_scale"] = "fixed_context"
+            result = RegimeClassification(result.dominant, metrics)
+        with self._lock:
+            self._regime_context_cache[key] = result
+            self._regime_context_cache.move_to_end(key)
+            while len(self._regime_context_cache) > 64:
+                self._regime_context_cache.popitem(last=False)
+        return result
+
+    def _classify_grid(self, grid: GridSpec, wet: np.ndarray) -> RegimeClassification:
+        local = classify_regime(wet)
+        if grid.dx > 500.0 or local.dominant == "land":
+            return local
+        context = self._context_regime(grid)
+        if context is None or context.dominant == "land":
+            return local
+        metrics = dict(context.metrics)
+        metrics["local_water_fraction"] = local.metrics.get("water_fraction")
+        metrics["local_open_boundary_fraction"] = local.metrics.get(
+            "open_boundary_fraction"
+        )
+        return RegimeClassification(context.dominant, metrics)
 
     def _simulation_grid(
         self, grid: GridSpec
@@ -1105,6 +1113,15 @@ class Nest2DService:
         )
         return sim_grid, left, bottom
 
+    @staticmethod
+    def _parent_flow_arrays(
+        frame: NestFrame,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return parent eta and base (pre-wind/wave-drift) velocities."""
+        u = frame.base_u if frame.base_u is not None else frame.u
+        v = frame.base_v if frame.base_v is not None else frame.v
+        return frame.eta, u, v
+
     def _compute_frame(
         self,
         grid: GridSpec,
@@ -1112,11 +1129,14 @@ class Nest2DService:
         *,
         allow_static_parent: bool = True,
     ) -> NestFrame:
+        # allow_static_parent is kept for callers/scripts from the earlier
+        # fixed-site parent experiment; dynamic grids now always use the
+        # deterministic dynamic parent chain below.
+        _ = allow_static_parent
         cached = self._load_cached_frame(grid, target_time)
         if cached is not None:
             return cached
         with self._lock:
-            macro = self._macro_run()
             sim_grid, ox, oy = self._simulation_grid(grid)
             buffered = (
                 sim_grid.nx != grid.nx
@@ -1125,80 +1145,67 @@ class Nest2DService:
                 or oy != 0
             )
             mask_size = SIM_MASK_SIZE if buffered else 1024
-            # Fixed local runs (Makara Beach) are kept for their own 3D detail
-            # path, but are not runtime parents for dynamic 2D grids: switching
-            # between macro and fixed-run parents by overlap caused direction
-            # and speed discontinuities between adjacent zoom levels.
-            static_parent = None
-            parent_frame = self._macro_snapshot(target_time)
+            started = time.perf_counter()
+            parent_grid, parent_dx = self._parent_grid(sim_grid)
+            if parent_grid is None:
+                parent_frame = self._macro_snapshot(target_time)
+                parent_type = "nz_macro"
+                parent_run_id = "nz-macro-001"
+            else:
+                parent_frame = self._compute_frame(
+                    parent_grid, target_time, allow_static_parent=False
+                )
+                parent_type = "dynamic_nest"
+                parent_run_id = f"nest2d-dx{int(round(parent_grid.dx))}"
+            parent_eta, parent_u, parent_v = self._parent_flow_arrays(parent_frame)
             wet_sim, depth_sim = self._geometry_from_parent(
                 sim_grid, parent_frame, mask_size=mask_size
             )
-            started = time.perf_counter()
             _grid_water, _grid_integral, mask_source = self._grid_coastline_mask(
                 sim_grid, size=mask_size
             )
-            coast_class, coast_metrics = self._classify_coast(wet_sim)
-            model_extra: dict[str, Any] = {}
-            if coast_class == "sheltered_harbour":
-                eta_s, u_syn, v_syn, model_extra = self._sheltered_parent_velocities(
-                    sim_grid, wet_sim, parent_frame, target_time
-                )
-                projection = project_parent_flow(
-                    grid=sim_grid,
-                    wet=wet_sim,
-                    depth=depth_sim,
-                    parent_grid=sim_grid,
-                    parent_eta=eta_s,
-                    parent_u=u_syn,
-                    parent_v=v_syn,
-                    depth_floor_m=8.0,
-                    taper_zero_m=0.5,
-                    taper_full_m=6.0,
-                    pad_cells=4,
-                    max_speed_factor=1.2,
-                )
-                model_name = "sheltered_harbour_tide_model"
-            elif coast_class == "open_ocean":
-                projection = project_parent_flow(
-                    grid=sim_grid,
-                    wet=wet_sim,
-                    depth=depth_sim,
-                    parent_grid=parent_frame.grid,
-                    parent_eta=parent_frame.eta,
-                    parent_u=parent_frame.u,
-                    parent_v=parent_frame.v,
-                    depth_floor_m=5.0,
-                    taper_zero_m=1.0,
-                    taper_full_m=5.0,
-                    pad_cells=4,
-                    max_speed_factor=1.4,
-                )
-                model_name = "open_ocean_shelf_model"
-            else:
-                projection = project_parent_flow(
-                    grid=sim_grid,
-                    wet=wet_sim,
-                    depth=depth_sim,
-                    parent_grid=parent_frame.grid,
-                    parent_eta=parent_frame.eta,
-                    parent_u=parent_frame.u,
-                    parent_v=parent_frame.v,
-                    depth_floor_m=5.0,
-                    taper_zero_m=1.0,
-                    taper_full_m=5.0,
-                    pad_cells=4,
-                    max_speed_factor=1.6,
-                )
-                model_name = "open_coast_projection_model"
+            classification = self._classify_grid(grid, wet_sim)
+            coast_class = classification.dominant
+            coast_metrics = classification.metrics
+            tide_rate = (
+                self._sea_level_rate_m_per_s(sim_grid, target_time)
+                if coast_class == "sheltered_harbour"
+                else 0.0
+            )
+            projection, model_name, model_extra = solve_regime_flow(
+                grid=sim_grid,
+                wet=wet_sim,
+                depth=depth_sim,
+                parent_grid=parent_frame.grid,
+                parent_eta=parent_eta,
+                parent_u=parent_u,
+                parent_v=parent_v,
+                classification=classification,
+                tide_rate_m_per_s=tide_rate,
+            )
             sl = (slice(oy, oy + grid.ny), slice(ox, ox + grid.nx))
+            base_u = projection.u[sl].astype(np.float64)
+            base_v = projection.v[sl].astype(np.float64)
+            eta = projection.eta[sl].astype(np.float64)
+            wet = wet_sim[sl]
+            depth = depth_sim[sl]
+            # Independent generic wind/wave forcing layer is applied once to
+            # the displayed grid; parent frames expose base velocities to
+            # children so the drift is not double-counted down the chain.
+            drift_u, drift_v, forcing = self._windwave.sample(
+                grid, target_time, depth, wet
+            )
+            u = np.where(wet, base_u + drift_u, 0.0)
+            v = np.where(wet, base_v + drift_v, 0.0)
             frame = NestFrame(
                 grid=grid,
-                eta=projection.eta[sl],
-                u=projection.u[sl],
-                v=projection.v[sl],
-                wet=wet_sim[sl],
-                depth=depth_sim[sl],
+                eta=np.where(wet, eta, 0.0),
+                u=u,
+                v=v,
+                wet=wet,
+                depth=depth,
+                base_u=base_u,
+                base_v=base_v,
                 diagnostics={
                     **projection.diagnostics,
                     **model_extra,
@@ -1215,13 +1222,22 @@ class Nest2DService:
                         sim_grid.nx - grid.nx - ox,
                         sim_grid.ny - grid.ny - oy,
                     ],
-                    "parent_run_id": (
-                        static_parent.run_id if static_parent is not None else None
-                    ),
+                    "parent_type": parent_type,
+                    "parent_run_id": parent_run_id,
                     "parent_dx": parent_frame.grid.dx,
-                    "parent_model": parent_frame.diagnostics.get(
-                        "model", "nz-macro-001"
+                    "parent_model": (
+                        "nz-macro-001"
+                        if parent_type == "nz_macro"
+                        else parent_frame.diagnostics.get(
+                            "coast_model",
+                            parent_frame.diagnostics.get("model", "dynamic_nest"),
+                        )
                     ),
+                    "parent_cells": [
+                        parent_frame.grid.nx,
+                        parent_frame.grid.ny,
+                    ],
+                    "wind_wave": forcing,
                     "target_time": target_time.isoformat(),
                     "runtime_seconds": round(time.perf_counter() - started, 3),
                     "cached": False,
@@ -1340,6 +1356,29 @@ class Nest2DService:
                 self._tide_cache.popitem(last=False)
         return heights
 
+    def _sea_level_rate_m_per_s(self, grid: GridSpec, target_time: datetime) -> float:
+        heights = self._tide_heights_m(grid)
+        times = self._times_list()
+        target = target_time.astimezone(ZoneInfo(NEST_TIMEZONE))
+        index = next(
+            (
+                idx
+                for idx, value in enumerate(times)
+                if abs((value - target).total_seconds()) < 60
+            ),
+            None,
+        )
+        if heights and index is not None:
+            if 0 < index < len(heights) - 1:
+                return float(
+                    (heights[index + 1] - heights[index - 1]) / (2 * 3600.0)
+                )
+            if index < len(heights) - 1:
+                return float((heights[index + 1] - heights[index]) / 3600.0)
+            if index > 0:
+                return float((heights[index] - heights[index - 1]) / 3600.0)
+        return 0.0
+
     # ------------------------------------------------------------- run summary
     def _summary(
         self,
@@ -1356,7 +1395,8 @@ class Nest2DService:
                 "mode": "forecast",
                 "run_time": times[0].isoformat(),
                 "source": (
-                    f"On-demand adaptive 2D simulation (open coast / sheltered harbour / open ocean) · "
+                    f"On-demand adaptive 2D simulation with dynamic parent chain and "
+                    f"independent wind/wave forcing (open ocean / open coast / sheltered harbour) · "
                     f"level {level} · {int(round(grid.dx))} m cells"
                 ),
             },
@@ -1376,7 +1416,7 @@ class Nest2DService:
                 "zoom_max": float(level_meta["zoom_max"]),
                 "cells": NEST_CELLS,
                 "parent_cell_size_m": _PARENT_DX.get(grid.dx),
-                "model": "adaptive coastline-aware 2D model (open coast / sheltered harbour / open ocean)",
+                "model": "generic ocean / coast / harbour regimes + generic wind-wave forcing",
             },
         }
 
@@ -1533,11 +1573,11 @@ class Nest2DService:
             "coast_mask_source": frame.diagnostics.get("coast_mask_source"),
             "sim_cells": frame.diagnostics.get("sim_cells"),
             "sim_buffer_cells": frame.diagnostics.get("sim_buffer_cells"),
-            "coast_model_label": {
-                "open_coast_projection_model": "Open coast",
-                "sheltered_harbour_tide_model": "Sheltered harbour",
-                "open_ocean_shelf_model": "Open ocean",
-            }.get(
+            "parent_type": frame.diagnostics.get("parent_type"),
+            "parent_dx": frame.diagnostics.get("parent_dx"),
+            "parent_model": frame.diagnostics.get("parent_model"),
+            "wind_wave": frame.diagnostics.get("wind_wave"),
+            "coast_model_label": MODEL_LABELS.get(
                 frame.diagnostics.get("coast_model", "open_coast_projection_model"),
                 "Adaptive coast",
             ),

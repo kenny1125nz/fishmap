@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from fishmap.api.app import app
 from fishmap.contracts import GridSpec
 from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
+from fishmap.hydro.projection import project_parent_flow
+from fishmap.hydro.regimes import classify_regime
 from fishmap.hydro.local3d import simulate_local_tide_3d
 from fishmap.query.service import QueryService
 
@@ -218,3 +220,51 @@ def test_local_detail_solver_stays_finite_in_rock_dead_end():
     assert np.all(np.isfinite(result.speed))
     assert np.all(np.isfinite(result.eta))
     assert float(np.max(np.abs(result.eta))) < 1.0
+
+
+def test_generic_regimes_and_harbour_continuity_source():
+    ocean = np.ones((20, 20), dtype=bool)
+    assert classify_regime(ocean).dominant == "open_ocean"
+    coast = np.ones((20, 20), dtype=bool)
+    coast[:, :10] = False
+    assert classify_regime(coast).dominant == "open_coast"
+    harbour = np.zeros((20, 20), dtype=bool)
+    harbour[5:15, 5:15] = True
+    harbour[5:15, 0:5] = True
+    assert classify_regime(harbour).dominant == "sheltered_harbour"
+
+    grid = GridSpec(
+        site_id="test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=100,
+        dy=100,
+        nx=20,
+        ny=20,
+        n_sigma=2,
+    )
+    depth = np.where(harbour, 10.0, 0.0)
+    zero = np.zeros_like(depth)
+    target = np.full_like(depth, -2e-5)
+    result = project_parent_flow(
+        grid=grid,
+        wet=harbour,
+        depth=depth,
+        parent_grid=grid,
+        parent_eta=zero,
+        parent_u=zero,
+        parent_v=zero,
+        depth_floor_m=5.0,
+        taper_zero_m=0.0,
+        taper_full_m=0.1,
+        pad_cells=0,
+        divergence_target=np.where(harbour, target, 0.0),
+        restore_energy=False,
+    )
+    # Falling target divergence (convergence) draws water in through the open
+    # west boundary with a finite, non-zero tide-exchange flow.
+    west_inflow = float(np.mean(result.u[harbour[:, 0], 0]))
+    assert west_inflow > 0.0
+    assert np.all(np.isfinite(result.u)) and np.all(np.isfinite(result.v))

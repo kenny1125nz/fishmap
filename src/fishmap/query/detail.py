@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -39,7 +40,7 @@ from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import estimate_shoreline_bed_poc
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 15
+DETAIL_VERSION = 16
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -69,6 +70,7 @@ class DetailService:
         self,
         run: DemoRun | None = None,
         *,
+        nest_service=None,
         cache_dir: Path | None = None,
         depth_cache_dir: Path | None = None,
         depth_config_path: Path | None = DEFAULT_DEPTH_CONFIG,
@@ -76,6 +78,7 @@ class DetailService:
         enable_aerial_fetch: bool = True,
     ):
         self._run = run
+        self._nest = nest_service
         self._lock = threading.Lock()
         self._memory_cache: dict[str, dict[str, Any]] = {}
         self._parent_cache: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
@@ -106,6 +109,40 @@ class DetailService:
                 return run
         raise NotFoundError(f"Unknown run: {run_id}")
 
+    def _dynamic_run_view(self, run_id: str, time_index: int):
+        """Wrap one dynamic 2D nest frame as the parent for full 10 m detail."""
+        if self._nest is None:
+            raise NotFoundError(f"Unknown run: {run_id}")
+        try:
+            grid, _level, _meta = self._nest._grid_from_run_id(run_id)
+        except Exception as exc:
+            raise NotFoundError(f"Unknown run: {run_id}") from exc
+        times = list(self._nest._times_list())
+        if not 0 <= time_index < len(times):
+            raise InvalidQueryError(
+                f"time_index must be between 0 and {len(times) - 1}"
+            )
+        target_time = times[time_index]
+        frame = self._nest._compute_frame(grid, target_time)
+        try:
+            mask_path = self._nest.water_mask_png(run_id)
+        except Exception:
+            mask_path = None
+        return SimpleNamespace(
+            run_id=run_id,
+            site=grid,
+            scenario=SimpleNamespace(
+                mode="forecast",
+                source="On-demand dynamic 2D nest + generic regimes/forcing",
+            ),
+            times=[target_time],
+            water_mask=np.asarray(frame.wet, dtype=bool),
+            water_mask_hires_path=mask_path,
+            depth=np.asarray(frame.depth, dtype=np.float64),
+            dynamic=True,
+            _frame=frame,
+        )
+
     @staticmethod
     def _detail_grid_shape(run: DemoRun) -> tuple[int, int]:
         total_nx = int(round(run.site.nx * run.site.dx / DETAIL_CELL_SIZE_M))
@@ -118,6 +155,20 @@ class DetailService:
     def _parent_arrays(
         self, run: DemoRun
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if getattr(run, "dynamic", False):
+            frame = run._frame
+            parent_eta = frame.eta[None, :, :].astype(np.float64)
+            parent_u = frame.u[None, :, :].astype(np.float64)
+            parent_v = frame.v[None, :, :].astype(np.float64)
+            wet_mask = np.asarray(frame.wet, dtype=bool)
+            if wet_mask.any() and not wet_mask.all():
+                indices = ndimage.distance_transform_edt(
+                    ~wet_mask, return_distances=False, return_indices=True
+                )
+                parent_eta = parent_eta[:, indices[0], indices[1]]
+                parent_u = parent_u[:, indices[0], indices[1]]
+                parent_v = parent_v[:, indices[0], indices[1]]
+            return parent_eta, parent_u, parent_v
         cached = self._parent_cache.get(run.run_id)
         if cached is not None:
             return cached
@@ -448,6 +499,15 @@ class DetailService:
             nx=nx,
             ny=ny,
         )
+        if getattr(run, "dynamic", False):
+            depth = np.where(wet, np.maximum(parent_local, 1.0), 0.0)
+            return depth, {
+                "source": "dynamic_parent_depth",
+                "raster_cache_hits": 0,
+                "raster_live_samples": 0,
+                "raster_sampled_cells": 0,
+                "parent_filled_cells": int(wet.sum()),
+            }
         raster_depth, raster_meta = self._sample_gwrc_depth(
             run, gx0, gy0, nx, ny, wet
         )
@@ -485,7 +545,17 @@ class DetailService:
         gy1: int,
         time_index: int = 0,
     ) -> dict[str, Any]:
-        run = self._get_run(run_id)
+        dynamic = self._nest is not None and run_id.startswith("nest2d-v")
+        if dynamic:
+            run = self._dynamic_run_view(run_id, time_index)
+            solver_time_index = 0
+        else:
+            run = self._get_run(run_id)
+            if not 0 <= time_index < len(run.times):
+                raise InvalidQueryError(
+                    f"time_index must be between 0 and {len(run.times) - 1}"
+                )
+            solver_time_index = time_index
         grid = run.site
         total_nx, total_ny = self._detail_grid_shape(run)
         if not (
@@ -493,10 +563,6 @@ class DetailService:
         ):
             raise InvalidQueryError(
                 f"Detail area must be within the 10 m grid 0..{total_nx} x 0..{total_ny}"
-            )
-        if not 0 <= time_index < len(run.times):
-            raise InvalidQueryError(
-                f"time_index must be between 0 and {len(run.times) - 1}"
             )
         nx = gx1 - gx0
         ny = gy1 - gy0
@@ -618,7 +684,7 @@ class DetailService:
                     parent_grid=grid,
                     local_x0=local_x0,
                     local_y0=local_y0,
-                    target_time_index=time_index,
+                    target_time_index=solver_time_index,
                     roughness=roughness,
                 )
             except ValueError as exc:
@@ -725,10 +791,10 @@ class DetailService:
             center_x = local_x0 + 0.5 * nx * DETAIL_CELL_SIZE_M
             center_y = local_y0 + 0.5 * ny * DETAIL_CELL_SIZE_M
             parent_u_at_center = _sample_parent_scalar(
-                parent_u[time_index], center_x, center_y, run
+                parent_u[solver_time_index], center_x, center_y, run
             )
             parent_v_at_center = _sample_parent_scalar(
-                parent_v[time_index], center_x, center_y, run
+                parent_v[solver_time_index], center_x, center_y, run
             )
             runtime = time.perf_counter() - started
 
@@ -742,7 +808,7 @@ class DetailService:
                 "label": "10 m detail depth-avg current speed",
                 "unit": "m/s",
                 "value_range": [0.0, 0.5],
-                "time": run.times[time_index].isoformat(),
+                "time": run.times[solver_time_index].isoformat(),
                 "time_index": time_index,
                 "gx0": gx0,
                 "gy0": gy0,
