@@ -350,8 +350,27 @@ def simulate_local_tide(
         eta_new[~wet] = 0.0
         eta, u, v = eta_new, u_new, v_new
 
-    u_cell = np.where(wet, 0.5 * (u[:, :-1] + u[:, 1:]), 0.0)
-    v_cell = np.where(wet, 0.5 * (v[:-1, :] + v[1:, :]), 0.0)
+    # Reconstruct cell-centred velocities from active faces only. Averaging in
+    # inactive zero faces (land or domain edge) would halve speeds in coastal
+    # and detail-border cells and create an artificial low-speed strip.
+    u_left_active = u_active[:, :-1]
+    u_right_active = u_active[:, 1:]
+    u_weight = u_left_active.astype(np.float64) + u_right_active.astype(np.float64)
+    u_sum = np.where(u_left_active, u[:, :-1], 0.0) + np.where(
+        u_right_active, u[:, 1:], 0.0
+    )
+    u_cell = np.where(
+        wet & (u_weight > 0), u_sum / np.maximum(u_weight, 1.0), 0.0
+    )
+    v_south_active = v_active[:-1, :]
+    v_north_active = v_active[1:, :]
+    v_weight = v_south_active.astype(np.float64) + v_north_active.astype(np.float64)
+    v_sum = np.where(v_south_active, v[:-1, :], 0.0) + np.where(
+        v_north_active, v[1:, :], 0.0
+    )
+    v_cell = np.where(
+        wet & (v_weight > 0), v_sum / np.maximum(v_weight, 1.0), 0.0
+    )
     speed = np.where(wet, np.hypot(u_cell, v_cell), 0.0)
     wet_speed = speed[wet]
     diagnostics = {

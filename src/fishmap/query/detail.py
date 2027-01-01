@@ -36,7 +36,7 @@ from fishmap.pipeline.demo import DemoRun, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 2
+DETAIL_VERSION = 3
 MAX_DETAIL_CELLS = 900
 DEFAULT_DEPTH_CONFIG = REPO_ROOT / "configs" / "sources" / "bathymetry-wellington-harbour.yaml"
 
