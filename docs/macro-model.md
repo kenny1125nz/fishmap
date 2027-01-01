@@ -70,11 +70,13 @@ dynamic 2D grids centred on the current view and caches each frame on disk:
   shoreline/bathymetry ingestion is still coarse outside existing sites.
 - When a fixed local run covers at least 40% of a dynamic grid (e.g. the
   500 m/250 m dynamic layers around Makara over `wellington-coast-001`), the
-  dynamic frame uses a parent-aligned bilinear downscale of that fixed run
-  onto the child mask/depth instead of re-solving from an inconsistent coarse
-  field. This keeps the intermediate dynamic layers consistent with the fixed
-  local runs and their children (Makara is likewise regenerated from
-  `wellington-coast-001`).
+  dynamic frame runs the nested shallow-water solver with that fixed run as
+  parent, using balanced-parent continuity + restoring so the child field
+  stays spatially structured and consistent with the parent instead of copying
+  a uniform drift field. `wellington-coast-001` itself is rebuilt from the
+  macro-driven dynamic nest chain (`scripts/run_nested2d_model.py`), and
+  `makara-wave-001` is built as its nested child (`run_makara_model.py
+  --parent-run wellington-coast-001`).
 - Times are 169 hourly frames (7 local days, `Pacific/Auckland`) matching the
   other forecast runs; each frame is solved on demand and cached under
   `data/cache/nest2d/` keyed by grid and target time. Switching time or
@@ -100,11 +102,10 @@ NIWA/NZROMS/BRAN/Cook Strait observations). It should add:
 Makara Beach, Wellington south coast, harbour entrance, east coast:
 50–500 m grids forced by the Level 1 regional field. The existing
 `makara-wave-001` / `wellington-coast-001` runs are provisional local pilots.
-`makara-wave-001` is now parent-aligned from `wellington-coast-001` (parent
-fields sampled onto the 100 m Makara mask/depth, no independent macro/wind
-drift) so the Makara layer matches its parent; `wellington-coast-001` still
-uses the NZ macro background + wind/wave-drift pilot and should eventually be
-driven by a true Cook Strait/regional nest.
+`wellington-coast-001` is now rebuilt from the macro-driven dynamic 2D nest
+chain, and `makara-wave-001` is its balanced nested 2D shallow-water child
+(forced by the parent run, not an independent macro point + uniform drift), so
+the local layers correspond while retaining spatially varied currents.
 
 ## Level 3 — 10 m detail
 

@@ -150,6 +150,7 @@ def main() -> None:
     n_times = len(output_times)
     macro_meta = None
     parent_meta = None
+    parent_params = None
     if args.parent_run:
         from fishmap.query.nest2d import Nest2DService
 
@@ -163,6 +164,21 @@ def main() -> None:
             raise RuntimeError(
                 f"Parent run {parent_run.run_id} does not cover child grid {grid.site_id}"
             )
+        from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
+
+        parent_params = LocalTideParameters(
+            dx=grid.dx,
+            dy=grid.dy,
+            warmup_seconds=1800.0,
+            drag_coefficient=0.0025,
+            horizontal_viscosity=2.0,
+            include_advection=True,
+            max_dt_seconds=max(0.5, min(60.0, grid.dx / 50.0)),
+            cfl_target=0.7,
+            relax_tau_seconds=600.0,
+            relax_eta_tau_seconds=30.0,
+            balance_parent=True,
+        )
         snapshot_service = Nest2DService()
         base_u = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
         base_v = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
@@ -170,13 +186,25 @@ def main() -> None:
         started = time.time()
         for t, target_time in enumerate(output_times):
             snapshot = snapshot_service._static_run_snapshot(parent_run, target_time)
-            eta_s, u_s, v_s = snapshot_service.sample_parent_to_grid(grid, snapshot)
-            base_u[t] = np.where(wet, u_s, 0.0).astype(np.float32)
-            base_v[t] = np.where(wet, v_s, 0.0).astype(np.float32)
-            eta[t] = np.where(wet, eta_s, 0.0).astype(np.float32)
-            if (t + 1) % 48 == 0 or t == n_times - 1:
+            sim = simulate_local_tide(
+                wet=wet,
+                depth=depth,
+                params=parent_params,
+                parent_eta=snapshot.eta[None, :, :],
+                parent_u=snapshot.u[None, :, :],
+                parent_v=snapshot.v[None, :, :],
+                parent_times=[target_time],
+                parent_grid=snapshot.grid,
+                local_x0=grid.x0,
+                local_y0=grid.y0,
+                target_time_index=0,
+            )
+            base_u[t] = sim.u.astype(np.float32)
+            base_v[t] = sim.v.astype(np.float32)
+            eta[t] = sim.eta.astype(np.float32)
+            if (t + 1) % 24 == 0 or t == n_times - 1:
                 print(
-                    f"  parent-aligned frame {t + 1}/{n_times} ({time.time() - started:.1f} s)",
+                    f"  nested parent frame {t + 1}/{n_times} ({time.time() - started:.1f} s)",
                     flush=True,
                 )
         simulation_times = output_times
@@ -196,7 +224,7 @@ def main() -> None:
         parent_meta = {
             "run_id": parent_run.run_id,
             "scenario_source": parent_run.scenario.source,
-            "method": "parent-aligned 2D downscale (bilinear parent fields on local mask/depth)",
+            "method": "one-way nested 2D shallow-water with balanced parent transport",
         }
         print(
             f"Using parent run {parent_run.run_id} for nested 2D Makara forcing",
@@ -332,7 +360,7 @@ def main() -> None:
             "mode": "forecast",
             "run_time": start.isoformat(),
             "source": (
-                f"Parent-aligned 2D downscale forced by parent run {args.parent_run}"
+                f"One-way nested 2D shallow-water with balanced parent transport, forced by parent run {args.parent_run}"
                 if args.parent_run
                 else (
                     "NZ macro background + Open-Meteo wave/wind (wind drift + deep-water Stokes-drift parameterization)"
@@ -350,7 +378,7 @@ def main() -> None:
         },
         "model": {
             "type": (
-                f"parent-aligned 2D downscale child of {args.parent_run}"
+                f"one-way nested 2D shallow-water child of {args.parent_run}"
                 if args.parent_run
                 else (
                     "NZ macro background + wind drift + wave Stokes-drift pilot"
@@ -359,14 +387,12 @@ def main() -> None:
                 )
             ),
             "params": (
-                {"interpolation": "bilinear parent field sample onto local cell centres"}
-                if args.parent_run
-                else params.__dict__
+                parent_params.__dict__ if parent_params is not None else params.__dict__
             ),
             "parent_run": parent_meta,
             "limitations": [
                 (
-                    f"parent fields come from {args.parent_run} (500 m) sampled onto the 100 m Makara mask/depth; local 100 m dynamics beyond the parent field are not yet re-solved"
+                    f"forced by parent run {args.parent_run} (500 m) with balanced parent transport; local 100 m dynamics remain approximate"
                     if args.parent_run
                     else (
                         "base currents/sea level come from 1-degree NZ surrounding-seas macro grid (Open-Meteo), not a local tide nest"

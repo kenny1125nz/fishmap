@@ -627,7 +627,13 @@ class Nest2DService:
         )
         tmp.replace(path)
 
-    def _compute_frame(self, grid: GridSpec, target_time: datetime) -> NestFrame:
+    def _compute_frame(
+        self,
+        grid: GridSpec,
+        target_time: datetime,
+        *,
+        allow_static_parent: bool = True,
+    ) -> NestFrame:
         cached = self._load_cached_frame(grid, target_time)
         if cached is not None:
             return cached
@@ -635,7 +641,7 @@ class Nest2DService:
             parent_grid, _parent_dx = self._parent_grid(grid)
             static_parent = (
                 self._matching_static_parent(grid)
-                if parent_grid is not None
+                if (parent_grid is not None and allow_static_parent)
                 else None
             )
             if parent_grid is None:
@@ -643,33 +649,13 @@ class Nest2DService:
             elif static_parent is not None:
                 parent_frame = self._static_run_snapshot(static_parent, target_time)
             else:
-                parent_frame = self._compute_frame(parent_grid, target_time)
+                parent_frame = self._compute_frame(
+                    parent_grid,
+                    target_time,
+                    allow_static_parent=allow_static_parent,
+                )
             wet, depth = self._geometry_from_parent(grid, parent_frame)
             started = time.perf_counter()
-            if static_parent is not None:
-                eta_s, u_s, v_s = self.sample_parent_to_grid(grid, parent_frame)
-                u_s = np.where(wet, u_s, 0.0)
-                v_s = np.where(wet, v_s, 0.0)
-                eta_s = np.where(wet, eta_s, 0.0)
-                frame = NestFrame(
-                    grid=grid,
-                    eta=eta_s,
-                    u=u_s,
-                    v=v_s,
-                    wet=wet,
-                    depth=depth,
-                    diagnostics={
-                        "model": "parent-aligned 2D downscale from fixed local run",
-                        "parent_run_id": static_parent.run_id,
-                        "parent_dx": int(parent_frame.grid.dx),
-                        "target_time": target_time.isoformat(),
-                        "wet_cells": int(wet.sum()),
-                        "runtime_seconds": round(time.perf_counter() - started, 3),
-                        "cached": False,
-                    },
-                )
-                self._store_frame(frame, target_time)
-                return frame
             if not wet.any() or not (
                 wet[0, :].any()
                 or wet[-1, :].any()
@@ -700,6 +686,7 @@ class Nest2DService:
                 cfl_target=0.7,
                 relax_tau_seconds=600.0,
                 relax_eta_tau_seconds=30.0,
+                balance_parent=(static_parent is not None),
             )
             parent_eta = parent_frame.eta[None, :, :]
             parent_u = parent_frame.u[None, :, :]
@@ -727,7 +714,12 @@ class Nest2DService:
                     depth=sim.depth,
                     diagnostics={
                         **sim.diagnostics,
-                        "model": "nested 2D depth-averaged shallow-water (one-way)",
+                        "model": (
+                            "one-way nested 2D shallow-water (parent transport balanced)"
+                        ),
+                        "parent_run_id": (
+                            static_parent.run_id if static_parent is not None else None
+                        ),
                         "parent_dx": parent_frame.grid.dx,
                         "parent_model": parent_frame.diagnostics.get("model", "nz-macro-001"),
                         "target_time": target_time.isoformat(),

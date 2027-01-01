@@ -41,6 +41,7 @@ class LocalTideParameters:
     cfl_target: float = 0.7
     relax_tau_seconds: float = 0.0
     relax_eta_tau_seconds: float = 0.0
+    balance_parent: bool = False
     n_sigma: int = 8
     vertical_viscosity: float = 0.005
     boundary_velocity_relax_seconds: float = 30.0
@@ -275,7 +276,8 @@ def simulate_local_tide(
 
     relax_tau = float(params.relax_tau_seconds)
     relax_eta_tau = float(params.relax_eta_tau_seconds) or relax_tau
-    if relax_tau > 0.0 or relax_eta_tau > 0.0:
+    balance_parent = bool(params.balance_parent)
+    if relax_tau > 0.0 or relax_eta_tau > 0.0 or balance_parent:
         eta_target, _uc_target, _vc_target, uf_target, vf_target = snapshot(0)
     else:
         eta_target = uf_target = vf_target = None
@@ -288,17 +290,18 @@ def simulate_local_tide(
         t = start + timedelta(seconds=step * dt)
         eta_b, _uc_b, _vc_b, uf_b, vf_b = forcing(t)
 
+        eta_for_pressure = eta - eta_target if balance_parent else eta
         eta_left = np.zeros((ny, nx + 1))
-        eta_left[:, 1:] = eta
+        eta_left[:, 1:] = eta_for_pressure
         eta_right = np.zeros((ny, nx + 1))
-        eta_right[:, :-1] = eta
+        eta_right[:, :-1] = eta_for_pressure
         deta_dx = (eta_right - eta_left) * inv_dx
         h_face_u = np.maximum(h_u + 0.5 * (eta_left + eta_right), 0.05)
 
         eta_south = np.zeros((ny + 1, nx))
-        eta_south[1:, :] = eta
+        eta_south[1:, :] = eta_for_pressure
         eta_north = np.zeros((ny + 1, nx))
-        eta_north[:-1, :] = eta
+        eta_north[:-1, :] = eta_for_pressure
         deta_dy = (eta_north - eta_south) * inv_dy
         h_face_v = np.maximum(h_v + 0.5 * (eta_south + eta_north), 0.05)
 
@@ -379,6 +382,11 @@ def simulate_local_tide(
 
         flux_u = u_new * h_face_u * u_active
         flux_v = v_new * h_face_v * v_active
+        if balance_parent:
+            # Prescribed parent transport imbalance is treated as a background
+            # source/sink; continuity only integrates the child perturbation.
+            flux_u = flux_u - uf_target * h_face_u * u_active
+            flux_v = flux_v - vf_target * h_face_v * v_active
         divergence = (flux_u[:, 1:] - flux_u[:, :-1]) * inv_dx + (
             flux_v[1:, :] - flux_v[:-1, :]
         ) * inv_dy

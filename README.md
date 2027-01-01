@@ -71,15 +71,16 @@ Config: `configs/runs/wellington-tide.yaml`.
 - **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
   `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
   the harbour run and selected automatically by zoom/pan. `wellington-coast-001`
-  takes its base current/sea-level background from the NZ macro grid (via
-  `--use-macro-background`) plus Open-Meteo hourly wind/wave, a 1.5% wind-drift
-  vector and a deep-water Stokes-drift approximation. `makara-wave-001` is now
-  rebuilt with `--parent-run wellington-coast-001`: parent fields are sampled
-  onto the 100 m Makara mask/depth without adding a second independent
-  macro/wind drift, so Makara matches its parent layer. They are explicit
-  pilots without SWAN breaking/refraction/radiation-stress/rip-current physics
-  yet and use coarse GEBCO bathymetry. Build/run steps and limitations are
-  documented in `docs/makara-pilot.md`.
+  is rebuilt from the macro-driven dynamic nested 2D shallow-water chain
+  (`scripts/run_nested2d_model.py`), replacing the old uniform macro point +
+  wind/Stokes drift field. `makara-wave-001` is rebuilt with
+  `--parent-run wellington-coast-001` as a balanced nested 2D shallow-water
+  child forced by the parent run, so the Makara field corresponds to its
+  parent layer with spatially varied local response instead of copying a
+  uniform drift field. They are explicit pilots without SWAN
+  breaking/refraction/radiation-stress/rip-current physics yet and use coarse
+  GEBCO bathymetry. Build/run steps and limitations are documented in
+  `docs/makara-pilot.md`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,
   waves, rainfall or Coriolis, fixed wet/dry mask, 160 m grid, bathymetry is
   interpolated, tide curve from high/low tables, not calibrated against
