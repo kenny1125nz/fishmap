@@ -40,6 +40,7 @@ const state = {
   areaDragStart: null,
   areaDragLastLatLng: null,
   lastAreaSelectionTime: 0,
+  timeRulerKey: "",
 };
 
 const API_BASE =
@@ -2458,44 +2459,100 @@ function buildTimeSlider() {
   const defaultIndex = preferred >= 0 ? preferred : 0;
   state.timeIndex = defaultIndex;
 
-  const timesCount = times.length;
-  const many = timesCount > 12;
+  $("time-play").disabled = times.length < 2;
+  state.timeRulerKey = "";
+  setTimeIndex(defaultIndex, false);
+}
+
+function scenarioIsoAtMinute(minute) {
+  const first = String(state.run?.times?.[0] ?? "");
+  const match = first.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!match) return first;
+  const base = Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+  );
+  return new Date(base + minute * 60000).toISOString().slice(0, 16);
+}
+
+function timeDayGroups() {
+  const groups = [];
+  (state.run?.times ?? []).forEach((iso, index) => {
+    const key = dateKey(iso);
+    let group = groups[groups.length - 1];
+    if (!group || group.key !== key) {
+      group = { key, start: index, end: index };
+      groups.push(group);
+    }
+    group.end = index;
+  });
+  return groups;
+}
+
+function renderTimeRuler() {
   const ticks = $("time-ticks");
+  const daysElement = $("time-days");
+  const times = state.run?.times ?? [];
+  if (!ticks || !daysElement || !times.length) return;
+  const mobile = isMobileTimeline();
+  const timeWindow = currentTimelineWindow();
+  const totalMinutes = Math.max(1, state.timeSpanMinutes);
+  const rulerKey = `${mobile ? "m" : "d"}:${timeWindow.start}:${timeWindow.length}`;
+  if (state.timeRulerKey === rulerKey) return;
+  state.timeRulerKey = rulerKey;
+
+  const groups = timeDayGroups();
+  const dayStarts = new Set(
+    groups.map((group) => Math.round(state.timeMinutes[group.start])),
+  );
+  const many = mobile || times.length > 12;
   ticks.innerHTML = "";
   ticks.classList.toggle("many", many);
-  let previousDay = "";
-  times.forEach((iso, index) => {
-    const tick = document.createElement("button");
-    tick.type = "button";
-    tick.className = "time-tick";
-    tick.dataset.index = String(index);
-    tick.tabIndex = -1;
-    tick.style.left = `${(state.timeMinutes[index] / totalMinutes) * 100}%`;
-    const key = dateKey(iso);
-    if (key !== previousDay) {
-      tick.classList.add("day-start");
-      previousDay = key;
-    }
-    if (!many) tick.textContent = shortTime(iso);
-    tick.title = formatTime(iso);
-    tick.addEventListener("click", () => setTimeIndex(index));
-    ticks.append(tick);
-  });
 
-  const daysElement = $("time-days");
+  if (mobile) {
+    const step = 6 * 60;
+    const firstTick = Math.ceil(timeWindow.start / step) * step;
+    for (
+      let minute = firstTick;
+      minute <= timeWindow.end + 0.001;
+      minute += step
+    ) {
+      const tick = document.createElement("button");
+      tick.type = "button";
+      tick.className = "time-tick";
+      tick.tabIndex = -1;
+      tick.style.left = `${((minute - timeWindow.start) / timeWindow.length) * 100}%`;
+      if (dayStarts.has(Math.round(minute))) tick.classList.add("day-start");
+      tick.title = formatTime(scenarioIsoAtMinute(minute));
+      ticks.append(tick);
+    }
+  } else {
+    let previousDay = "";
+    times.forEach((iso, index) => {
+      const tick = document.createElement("button");
+      tick.type = "button";
+      tick.className = "time-tick";
+      tick.dataset.index = String(index);
+      tick.tabIndex = -1;
+      tick.style.left = `${(state.timeMinutes[index] / totalMinutes) * 100}%`;
+      const key = dateKey(iso);
+      if (key !== previousDay) {
+        tick.classList.add("day-start");
+        previousDay = key;
+      }
+      if (!many) tick.textContent = shortTime(iso);
+      tick.title = formatTime(iso);
+      tick.addEventListener("click", () => setTimeIndex(index));
+      ticks.append(tick);
+    });
+  }
+
   daysElement.innerHTML = "";
   daysElement.hidden = !many;
   if (many) {
-    const groups = [];
-    times.forEach((iso, index) => {
-      const key = dateKey(iso);
-      let group = groups[groups.length - 1];
-      if (!group || group.key !== key) {
-        group = { key, start: index, end: index };
-        groups.push(group);
-      }
-      group.end = index;
-    });
     groups.forEach((group, index) => {
       const startMin = state.timeMinutes[group.start];
       const endMin =
@@ -2503,20 +2560,27 @@ function buildTimeSlider() {
           ? state.timeMinutes[groups[index + 1].start]
           : totalMinutes;
       if (endMin <= startMin) return; // trailing midnight endpoint has no day width
+      const visibleStart = Math.max(startMin, timeWindow.start);
+      const visibleEnd = Math.min(endMin, timeWindow.end);
+      if (visibleEnd <= visibleStart) return;
+      const widthPct =
+        ((visibleEnd - visibleStart) / timeWindow.length) * 100;
+      if (mobile && widthPct < 12) return;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "time-day";
       button.dataset.day = group.key;
-      button.style.left = `${(startMin / totalMinutes) * 100}%`;
-      button.style.width = `${((endMin - startMin) / totalMinutes) * 100}%`;
+      button.style.left = `${((visibleStart - timeWindow.start) / timeWindow.length) * 100}%`;
+      button.style.width = `${widthPct}%`;
       button.textContent = dayLabel(group.key);
       button.title = `Jump to ${dayLabel(group.key)}`;
-      button.addEventListener("click", () => setTimeIndex(group.start));
+      button.addEventListener("click", () => {
+        const target = Math.max(startMin, timeWindow.start);
+        setTimeIndex(nearestTimeIndex(target), true);
+      });
       daysElement.append(button);
     });
   }
-  $("time-play").disabled = timesCount < 2;
-  setTimeIndex(defaultIndex, false);
 }
 
 function nearestTimeIndex(minutes) {
@@ -2716,7 +2780,9 @@ function updateTimeUI() {
       : 0;
   const progress = Math.max(0, Math.min(100, rawProgress));
   slider.style.setProperty("--progress", `${progress.toFixed(2)}%`);
+  renderTimeRuler();
   document.querySelectorAll(".time-tick").forEach((tick) => {
+    if (tick.dataset.index === undefined) return;
     tick.classList.toggle("active", Number(tick.dataset.index) === index);
   });
   document.querySelectorAll(".time-day").forEach((day) => {
@@ -2761,7 +2827,6 @@ function bindMobileTimelineDrag() {
     if (!isMobileTimeline() || drag) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
-    slider.focus({ preventScroll: true });
     const timeWindow = currentTimelineWindow();
     const travel = Math.max(1, wrap.clientWidth - thumbWidth());
     drag = {

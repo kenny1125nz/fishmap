@@ -1557,19 +1557,19 @@ h3 {
   .point-open {
     top: auto;
     right: 12px;
-    bottom: 80px;
+    bottom: 108px;
   }
 
   .map-tool.info-open {
     top: auto;
-    bottom: 80px;
+    bottom: 108px;
     left: 12px;
   }
 
   .point-panel {
     top: auto;
     right: 8px;
-    bottom: 132px;
+    bottom: 160px;
     left: 8px;
     width: auto;
     max-height: 42dvh;
@@ -1580,17 +1580,19 @@ h3 {
     bottom: 8px;
     left: 8px;
     width: auto;
+    align-items: flex-start;
     gap: 8px;
-    padding: 6px 10px;
+    padding: 6px 10px 5px;
     transform: none;
   }
 
   .timeline-main {
-    gap: 0;
+    gap: 1px;
   }
 
   .time-play-group {
     gap: 2px;
+    padding-top: 7px;
   }
 
   .time-play {
@@ -1618,12 +1620,35 @@ h3 {
   }
 
   .timeline-status.error {
-    bottom: 86px;
+    bottom: 112px;
   }
 
   .time-ticks,
+  .time-ticks.many {
+    height: 12px;
+  }
+
+  .time-ticks.many .time-tick {
+    height: 12px;
+  }
+
+  .time-ticks.many .time-tick::before {
+    top: 1px;
+    height: 5px;
+  }
+
+  .time-ticks.many .time-tick.day-start::before {
+    height: 8px;
+  }
+
   .time-days {
-    display: none;
+    height: 16px;
+  }
+
+  .time-day {
+    height: 16px;
+    padding: 1px 0 0;
+    font-size: 10px;
   }
 
   #time-slider::-webkit-slider-runnable-track {
