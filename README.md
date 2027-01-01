@@ -104,7 +104,8 @@ At the maximum map zoom (18), the point panel exposes **Select area** and
 cell; **Select area** lets you drag any rectangle on the map. The selection is
 snapped outward to the global 10 m grid and limited to 900 cells.
 
-The local API runs a one-way nested shallow-water box at 10 m cell size:
+The local API runs a one-way nested **3D hydrostatic sigma-layer barotropic
+shallow-water box** at 10 m horizontal cells and 8 vertical layers:
 
 - wet/dry geometry sampled from the LINZ Topographic hires coastline mask;
 - **aerial rock detection:** for the selected area, LINZ aerial imagery at zoom
@@ -117,30 +118,36 @@ The local API runs a one-way nested shallow-water box at 10 m cell size:
   detector returns a **pixel-level PNG mask** (shown in the viewer at aerial
   zoom-19 resolution, ~0.22 m/px) and also aggregates coverage per 10 m cell
   for the simulation. Detected rock cells with >=25% coverage become dry
-  obstacles; partial coverage increases local bottom drag. This can catch
-  rocks/reef missing from charts, but may still confuse foam, kelp, wharf
-  structures, shadows or some shallow sediment;
+  obstacles; partial coverage raises the estimated local bed by
+  `min(3 m, 25% depth × roughness)` and adds bottom drag. Rock rise is an
+  estimate, not surveyed bathymetry;
 - local depth sampled on demand from the GWRC Rule 202A depth raster at 10 m
   cell centres (cached globally under `data/cache/detail-depth/`, parent-depth
   fallback when the raster is unavailable);
 - open-boundary elevation and boundary-face velocity forcing interpolated from
-  the parent harbour run, with a 30-minute local warm-up ending at the selected
-  time;
+  the parent harbour run (same horizontal velocity applied across layers at the
+  boundary), with a 30-minute local warm-up ending at the selected time;
+- each layer evolves with horizontal momentum/advection/viscosity, vertical
+  eddy viscosity (0.005 m²/s) and bottom-layer quadratic drag over the local
+  bed/roughness; continuity integrates layer transports to update the free
+  surface;
 - results cached per run/area/time under `data/cache/detail/`.
 
 The result is drawn inside the selected area with a high-contrast double border
 (dark casing + amber line); the pixel-level detected rock mask is shown as a
-crisp magenta overlay. Detection uses NumPy/SciPy/Pillow; OpenCV is not
-required (its main value would be equivalent morphology/contour helpers and
-speed, not a large accuracy jump).
-Clicking any small 10 m cell after the run selects it for local point inspection
-(speed, depth, eastward/northward current, rock cover and cell state) and
-highlights that cell on the map. The static Cloudflare Pages viewer calls
-the same endpoint on `https://fishmap-api.lifejourney.today`, which is tunneled
-to the local API (`127.0.0.1:8787`). The local tunnel config is
-`~/.cloudflared/fishmap-api.yml`; backend CORS allows the Pages and local
-origins. This is a prototype for local relative patterns (tide only, fixed
-mask, no structures/waves) and does not feed back into the harbour model.
+crisp magenta overlay. A floating **Simulated 3D underwater structure** panel
+shows an oblique view of the local bed (depth-coloured), raised rock obstacles
+(magenta columns), translucent water surface and the selected cell’s
+layer-by-layer current arrows.
+Clicking any small 10 m cell selects it for local point inspection
+(depth-avg speed, depth, rock cover, cell state) plus a real vertical
+current-speed profile from the 8 sigma layers. The static Cloudflare Pages
+viewer calls the same endpoint on `https://fishmap-api.lifejourney.today`,
+which is tunneled to the local API (`127.0.0.1:8787`). The local tunnel config
+is `~/.cloudflared/fishmap-api.yml`; backend CORS allows the Pages and local
+origins. This is a tide-only barotropic prototype without wind, waves,
+stratification or wetting/drying, and does not feed back into the harbour
+model.
 
 ## Static site (Cloudflare Pages)
 

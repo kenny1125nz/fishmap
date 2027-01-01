@@ -39,6 +39,8 @@ class LocalTideParameters:
     include_advection: bool = True
     max_dt_seconds: float = 0.5
     cfl_target: float = 0.7
+    n_sigma: int = 8
+    vertical_viscosity: float = 0.005
 
 
 @dataclass

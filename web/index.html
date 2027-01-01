@@ -63,6 +63,22 @@
         <p class="hint">Click any cell to inspect it. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
       </div>
     </section>
+
+    <section id="structure-panel" class="panel structure-panel" aria-labelledby="structure-heading" hidden>
+      <div class="panel-head">
+        <h2 id="structure-heading">Simulated 3D underwater structure</h2>
+        <button type="button" class="panel-toggle" data-target="structure-body" aria-expanded="true" aria-label="Collapse 3D structure">−</button>
+      </div>
+      <div id="structure-body" class="panel-body">
+        <canvas id="structure-canvas" class="structure-canvas" aria-label="Oblique 3D view of local bed, rocks, water surface and vertical current profile"></canvas>
+        <div id="structure-caption" class="structure-caption muted small"></div>
+        <div class="structure-legend">
+          <span><i class="swatch bed"></i>bed depth</span>
+          <span><i class="swatch rock"></i>rocks</span>
+          <span><i class="swatch water"></i>water surface</span>
+        </div>
+      </div>
+    </section>
   </div>
 
   <aside class="panel point-panel" aria-labelledby="point-heading">
@@ -100,7 +116,7 @@
             <h3>On-demand 10 m detail</h3>
             <span id="detail-caption" class="muted small"></span>
           </div>
-          <p class="hint small">At max zoom, select an area and run a 10 m nested shallow-water simulation inside it, using parent currents as boundary forcing. Likely rocks visible in LINZ aerial imagery are detected at pixel level (magenta overlay) and added to the simulation as obstacles/roughness. Click any 10 m cell after the run to inspect it.</p>
+          <p class="hint small">At max zoom, select an area and run a 10 m nested 3D sigma-layer shallow-water simulation inside it. Likely rocks visible in LINZ aerial imagery are detected at pixel level (magenta overlay), fused into the local bed/obstacles, and the flow is resolved over 8 vertical layers. Click any 10 m cell after the run to inspect its vertical current profile and 3D column.</p>
           <div class="detail-actions">
             <button type="button" id="detail-select" class="detail-select" aria-pressed="false">Select area</button>
             <button type="button" id="detail-run" class="detail-button">Run 10 m detail</button>
@@ -115,6 +131,11 @@
             </div>
             <div id="detail-point-xy" class="muted small"></div>
             <div id="detail-point-stats" class="stats detail-stats"></div>
+            <div class="profile-head detail-profile-head">
+              <h3>10 m cell vertical profile</h3>
+              <span id="detail-profile-caption" class="muted small"></span>
+            </div>
+            <canvas id="detail-profile-canvas" class="detail-profile-canvas" aria-label="Vertical current-speed profile for the selected 10 m detail cell"></canvas>
           </div>
         </div>
       </div>

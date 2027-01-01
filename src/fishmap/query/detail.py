@@ -31,13 +31,14 @@ import yaml
 from scipy import ndimage
 
 from fishmap.config import REPO_ROOT
-from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
+from fishmap.hydro.local import LocalTideParameters
+from fishmap.hydro.local3d import simulate_local_tide_3d
 from fishmap.pipeline.demo import DemoRun, get_demo_run
 from fishmap.query.rocks import detect_rocks
 from fishmap.query.service import InvalidQueryError, NotFoundError
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 6
+DETAIL_VERSION = 7
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -551,6 +552,19 @@ class DetailService:
                 1.0,
                 np.sqrt(np.clip(rock_fraction[rough_mask] / ROCK_BLOCK_THRESHOLD, 0.0, 1.0)),
             )
+            # Estimated local bed: chart depth with a conservative rock rise in
+            # partially rocky cells; blocked rock cells are emergent obstacles.
+            rock_rise = np.zeros_like(depth0)
+            rock_rise[rough_mask] = np.minimum(
+                3.0,
+                depth0[rough_mask] * 0.25 * roughness[rough_mask],
+            )
+            rock_rise[rock_blocked] = depth0[rock_blocked]
+            sim_depth = np.where(
+                wet_for_sim,
+                np.maximum(depth0 - rock_rise, 1.0),
+                0.0,
+            )
             parent_eta, parent_u, parent_v = self._parent_arrays(run)
             local_x0 = grid.x0 + gx0 * DETAIL_CELL_SIZE_M
             local_y0 = grid.y0 + gy0 * DETAIL_CELL_SIZE_M
@@ -558,9 +572,9 @@ class DetailService:
                 dx=DETAIL_CELL_SIZE_M, dy=DETAIL_CELL_SIZE_M
             )
             try:
-                sim = simulate_local_tide(
+                sim = simulate_local_tide_3d(
                     wet=wet_for_sim,
-                    depth=depth0,
+                    depth=sim_depth,
                     params=params,
                     parent_eta=parent_eta,
                     parent_u=parent_u,
@@ -584,9 +598,52 @@ class DetailService:
                 bool(wet_flat[index] and roughness.reshape(-1)[index] > 0.0)
                 for index in range(cell_count)
             ]
-            speed_flat = sim.speed.reshape(-1)
-            u_flat = sim.u.reshape(-1)
-            v_flat = sim.v.reshape(-1)
+            chart_depth_flat = depth0.reshape(-1)
+            wet0_flat = wet0.reshape(-1)
+            chart_depth_values = [
+                _round_or_none(
+                    chart_depth_flat[index], 2, bool(wet0_flat[index])
+                )
+                for index in range(cell_count)
+            ]
+            rock_rise_values = [
+                round(float(value), 2) for value in rock_rise.reshape(-1)
+            ]
+
+            nz = int(sim.u.shape[0])
+            layer_sigma = [round((k + 0.5) / nz, 4) for k in range(nz)]
+            layer_u: list[list[float | None]] = []
+            layer_v: list[list[float | None]] = []
+            layer_speed: list[list[float | None]] = []
+            for k in range(nz):
+                ku = sim.u[k].reshape(-1)
+                kv = sim.v[k].reshape(-1)
+                ks = sim.speed[k].reshape(-1)
+                layer_u.append(
+                    [
+                        _round_or_none(ku[index], 6, bool(wet_flat[index]))
+                        for index in range(cell_count)
+                    ]
+                )
+                layer_v.append(
+                    [
+                        _round_or_none(kv[index], 6, bool(wet_flat[index]))
+                        for index in range(cell_count)
+                    ]
+                )
+                layer_speed.append(
+                    [
+                        _round_or_none(ks[index], 6, bool(wet_flat[index]))
+                        for index in range(cell_count)
+                    ]
+                )
+
+            u_mean = np.mean(sim.u, axis=0)
+            v_mean = np.mean(sim.v, axis=0)
+            depth_avg_speed = np.where(wet, np.hypot(u_mean, v_mean), 0.0)
+            speed_flat = depth_avg_speed.reshape(-1)
+            u_flat = u_mean.reshape(-1)
+            v_flat = v_mean.reshape(-1)
             depth_flat = sim.depth.reshape(-1)
             speed_values = [
                 _round_or_none(speed_flat[index], 6, bool(wet_flat[index]))
@@ -604,8 +661,12 @@ class DetailService:
                 _round_or_none(v_flat[index], 6, bool(wet_flat[index]))
                 for index in range(cell_count)
             ]
-            wet_speed = sim.speed[wet]
+            wet_speed = depth_avg_speed[wet]
             wet_depth = sim.depth[wet]
+            surface_speed = sim.speed[0][wet]
+            bottom_speed = sim.speed[-1][wet]
+            shear = np.hypot(sim.u[0] - sim.u[-1], sim.v[0] - sim.v[-1])
+            max_shear = shear[wet]
             center_x = local_x0 + 0.5 * nx * DETAIL_CELL_SIZE_M
             center_y = local_y0 + 0.5 * ny * DETAIL_CELL_SIZE_M
             parent_u_at_center = _sample_parent_scalar(
@@ -623,7 +684,7 @@ class DetailService:
                 "detail": True,
                 "detail_version": DETAIL_VERSION,
                 "variable": "current_speed",
-                "label": "10 m detail current speed",
+                "label": "10 m detail depth-avg current speed",
                 "unit": "m/s",
                 "value_range": [0.0, 0.5],
                 "time": run.times[time_index].isoformat(),
@@ -647,7 +708,16 @@ class DetailService:
                 "values": speed_values,
                 "mask": [bool(item) for item in wet_flat],
                 "depth": values_depth,
+                "chart_depth": chart_depth_values,
+                "rock_rise": rock_rise_values,
                 "vectors": {"u": u_values, "v": v_values},
+                "layers": {
+                    "n_sigma": nz,
+                    "sigma": layer_sigma,
+                    "u": layer_u,
+                    "v": layer_v,
+                    "speed": layer_speed,
+                },
                 "rock_fraction": rock_values,
                 "rock_blocked": rock_blocked_values,
                 "rock_rough": rock_rough_values,
@@ -656,6 +726,7 @@ class DetailService:
                     "grid_cells": cell_count,
                     "wet_cells": int(wet.sum()),
                     "dry_cells": int((~wet).sum()),
+                    "n_sigma": nz,
                     "rock_cells": int(
                         (wet0 & (rock_fraction >= 0.02)).sum()
                     ),
@@ -665,6 +736,11 @@ class DetailService:
                     ),
                     "rock_max_fraction": (
                         round(float(rock_fraction[wet0].max()), 3)
+                        if wet0.any()
+                        else 0.0
+                    ),
+                    "rock_rise_max_m": (
+                        round(float(rock_rise[wet0].max()), 2)
                         if wet0.any()
                         else 0.0
                     ),
@@ -681,6 +757,21 @@ class DetailService:
                     "speed_max_cm_s": (
                         round(float(wet_speed.max()) * 100.0, 3)
                         if wet_speed.size
+                        else 0.0
+                    ),
+                    "speed_surface_mean_cm_s": (
+                        round(float(surface_speed.mean()) * 100.0, 3)
+                        if surface_speed.size
+                        else 0.0
+                    ),
+                    "speed_bottom_mean_cm_s": (
+                        round(float(bottom_speed.mean()) * 100.0, 3)
+                        if bottom_speed.size
+                        else 0.0
+                    ),
+                    "max_shear_cm_s": (
+                        round(float(max_shear.max()) * 100.0, 3)
+                        if max_shear.size
                         else 0.0
                     ),
                     "depth_min_m": (
@@ -705,20 +796,26 @@ class DetailService:
                         if self._hires_water_mask(run) is not None
                         else "parent grid mask"
                     ),
+                    "bed_model": (
+                        "chart depth + conservative rock-rise estimate: partial rock "
+                        "cells raised by min(3 m, 25% depth x roughness); blocked rock "
+                        "cells treated as emergent obstacles"
+                    ),
                     "depth": depth_meta,
                     "rocks": rock_meta,
                     "rock_block_threshold": ROCK_BLOCK_THRESHOLD,
                     "rock_roughness_min": ROCK_ROUGHNESS_MIN,
                     "parent_forcing": (
                         "parent elevation on boundary cells + parent velocity on "
-                        "boundary-adjacent faces; linear interpolation between parent "
-                        "output times"
+                        "boundary-adjacent faces (same across sigma layers); linear "
+                        "interpolation between parent output times"
                     ),
                     "limitations": [
                         "one-way nested prototype: local box does not feed back to parent",
-                        "tide-only barotropic physics; no wind, waves, wetting/drying or structures",
-                        "depth sampled from GWRC ~10 m raster where available, parent interpolation fallback elsewhere",
-                        "rock/reef obstacles are a colour heuristic from LINZ aerial imagery; may confuse foam, kelp, boats, shadows or shallow sediment",
+                        "3D is hydrostatic barotropic sigma-layer flow; no wind, waves, stratification, wetting/drying or structures",
+                        "vertical mixing is simple constant eddy viscosity; not calibrated",
+                        "depth sampled from GWRC ~10 m raster where available; rock rise is estimated, not surveyed",
+                        "rock/reef obstacles are a colour/texture heuristic from LINZ aerial imagery; may confuse foam, kelp, boats, shadows or shallow sediment",
                         "not calibrated or validated; not for navigation",
                     ],
                 },

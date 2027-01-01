@@ -812,6 +812,15 @@ function clearDetailPoint() {
   state.detailPoint = null;
   const point = $("detail-point");
   if (point) point.hidden = true;
+  const profileCanvas = $("detail-profile-canvas");
+  if (profileCanvas) {
+    const ctx = profileCanvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, profileCanvas.width, profileCanvas.height);
+  }
+  const profileCaption = $("detail-profile-caption");
+  if (profileCaption) profileCaption.textContent = "";
+  drawDetailProfile();
+  if (state.detail) drawDetailStructure();
 }
 
 function removeDetailLayers() {
@@ -830,6 +839,10 @@ function removeDetailLayers() {
   state.detailArrowLayer?.setSlice(null);
   clearDetailPoint();
   state.detailBounds = null;
+  const structurePanel = $("structure-panel");
+  if (structurePanel) structurePanel.hidden = true;
+  const structureCaption = $("structure-caption");
+  if (structureCaption) structureCaption.textContent = "";
 }
 
 function clearDetail(message = "", isError = false) {
@@ -872,13 +885,13 @@ function renderDetailPoint(i, j) {
     `${Math.round(result.x0 + (i + 0.5) * result.dx).toLocaleString("en-NZ")}, ` +
     `${Math.round(result.y0 + (j + 0.5) * result.dy).toLocaleString("en-NZ")}`;
   const stats = [
-    { label: "Current speed", value: formatCmS(speed) },
+    { label: "Depth-avg speed", value: formatCmS(speed) },
     {
       label: "Water depth",
       value: depth === null || depth === undefined ? "—" : `${depth.toFixed(2)} m`,
     },
-    { label: "Eastward current", value: formatCmS(u) },
-    { label: "Northward current", value: formatCmS(v) },
+    { label: "Eastward (avg)", value: formatCmS(u) },
+    { label: "Northward (avg)", value: formatCmS(v) },
     {
       label: "Rock cover",
       value: `${Math.round(rockFraction * 100)}%`,
@@ -921,6 +934,472 @@ function renderDetailPoint(i, j) {
     className: "detail-cell-highlight",
   }).addTo(state.map);
   $("detail-point").scrollIntoView({ block: "nearest", behavior: "smooth" });
+  drawDetailProfile();
+  drawDetailStructure();
+}
+
+function drawDetailProfile() {
+  const canvas = $("detail-profile-canvas");
+  if (!canvas) return;
+  const result = state.detail;
+  const point = state.detailPoint;
+  const caption = $("detail-profile-caption");
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!result || !point || !result.layers || !width || !height) {
+    if (caption) caption.textContent = "";
+    return;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const index = point.j * result.nx + point.i;
+  const layers = result.layers;
+  const sigmas = layers.sigma || [];
+  const values = (layers.speed || []).map((layer) => {
+    const value = layer[index];
+    return value === null || value === undefined ? null : value * SPEED_TO_CM_S;
+  });
+  const wet = Boolean(result.mask[index]);
+  const hasData = wet && values.some((value) => value !== null);
+  if (!hasData) {
+    ctx.fillStyle = "#64748b";
+    ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("No water column at this cell", width / 2, height / 2);
+    if (caption) {
+      caption.textContent = result.rock_blocked?.[index]
+        ? "rock obstacle"
+        : "land / dry";
+    }
+    return;
+  }
+  const finite = values.filter((value) => value !== null);
+  const maxValue = Math.max(...finite, 0.1);
+  const xMax = Math.max(0.2, maxValue * 1.15);
+  const margin = { top: 12, right: 12, bottom: 22, left: 38 };
+  const plotW = width - margin.left - margin.right;
+  const plotH = height - margin.top - margin.bottom;
+  const accent = "#0f766e";
+  const ink = "#475569";
+  const grid = "#e2e8f0";
+  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = grid;
+  for (let k = 0; k <= 2; k++) {
+    const x = margin.left + (k / 2) * plotW;
+    ctx.beginPath();
+    ctx.moveTo(x, margin.top);
+    ctx.lineTo(x, margin.top + plotH);
+    ctx.stroke();
+    ctx.fillStyle = ink;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(((k / 2) * xMax).toFixed(xMax >= 10 ? 0 : 1), x, margin.top + plotH + 6);
+  }
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  sigmas.forEach((sigma, idx) => {
+    const y = margin.top + sigma * plotH;
+    ctx.strokeStyle = grid;
+    ctx.beginPath();
+    ctx.moveTo(margin.left, y);
+    ctx.lineTo(margin.left + plotW, y);
+    ctx.stroke();
+    if (idx === 0 || idx === sigmas.length - 1 || idx === Math.floor(sigmas.length / 2)) {
+      ctx.fillStyle = ink;
+      ctx.fillText(`σ ${sigma.toFixed(2)}`, margin.left - 6, y);
+    }
+  });
+  ctx.fillStyle = ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("cm/s", margin.left + plotW / 2, height - 13);
+  const xFor = (value) => margin.left + (value / xMax) * plotW;
+  const yFor = (sigma) => margin.top + sigma * plotH;
+  ctx.strokeStyle = accent;
+  ctx.fillStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
+  let drawing = false;
+  ctx.beginPath();
+  values.forEach((value, idx) => {
+    if (value === null) {
+      drawing = false;
+      return;
+    }
+    const x = xFor(value);
+    const y = yFor(sigmas[idx]);
+    if (!drawing) {
+      ctx.moveTo(x, y);
+      drawing = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  });
+  ctx.stroke();
+  values.forEach((value, idx) => {
+    if (value === null) return;
+    ctx.beginPath();
+    ctx.arc(xFor(value), yFor(sigmas[idx]), 3, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = accent;
+    ctx.stroke();
+  });
+  const surface = values[0];
+  const bottom = values[values.length - 1];
+  if (caption) {
+    caption.textContent =
+      `${formatCmS(surface === null ? null : surface / SPEED_TO_CM_S, 2)} surface · ` +
+      `${formatCmS(bottom === null ? null : bottom / SPEED_TO_CM_S, 2)} bed`;
+  }
+}
+
+function drawDetailStructure() {
+  const canvas = $("structure-canvas");
+  const result = state.detail;
+  if (!canvas || !result || canvas.closest("[hidden]")) return;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, "#0b1220");
+  bg.addColorStop(1, "#111c33");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  const nx = result.nx;
+  const ny = result.ny;
+  const dx = result.dx;
+  const dy = result.dy;
+  const widthM = nx * dx;
+  const heightM = ny * dy;
+  const chartDepth = result.chart_depth || [];
+  let maxDepth = 2;
+  for (const value of chartDepth) {
+    if (value !== null && value !== undefined && value > maxDepth) maxDepth = value;
+  }
+  for (const value of result.depth || []) {
+    if (value !== null && value !== undefined && value > maxDepth) maxDepth = value;
+  }
+  const zExag = Math.min(3, Math.max(1.2, 12 / Math.max(maxDepth, 1)));
+  const yaw = 0.62;
+  const pitch = 0.58;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const sinP = Math.sin(pitch);
+  const cosP = Math.cos(pitch);
+  const raw = (px, py, z) => {
+    const xc = px - widthM / 2;
+    const yc = py - heightM / 2;
+    const rx = xc * cosY - yc * sinY;
+    const ry = xc * sinY + yc * cosY;
+    return [rx, ry * sinP - z * zExag * cosP];
+  };
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const px of [0, widthM]) {
+    for (const py of [0, heightM]) {
+      for (const z of [0, -maxDepth]) {
+        const [rx, ry] = raw(px, py, z);
+        minX = Math.min(minX, rx);
+        maxX = Math.max(maxX, rx);
+        minY = Math.min(minY, ry);
+        maxY = Math.max(maxY, ry);
+      }
+    }
+  }
+  const pad = 14;
+  const scale = Math.min(
+    (width - pad * 2) / Math.max(maxX - minX, 1e-6),
+    (height - pad * 2) / Math.max(maxY - minY, 1e-6),
+  );
+  const offsetX = width / 2 - ((minX + maxX) / 2) * scale;
+  const offsetY = height / 2 - ((minY + maxY) / 2) * scale;
+  const project = (px, py, z) => {
+    const [rx, ry] = raw(px, py, z);
+    return [offsetX + rx * scale, offsetY + ry * scale];
+  };
+  const polygon = (points, fill, stroke = null, lineWidth = 1) => {
+    ctx.beginPath();
+    points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point[0], point[1]);
+      else ctx.lineTo(point[0], point[1]);
+    });
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lineWidth;
+      ctx.stroke();
+    }
+  };
+  const quad = (x0, y0, x1, y1, z, fill, stroke, lineWidth) => {
+    polygon(
+      [
+        project(x0, y0, z),
+        project(x1, y0, z),
+        project(x1, y1, z),
+        project(x0, y1, z),
+      ],
+      fill,
+      stroke,
+      lineWidth,
+    );
+  };
+
+  const depthRamp = [
+    [254, 240, 138],
+    [56, 189, 248],
+    [59, 130, 246],
+    [99, 102, 241],
+  ];
+  const rgbString = (color, alpha = 1) =>
+    `rgba(${Math.round(color[0])}, ${Math.round(color[1])}, ${Math.round(color[2])}, ${alpha})`;
+  const rockFraction = result.rock_fraction || [];
+  const rockBlocked = result.rock_blocked || [];
+  const mask = result.mask || [];
+  const cells = [];
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const xc = (i + 0.5) * dx - widthM / 2;
+      const yc = (j + 0.5) * dy - heightM / 2;
+      cells.push({
+        i,
+        j,
+        idx: j * nx + i,
+        order: xc * sinY + yc * cosY,
+      });
+    }
+  }
+  cells.sort((a, b) => a.order - b.order);
+
+  for (const cell of cells) {
+    const { i, j, idx } = cell;
+    const x0 = i * dx;
+    const x1 = (i + 1) * dx;
+    const y0 = j * dy;
+    const y1 = (j + 1) * dy;
+    if (mask[idx]) {
+      const depth =
+        result.depth[idx] ?? chartDepth[idx] ?? 0;
+      const z = -depth;
+      let color = sampleColor(depthRamp, Math.min(1, depth / 40));
+      const frac = rockFraction[idx] || 0;
+      if (frac > 0.005 && !rockBlocked[idx]) {
+        const mix = Math.min(0.65, frac * 2.0);
+        color = color.map(
+          (value, channel) => value * (1 - mix) + [219, 39, 119][channel] * mix,
+        );
+      }
+      quad(
+        x0,
+        y0,
+        x1,
+        y1,
+        z,
+        rgbString(color, 0.95),
+        "rgba(15, 23, 42, 0.28)",
+        0.5,
+      );
+    } else if (rockBlocked[idx]) {
+      const baseDepth = chartDepth[idx] ?? result.depth?.[idx] ?? 6;
+      const zBottom = -baseDepth;
+      const zTop = 0.35;
+      const c = [
+        project(x0, y0, zBottom),
+        project(x1, y0, zBottom),
+        project(x1, y1, zBottom),
+        project(x0, y1, zBottom),
+      ];
+      const t = [
+        project(x0, y0, zTop),
+        project(x1, y0, zTop),
+        project(x1, y1, zTop),
+        project(x0, y1, zTop),
+      ];
+      const sideShades = ["#9d174d", "#be185d", "#831843", "#be185d"];
+      for (let edge = 0; edge < 4; edge++) {
+        const next = (edge + 1) % 4;
+        polygon(
+          [c[edge], c[next], t[next], t[edge]],
+          sideShades[edge],
+          "rgba(15, 23, 42, 0.25)",
+          0.5,
+        );
+      }
+      polygon(t, "#f472b6", "rgba(255, 255, 255, 0.4)", 0.6);
+    } else {
+      quad(
+        x0,
+        y0,
+        x1,
+        y1,
+        0,
+        "rgba(148, 163, 184, 0.62)",
+        "rgba(15, 23, 42, 0.18)",
+        0.5,
+      );
+    }
+  }
+
+  // Translucent water surface over wet cells.
+  for (const cell of cells) {
+    if (!mask[cell.idx]) continue;
+    const { i, j } = cell;
+    quad(
+      i * dx,
+      j * dy,
+      (i + 1) * dx,
+      (j + 1) * dy,
+      0,
+      "rgba(56, 189, 248, 0.12)",
+      "rgba(186, 230, 253, 0.10)",
+      0.5,
+    );
+  }
+
+  const dp = state.detailPoint;
+  let captionText =
+    "Bed depth, rock obstacles and translucent water surface. Click a 10 m detail cell to show its vertical current profile.";
+  if (dp && dp.i >= 0 && dp.i < nx && dp.j >= 0 && dp.j < ny) {
+    const idx = dp.j * nx + dp.i;
+    const xCenter = (dp.i + 0.5) * dx;
+    const yCenter = (dp.j + 0.5) * dy;
+    if (mask[idx]) {
+      const depth = result.depth[idx] ?? 0;
+      quad(
+        dp.i * dx,
+        dp.j * dy,
+        (dp.i + 1) * dx,
+        (dp.j + 1) * dy,
+        -depth,
+        null,
+        "#22d3ee",
+        2,
+      );
+      const p0 = project(xCenter, yCenter, 0);
+      const p1 = project(xCenter, yCenter, -depth);
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.75)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.lineTo(p1[0], p1[1]);
+      ctx.stroke();
+      ctx.restore();
+      const layers = result.layers;
+      if (layers?.sigma && layers?.speed) {
+        const nLayers = layers.n_sigma || layers.sigma.length;
+        const minDim = Math.min(widthM, heightM);
+        for (let layerIndex = 0; layerIndex < nLayers; layerIndex++) {
+          const speed = layers.speed[layerIndex]?.[idx];
+          const u = layers.u?.[layerIndex]?.[idx];
+          const v = layers.v?.[layerIndex]?.[idx];
+          if (
+            speed === null ||
+            speed === undefined ||
+            u === null ||
+            u === undefined ||
+            v === null ||
+            v === undefined
+          ) {
+            continue;
+          }
+          const mag = Math.hypot(u, v);
+          if (mag < 1e-7) continue;
+          const sigma = layers.sigma[layerIndex];
+          const z = -sigma * depth;
+          const lenM =
+            minDim * 0.07 +
+            minDim * 0.17 * Math.min(1, speed / SPEED_SCALE_MAX);
+          const ux = u / mag;
+          const uy = v / mag;
+          const a = project(
+            xCenter - (ux * lenM) / 2,
+            yCenter - (uy * lenM) / 2,
+            z,
+          );
+          const b = project(
+            xCenter + (ux * lenM) / 2,
+            yCenter + (uy * lenM) / 2,
+            z,
+          );
+          ctx.strokeStyle = "rgba(2, 6, 23, 0.8)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(a[0], a[1]);
+          ctx.lineTo(b[0], b[1]);
+          ctx.stroke();
+          ctx.strokeStyle = "#fde68a";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(a[0], a[1]);
+          ctx.lineTo(b[0], b[1]);
+          ctx.stroke();
+          const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+          const head = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(
+            b[0] - head * Math.cos(angle - Math.PI / 6),
+            b[1] - head * Math.sin(angle - Math.PI / 6),
+          );
+          ctx.lineTo(b[0], b[1]);
+          ctx.lineTo(
+            b[0] - head * Math.cos(angle + Math.PI / 6),
+            b[1] - head * Math.sin(angle + Math.PI / 6),
+          );
+          ctx.stroke();
+        }
+      }
+      const surfaceSpeed = result.layers?.speed?.[0]?.[idx];
+      const bottomSpeed =
+        result.layers?.speed?.[
+          (result.layers?.n_sigma || result.layers?.speed?.length || 1) - 1
+        ]?.[idx];
+      captionText =
+        `Cell i ${dp.i} · j ${dp.j} · depth ${depth.toFixed(
+          1,
+        )} m · surface ${formatCmS(surfaceSpeed)} · bed ${formatCmS(
+          bottomSpeed,
+        )} · rock ${Math.round((rockFraction[idx] || 0) * 100)}%`;
+    } else {
+      const isRock = Boolean(rockBlocked[idx]);
+      captionText = `Cell i ${dp.i} · j ${dp.j} · ${
+        isRock ? "rock obstacle" : "land / dry"
+      } · rock ${Math.round((rockFraction[idx] || 0) * 100)}%`;
+    }
+    quad(
+      dp.i * dx,
+      dp.j * dy,
+      (dp.i + 1) * dx,
+      (dp.j + 1) * dy,
+      0,
+      null,
+      "rgba(34, 211, 238, 0.65)",
+      1.2,
+    );
+  }
+  const caption = $("structure-caption");
+  if (caption) caption.textContent = captionText;
 }
 
 function showDetail(result, key) {
@@ -997,17 +1476,23 @@ function showDetail(result, key) {
       ? ` · rocks ${stats.rock_cells} (${stats.rock_blocked_cells ?? 0} blocked)`
       : " · rocks none detected";
   setDetailStatus(
-    `10 m detail${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
+    `10 m 3D detail${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
       stats.grid_cells ?? result.nx * result.ny
     } wet · ${range} · mean ${formatNumber(
       stats.speed_mean_cm_s,
       2,
     )} cm/s · parent ${formatNumber(stats.parent_speed_cm_s, 2)} cm/s · ${
-      diag.n_steps
-    } steps${rockNote}`,
+      stats.n_sigma ?? result.layers?.n_sigma ?? 8
+    } layers · ${diag.n_steps} steps${rockNote}`,
   );
   refreshAreaPreview();
   updateDetailControls();
+  const structurePanel = $("structure-panel");
+  if (structurePanel) {
+    structurePanel.hidden = false;
+    structurePanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  requestAnimationFrame(() => drawDetailStructure());
 }
 
 async function runDetail() {
@@ -1544,8 +2029,14 @@ function populateControls() {
 }
 
 function observeResize() {
-  const observer = new ResizeObserver(() => drawProfile());
+  const observer = new ResizeObserver(() => {
+    drawProfile();
+    drawDetailProfile();
+    drawDetailStructure();
+  });
   observer.observe($("profile-canvas"));
+  observer.observe($("detail-profile-canvas"));
+  observer.observe($("structure-canvas"));
 }
 
 function bindEvents() {
@@ -1608,6 +2099,8 @@ function initPanels() {
         // The profile canvas has zero size while hidden; draw after layout.
         requestAnimationFrame(() => {
           drawProfile();
+          drawDetailProfile();
+          drawDetailStructure();
           state.arrowLayer?.redraw();
           state.detailArrowLayer?.redraw();
         });

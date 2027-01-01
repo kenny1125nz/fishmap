@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from fishmap.api.app import app
 from fishmap.contracts import GridSpec
 from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
+from fishmap.hydro.local3d import simulate_local_tide_3d
 from fishmap.query.service import QueryService
 
 
@@ -155,3 +156,24 @@ def test_local_detail_solver_preserves_parent_flow():
     assert np.all(np.isfinite(result.speed))
     assert 0.01 < float(result.speed.mean()) < 0.1
     assert set(result.diagnostics) >= {"n_steps", "dt_seconds", "cfl_gravity_wave"}
+
+    layered = simulate_local_tide_3d(
+        wet=np.ones((10, 10), dtype=bool),
+        depth=np.full((10, 10), 10.0),
+        params=LocalTideParameters(
+            dx=16, dy=16, warmup_seconds=60, n_sigma=4
+        ),
+        parent_eta=parent_eta,
+        parent_u=parent_u,
+        parent_v=parent_v,
+        parent_times=times,
+        parent_grid=grid,
+        local_x0=160,
+        local_y0=160,
+        target_time_index=1,
+    )
+    assert layered.speed.shape == (4, 10, 10)
+    assert np.all(np.isfinite(layered.speed))
+    assert 0.01 < float(layered.speed.mean()) < 0.1
+    assert layered.diagnostics["n_sigma"] == 4
+    assert layered.diagnostics["model"].startswith("3D")
