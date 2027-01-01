@@ -20,6 +20,7 @@ const state = {
 };
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
+const SPEED_SCALE_MAX = 0.5; // m/s; fixed reference for colour scale and arrow length
 
 const PALETTES = {
   current_speed: [
@@ -427,7 +428,7 @@ function buildFieldCanvas(slice) {
       // currents and strong choke currents both get a smooth colour gradient.
       const normalized =
         slice.variable === "current_speed"
-          ? Math.sqrt(Math.max(0, value) / 0.5)
+          ? Math.sqrt(Math.max(0, value) / SPEED_SCALE_MAX)
           : (value - low) / span;
       const color = sampleColor(colors, normalized);
       image.data[p] = Math.round(color[0]);
@@ -555,23 +556,6 @@ const ArrowLayer = window.L
         if (!slice?.vectors || !$("vectors-toggle").checked) return;
         const { nx, ny, vectors } = slice;
         const stride = Math.max(5, Math.round(Math.min(nx, ny) / 14));
-        const sampledSpeeds = [];
-        for (let j = Math.floor(stride / 2); j < ny; j += stride) {
-          for (let i = Math.floor(stride / 2); i < nx; i += stride) {
-            const index = j * nx + i;
-            const u = vectors.u[index];
-            const v = vectors.v[index];
-            if (u === null || u === undefined || v === null || v === undefined) continue;
-            sampledSpeeds.push(Math.hypot(u, v));
-          }
-        }
-        if (!sampledSpeeds.length) return;
-        sampledSpeeds.sort((a, b) => a - b);
-        const p90 = sampledSpeeds[Math.floor(sampledSpeeds.length * 0.9)] || 0;
-        // Scale arrows to the 90th percentile so basin currents remain visible;
-        // stronger choke currents are capped at the same maximum arrow length.
-        const speedRef = Math.max(0.03, p90);
-        if (speedRef < 1e-9) return;
 
         const bounds = gridGeoBounds();
         const frame = gridProjectionFrame(slice, bounds);
@@ -586,7 +570,9 @@ const ArrowLayer = window.L
           Math.hypot(p1.x - p0.x, p1.y - p0.y),
           Math.hypot(p2.x - p0.x, p2.y - p0.y),
         );
-        const maxArrowLength = 0.72 * stride * cellPx;
+        // Fixed reference: 0.5 m/s maps to the longest arrow. Length stays
+        // linearly proportional to speed (no percentile scaling or minimum length).
+        const maxArrowLength = 0.85 * stride * cellPx;
 
         ctx.save();
         ctx.lineCap = "round";
@@ -603,13 +589,14 @@ const ArrowLayer = window.L
             const v = vectors.v[index];
             if (u === null || v === null) continue;
             const speed = Math.hypot(u, v);
-            if (speed < 0.005) continue;
+            if (speed < 1e-4) continue;
+            const length = Math.min(
+              maxArrowLength * 1.05,
+              (speed / SPEED_SCALE_MAX) * maxArrowLength,
+            );
+            if (length < 1) continue; // sub-pixel arrows are not visible
 
             const p = cellPoint(i, j);
-            const length = Math.max(
-              5,
-              Math.min(maxArrowLength, (speed / speedRef) * maxArrowLength),
-            );
             const dx = (u / speed) * length;
             const dy = -(v / speed) * length;
             const x0 = p.x - dx / 2;
@@ -622,7 +609,7 @@ const ArrowLayer = window.L
             ctx.stroke();
 
             const angle = Math.atan2(dy, dx);
-            const head = Math.max(3.5, Math.min(7, Math.hypot(dx, dy) * 0.32));
+            const head = Math.max(2, Math.min(7, Math.hypot(dx, dy) * 0.32));
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.lineTo(
@@ -1029,7 +1016,9 @@ function updateLegend(slice) {
     ? `(${slice.unit} · √ scale)`
     : `(${slice.unit})`;
   $("legend-min").textContent = formatAxisValue(isSpeed ? 0 : slice.value_range[0]);
-  $("legend-max").textContent = formatAxisValue(isSpeed ? 0.5 : slice.value_range[1]);
+  $("legend-max").textContent = formatAxisValue(
+    isSpeed ? SPEED_SCALE_MAX : slice.value_range[1],
+  );
   $("legend-bar").style.background = legendGradient(slice.variable);
   $("legend-bar").title = isSpeed
     ? "Square-root colour scale: 0–0.50 m/s (low basin speeds expanded, high choke speeds compressed)"
