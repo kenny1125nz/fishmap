@@ -26,34 +26,33 @@ restoration and current context.
 ## Model and runtime
 
 - Model: **SDXL-Turbo** (`stabilityai/sdxl-turbo`) via `diffusers`
-  **image-to-image**, conditioned on the actual selected-area LINZ aerial crop
-  (512 × 512 resized init image), with scientific depth/rock/current context
-  added to the prompt. The output therefore follows the real coastline/rock
-  layout much better than the earlier text-only version.
+  **text-to-image** using the scientific cutaway reference prompt (trimmed to
+  the CLIP 77-token limit) with the selected area's approximate mean depth
+  substituted. The image is prompt/illustration-driven, not a pixel-conditioned
+  reconstruction of the selected rock layout; the actual selected-area rock
+  layout remains in the dense 3D structure view and the deterministic data
+  overlay.
 - GPU: RTX 3060 12 GB.
-- Generation: 4 steps, strength 0.62, 512 × 512, guidance 0.0; ~1 s after
-  model load.
+- Generation: 2 steps, 512 × 512, guidance 0.0; ~0.75 s after model load.
 - First request after API start also pays pipeline load (~several seconds).
 - Model cache: `data/cache/huggingface/` (gitignored).
 - Python extras: `pip install -e ".[ml]"` (torch, diffusers, transformers,
   accelerate, safetensors).
 - Generated PNG cache: `data/cache/illustrations/{run_id}/` (gitignored).
-- If the selected aerial crop is unavailable, the init image falls back to a
-  deterministic cross-section schematic; if torch/diffusers/model are
-  unavailable, the service returns that schematic-only image.
+- If torch/diffusers/model are unavailable, the service returns a
+  deterministic cross-section schematic instead.
 
 ## Prompt template
 
-The prompt is neutral/scientific and stays under the CLIP token limit:
+The prompt follows the scientific cutaway reference composition and stays
+under the CLIP token limit:
 
 ```text
-Scientifically styled underwater structure visualisation of a shallow rocky
-seabed, transparent turquoise water column, rugged rock outcrops and reef
-margins, irregular rocky and sandy seabed, tidal current streamlines and
-eddies, whitewater around exposed rocks, neutral documentary marine survey
-style, realistic underwater textures, detailed, no fish, no boats, no people,
-no text, no labels; approximately <depth> metres deep, rock cover <pct> percent,
-current <dir>
+Scientific 3D cutaway of shallow underwater seabed under choppy foamy ocean,
+<depth> m deep, rocky outcrops, rocky sandy seabed, transparent water column,
+colour-coded current streamlines and eddies, whitewater over rocks, plan-view
+inset, cross-section inset, north arrow, scale bar, marine engineering
+infographic, labels
 ```
 
 Text labels are deliberately **not** requested from the diffusion model
@@ -108,5 +107,8 @@ or Escape.
   currents or whitewater.
 - It is for illustrative context only; do not use for navigation, safety or as
   an accurate bathymetry/current product.
+- The diffusion model does not know the exact selected-area rock layout when
+  using the cutaway reference prompt; generated labels/insets are illustrative
+  and may contain garbled text. Real numeric overlay data is added separately.
 - Prompt length is limited by the diffusion model's CLIP token window; the
-  current template keeps key structure/reef/current terms inside that window.
+  current template is trimmed to fit that window.

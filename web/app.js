@@ -1699,13 +1699,15 @@ async function generateIllustration(regenerate = false) {
     }
     if (status) {
       const modelLabel =
-        data.model === "sdxl-turbo-img2img"
-          ? "SDXL-Turbo (aerial-conditioned)"
-          : data.model === "sdxl-turbo"
-            ? "SDXL-Turbo"
-            : data.model === "sd-turbo"
-              ? "SD-Turbo"
-              : "schematic fallback";
+        data.model === "sdxl-turbo-scientific-cutaway"
+          ? "SDXL-Turbo · scientific cutaway prompt"
+          : data.model === "sdxl-turbo-img2img"
+            ? "SDXL-Turbo (aerial-conditioned)"
+            : data.model === "sdxl-turbo"
+              ? "SDXL-Turbo"
+              : data.model === "sd-turbo"
+                ? "SD-Turbo"
+                : "schematic fallback";
       status.textContent =
         `${modelLabel} · ${data.width}×${data.height} · illustrative only${data.cached ? " · cached" : ""}`;
     }

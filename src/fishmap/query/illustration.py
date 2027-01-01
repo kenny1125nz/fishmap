@@ -22,24 +22,23 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from fishmap.config import REPO_ROOT
-from fishmap.pipeline.demo import get_demo_run
-from fishmap.query import rocks
 
 HF_HOME = REPO_ROOT / "data" / "cache" / "huggingface"
 os.environ.setdefault("HF_HOME", str(HF_HOME))
 
 MODEL_ID = "stabilityai/sdxl-turbo"
-ILLUSTRATION_VERSION = 4
+ILLUSTRATION_VERSION = 5
 IMAGE_SIZE = 512
 CACHE_DIR = REPO_ROOT / "data" / "cache" / "illustrations"
 
-_PROMPT_BASE = (
-    "Scientifically styled underwater structure visualisation of a shallow "
-    "rocky seabed, transparent turquoise water column, rugged rock outcrops "
-    "and reef margins, irregular rocky and sandy seabed, tidal current "
-    "streamlines and eddies, whitewater around exposed rocks, neutral "
-    "documentary marine survey style, realistic underwater textures, detailed, "
-    "no fish, no boats, no people, no text, no labels"
+# Scientific cutaway prompt adapted from the reference image-generation brief,
+# trimmed to fit the CLIP 77-token window (depth is substituted per detail box).
+_PROMPT_TEMPLATE = (
+    "Scientific 3D cutaway of shallow underwater seabed under choppy foamy "
+    "ocean, {depth} m deep, rocky outcrops, rocky sandy seabed, transparent "
+    "water column, colour-coded current streamlines and eddies, whitewater "
+    "over rocks, plan-view inset, cross-section inset, north arrow, scale "
+    "bar, marine engineering infographic, labels"
 )
 
 _PIPELINE = None
@@ -54,11 +53,11 @@ def _get_pipeline():
         if _PIPELINE is not None:
             return _PIPELINE
         import torch
-        from diffusers import AutoPipelineForImage2Image
+        from diffusers import AutoPipelineForText2Image
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        pipe = AutoPipelineForImage2Image.from_pretrained(
+        pipe = AutoPipelineForText2Image.from_pretrained(
             MODEL_ID,
             torch_dtype=torch.float16,
             variant="fp16",
@@ -68,41 +67,6 @@ def _get_pipeline():
         pipe.set_progress_bar_config(disable=True)
         _PIPELINE = pipe
         return pipe
-
-
-def _build_init_image(
-    run_id: str,
-    detail: dict[str, Any],
-    *,
-    cell_i: int | None = None,
-    cell_j: int | None = None,
-) -> tuple[Image.Image, str]:
-    """Build the img2img conditioning image from the actual selected aerial crop."""
-    try:
-        run = get_demo_run()
-        if run.run_id == run_id:
-            chosen = rocks.load_box_aerial(
-                run,
-                gx0=int(detail["gx0"]),
-                gy0=int(detail["gy0"]),
-                gx1=int(detail["gx1"]),
-                gy1=int(detail["gy1"]),
-                enable_fetch=True,
-            )
-            if chosen is not None:
-                mx0, my0, mx1, my1 = rocks.box_pixel_bounds(chosen)
-                crop = chosen["arr"][my0:my1, mx0:mx1, :]
-                if crop.size:
-                    image = Image.fromarray(
-                        np.clip(crop, 0, 255).astype(np.uint8)
-                    ).convert("RGB")
-                    image = image.resize(
-                        (IMAGE_SIZE, IMAGE_SIZE), Image.Resampling.LANCZOS
-                    )
-                    return image, "aerial_img2img"
-    except Exception:
-        pass
-    return _build_schematic(detail, cell_i=cell_i, cell_j=cell_j), "schematic_img2img"
 
 
 def _build_schematic(
@@ -362,38 +326,37 @@ class IllustrationService:
                         pass
             else:
                 directory.mkdir(parents=True, exist_ok=True)
-                init_image, conditioning = _build_init_image(
-                    run_id, detail, cell_i=cell_i, cell_j=cell_j
+                schematic = _build_schematic(
+                    detail, cell_i=cell_i, cell_j=cell_j
                 )
-                image = init_image
+                image = schematic
+                conditioning = "schematic_only"
                 try:
                     import torch
 
                     pipe = _get_pipeline()
-                    depth_note = (
-                        f"approximately {summary.get('depth_mean_m')} metres deep"
-                        if summary.get("depth_mean_m") is not None
-                        else "shallow water"
+                    depth_value = summary.get("depth_mean_m")
+                    depth_text = (
+                        f"{float(depth_value):.0f}"
+                        if depth_value is not None
+                        else "5"
                     )
-                    prompt = (
-                        f"{_PROMPT_BASE}; {depth_note}, rock cover "
-                        f"{summary.get('rock_cover_pct')} percent, current "
-                        f"{summary.get('current_direction')}"
-                    )
+                    prompt = _PROMPT_TEMPLATE.format(depth=depth_text)
                     generator = torch.Generator(
                         device="cuda" if torch.cuda.is_available() else "cpu"
                     ).manual_seed(int(seed))
                     image = pipe(
                         prompt=prompt,
-                        image=init_image,
-                        strength=0.62,
-                        num_inference_steps=4,
+                        num_inference_steps=2,
                         guidance_scale=0.0,
+                        width=IMAGE_SIZE,
+                        height=IMAGE_SIZE,
                         generator=generator,
                     ).images[0]
-                    model_used = "sdxl-turbo-img2img"
+                    model_used = "sdxl-turbo-scientific-cutaway"
+                    conditioning = "reference_prompt_text2img"
                 except Exception:
-                    image = init_image
+                    image = schematic
                     model_used = "schematic_only"
                     prompt = "deterministic schematic fallback"
                     conditioning = "fallback"
@@ -411,7 +374,7 @@ class IllustrationService:
                             "conditioning": conditioning,
                             "seed": int(seed),
                             "prompt": prompt
-                            if model_used == "sdxl-turbo-img2img"
+                            if model_used == "sdxl-turbo-scientific-cutaway"
                             else None,
                             "summary": summary,
                         },
@@ -426,8 +389,8 @@ class IllustrationService:
             "width": IMAGE_SIZE,
             "height": IMAGE_SIZE,
             "model": model_used,
-            "conditioning": "aerial_img2img"
-            if model_used == "sdxl-turbo-img2img"
+            "conditioning": "reference_prompt_text2img"
+            if model_used == "sdxl-turbo-scientific-cutaway"
             else "schematic_only",
             "seed": int(seed),
             "cached": cached,
