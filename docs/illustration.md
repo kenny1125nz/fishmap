@@ -18,55 +18,45 @@ deterministically by the viewer, and the user interprets it.
 
 ## Model and runtime
 
-Primary provider: **Cloudflare Workers AI FLUX.2 [dev]**
-(`@cf/black-forest-labs/flux-2-dev`) via the Cloudflare REST API.
+**Public site policy: local RTX 3060 only.** No external image API/token is
+called when visitors press the illustration button. Stronger external APIs
+(OpenAI GPT Image, Gemini Nano Banana, Cloudflare FLUX.2, etc.) can give better
+prompt adherence, but wiring them into the public site would let visitors spend
+the owner's tokens; any future external provider must be a private/rate-limited
+server-side setup with explicit opt-in, not the public default.
 
-- Request: multipart form-data with the **full scientific-cutaway reference
-  prompt** (depth substituted from the detail box) and the **actual selected
-  area LINZ aerial crop as `input_image_0` reference** (512×512 PNG), so the
-  generated water/rock layout follows the real selected shoreline structure.
-- Output: 1024×1024 image with cutaway, streamlines, plan/cross-section insets,
-  labels/scale bar style; generation took ~18 s in local testing.
-- Authentication: uses `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` env
-  vars if set, otherwise the local Wrangler OAuth login
-  (`~/.config/.wrangler/config/default.toml`). Account id is discovered via the
-  Cloudflare API when needed.
-- Cache: `data/cache/illustrations/{run_id}/` (gitignored).
-
-Fallback chain if Cloudflare/FLUX.2 is unavailable:
-
-1. local **SDXL-Turbo** scientific reference prompt (RTX 3060 / `diffusers`,
-   512×512, ~0.75 s after load, cached under `data/cache/huggingface/`);
-2. deterministic cross-section schematic image.
+- Model: local **SDXL-Turbo** (`stabilityai/sdxl-turbo`) via `diffusers`,
+  RTX 3060 12 GB, 512×512, 2 steps, guidance 0.0; ~0.75 s after model load.
+- Prompt: compressed scientific 3D-cutaway reference prompt (under the CLIP
+  77-token window) with the selected area's approximate mean depth.
+- It is prompt/illustration-driven and does **not** feed the selected aerial
+  pixels into the model; layout/rock structure is approximate/hallucinated. The
+  actual selected-area rock structure remains in the dense 3D structure view
+  and deterministic overlay.
+- Cache: generated PNGs in `data/cache/illustrations/{run_id}/`; model weights
+  in `data/cache/huggingface/` (both gitignored).
+- If torch/diffusers/model are unavailable, returns a deterministic
+  cross-section schematic.
 
 Optional Python extras: `pip install -e ".[ml]"` (torch, diffusers,
-transformers, accelerate, safetensors, httpx).
+transformers, accelerate, safetensors).
 
 ## Prompt
 
-The full reference prompt is sent (FLUX.2 accepts long prompts), substituting
-the selected area's approximate mean depth:
+The prompt follows the scientific cutaway reference composition and stays
+under the CLIP token limit:
 
 ```text
-Create a scientifically styled 3D cutaway illustration of a shallow underwater
-seabed beneath choppy, foamy ocean water, approximately <depth> metres deep.
-The scene should feature: rocky outcrops aligned along an underwater feature;
-an irregular rocky and sandy seabed; a transparent water column revealing the
-underwater terrain; directional water currents flowing around and between the
-rocky outcrops; colour-coded streamlines illustrating incoming currents,
-accelerated flow, turbulent zones and swirling eddies; wave breaking and
-white-water turbulence around the exposed rocks.
-Use image 0 as the real aerial reference for the shoreline and rock/reef
-layout: keep the water/rock spatial arrangement from the reference image.
-Include scientific annotations: Incoming Wave / Current; Rocky Outcrop (near
-surface); Turbulent Flow (eddies); Irregular Rocky Seabed; Water Depth
-approximately <depth> m; Water velocity legend (0.0-1.0 m/s).
-Composition: main 3D perspective cutaway view; smaller overhead plan-view
-inset; smaller side cross-section inset; north arrow and illustrative 0-20 m
-scale bar; professional marine engineering and coastal hydrodynamics
-visualisation style; clear labels, realistic underwater textures and
-scientific presentation quality.
+Scientific 3D cutaway of shallow underwater seabed under choppy foamy ocean,
+<depth> m deep, rocky outcrops, rocky sandy seabed, transparent water column,
+colour-coded current streamlines and eddies, whitewater over rocks, plan-view
+inset, cross-section inset, north arrow, scale bar, marine engineering
+infographic, labels
 ```
+
+SDXL-Turbo cannot reliably render exact text annotations or obey the full
+composition; labels/insets may be stylized or pseudo-text. Real numeric data is
+supplied by the deterministic viewer overlay.
 
 ## API
 
@@ -111,13 +101,13 @@ or Escape.
 
 ## Limitations
 
-- Visual content is generative/illustrative: it uses the selected aerial crop
-  as a reference but can still invent or misplace rocks, currents, whitewater
-  and annotations.
+- Visual content is generative/illustrative and can invent or misplace rocks,
+  currents, whitewater and annotations; it is not conditioned on the selected
+  aerial pixels.
 - Generated labels/inset text may contain misspellings or pseudo-text; real
   numbers are supplied by the deterministic viewer overlay.
 - It is for illustrative context only; do not use for navigation, safety or as
   an accurate bathymetry/current product.
-- Cloudflare Workers AI calls depend on valid local Wrangler OAuth/API token
-  permissions and account AI availability; failures fall back to local
-  SDXL-Turbo / schematic.
+- Public-site generation runs only on the local RTX 3060; this avoids spending
+  owner API tokens. Local GPU availability affects whether generation succeeds
+  (otherwise schematic fallback).

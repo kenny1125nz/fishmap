@@ -152,20 +152,22 @@ with the selected 10 m cell’s layer-by-layer current arrows drawn on top. Only
 the flow simulation remains 10 m × 10 m × 8 sigma layers.
 
 Below the dense view, an optional **Illustrative underwater structure** button
-generates a 1024×1024 scientific-cutaway scene using **Cloudflare Workers AI
-FLUX.2 [dev]** (`@cf/black-forest-labs/flux-2-dev`) with the full reference
-prompt and the **actual selected-area aerial crop as `input_image_0` reference**.
-This stronger provider follows the cutaway infographic composition and anchors
-the water/rock layout to the selected shoreline. Authentication uses
-`CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` or the local Wrangler OAuth
-login; images are cached per box/time/cell/seed. Fallback chain: local
-SDXL-Turbo scientific prompt → deterministic schematic. Real depth range, rock
-cover and current direction/speed (surface and bed) are overlaid
-deterministically; the image is explicitly labelled AI-generated/not to scale
-and is not fed back into the simulation. Both the dense 3D structure view and
-the illustration have ⤢ expand buttons that open large modal views (click
-illustration / Escape / backdrop closes). See `docs/illustration.md`; install
-the optional `ml` extra for local fallback/model helpers.
+generates a 512×512 scientific-cutaway-style scene locally on the **RTX 3060**
+with **SDXL-Turbo** and a compressed reference prompt (mean depth substituted).
+No external image API/token is called by the public site, avoiding visitor
+usage of the owner's AI tokens. The image is prompt-driven/hallucinated rather
+than conditioned on the selected aerial pixels; real selected-area rock
+structure remains in the dense 3D view and deterministic overlay. Images are
+cached per box/time/cell/seed; if torch/diffusers/model are unavailable it
+falls back to a deterministic schematic. Real depth range, rock cover and
+current direction/speed (surface and bed) are overlaid deterministically; the
+image is explicitly labelled AI-generated/not to scale and is not fed back into
+the simulation. Both the dense 3D structure view and the illustration have ⤢
+expand buttons that open large modal views (click illustration / Escape /
+backdrop closes). See `docs/illustration.md`; install the optional `ml` extra
+for local model support. (Stronger external APIs such as OpenAI GPT Image or
+Gemini Nano Banana could be added later behind a private/rate-limited
+server-side setup, not on the public default path.)
 Clicking any small 10 m cell selects it for local point inspection
 (depth-avg speed, POC water depth, rock cover, cell state, bed confidence/
 source) plus a real vertical current-speed profile from the 8 sigma layers. The static Cloudflare Pages

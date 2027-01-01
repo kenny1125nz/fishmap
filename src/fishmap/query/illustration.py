@@ -1,8 +1,8 @@
-"""Illustrative underwater-structure image generation POC.
+"""Illustrative underwater-structure image generation POC (local RTX only).
 
-Primary provider: Cloudflare Workers AI FLUX.2 [dev], conditioned on the actual
-selected-area aerial crop plus the full scientific-cutaway reference prompt.
-Fallback: local SDXL-Turbo scientific prompt, then deterministic schematic.
+Uses local SDXL-Turbo on the RTX 3060 with a scientific 3D-cutaway reference
+prompt. No external image API/token is called by the public site. Falls back to
+a deterministic schematic if torch/diffusers/model are unavailable.
 The output is explicitly illustrative/synthetic and is not used by the
 simulation.
 """
@@ -15,7 +15,6 @@ import io
 import math
 import os
 import threading
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -23,172 +22,14 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from fishmap.config import REPO_ROOT
-from fishmap.pipeline.demo import get_demo_run
-from fishmap.query import rocks
 
 HF_HOME = REPO_ROOT / "data" / "cache" / "huggingface"
 os.environ.setdefault("HF_HOME", str(HF_HOME))
 
 MODEL_ID = "stabilityai/sdxl-turbo"
-CLOUDFLARE_MODEL = "@cf/black-forest-labs/flux-2-dev"
-ILLUSTRATION_VERSION = 6
+ILLUSTRATION_VERSION = 7
 IMAGE_SIZE = 512
 CACHE_DIR = REPO_ROOT / "data" / "cache" / "illustrations"
-
-_CF_CREDENTIALS: tuple[str, str] | None = None
-
-
-def _cloudflare_credentials() -> tuple[str, str] | None:
-    """Return (account_id, token) from env or the local Wrangler OAuth login."""
-    global _CF_CREDENTIALS
-    if _CF_CREDENTIALS is not None:
-        return _CF_CREDENTIALS
-    token = (
-        os.environ.get("CLOUDFLARE_API_TOKEN")
-        or os.environ.get("CLOUDFLARE_API_KEY")
-        or ""
-    ).strip()
-    account = (
-        os.environ.get("CLOUDFLARE_ACCOUNT_ID")
-        or os.environ.get("CF_ACCOUNT_ID")
-        or ""
-    ).strip()
-    if not token:
-        path = Path.home() / ".config" / ".wrangler" / "config" / "default.toml"
-        if path.exists():
-            try:
-                cfg = tomllib.loads(path.read_text(encoding="utf-8"))
-                token = str(cfg.get("oauth_token") or "").strip()
-            except Exception:
-                token = ""
-    if not token:
-        return None
-    if not account:
-        try:
-            import httpx
-
-            response = httpx.get(
-                "https://api.cloudflare.com/client/v4/accounts",
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=20,
-            )
-            response.raise_for_status()
-            accounts = response.json().get("result") or []
-            if accounts:
-                account = str(accounts[0].get("id") or "")
-        except Exception:
-            account = ""
-    if not account:
-        return None
-    _CF_CREDENTIALS = (account, token)
-    return _CF_CREDENTIALS
-
-
-def _cloudflare_prompt(summary: dict[str, Any]) -> str:
-    depth = summary.get("depth_mean_m")
-    depth_text = f"{float(depth):.0f}" if depth is not None else "5"
-    return (
-        "Create a scientifically styled 3D cutaway illustration of a shallow "
-        "underwater seabed beneath choppy, foamy ocean water, approximately "
-        f"{depth_text} metres deep. The scene should feature: rocky outcrops "
-        "aligned along an underwater feature; an irregular rocky and sandy "
-        "seabed; a transparent water column revealing the underwater terrain; "
-        "directional water currents flowing around and between the rocky "
-        "outcrops; colour-coded streamlines illustrating incoming currents, "
-        "accelerated flow, turbulent zones and swirling eddies; wave breaking "
-        "and white-water turbulence around the exposed rocks. "
-        "Use image 0 as the real aerial reference for the shoreline and "
-        "rock/reef layout: keep the water/rock spatial arrangement from the "
-        "reference image. "
-        "Include scientific annotations: Incoming Wave / Current; Rocky "
-        "Outcrop (near surface); Turbulent Flow (eddies); Irregular Rocky "
-        "Seabed; Water Depth approximately "
-        f"{depth_text} m; Water velocity legend (0.0-1.0 m/s). "
-        "Composition: main 3D perspective cutaway view; smaller overhead "
-        "plan-view inset; smaller side cross-section inset; north arrow and "
-        "illustrative 0-20 m scale bar; professional marine engineering and "
-        "coastal hydrodynamics visualisation style; clear labels, realistic "
-        "underwater textures and scientific presentation quality."
-    )
-
-
-def _build_aerial_reference(
-    run_id: str,
-    detail: dict[str, Any],
-    *,
-    cell_i: int | None = None,
-    cell_j: int | None = None,
-) -> tuple[Image.Image, str]:
-    """Return a 512x512 reference image for image-conditioned generation."""
-    try:
-        run = get_demo_run()
-        if run.run_id == run_id:
-            chosen = rocks.load_box_aerial(
-                run,
-                gx0=int(detail["gx0"]),
-                gy0=int(detail["gy0"]),
-                gx1=int(detail["gx1"]),
-                gy1=int(detail["gy1"]),
-                enable_fetch=True,
-            )
-            if chosen is not None:
-                mx0, my0, mx1, my1 = rocks.box_pixel_bounds(chosen)
-                crop = chosen["arr"][my0:my1, mx0:mx1, :]
-                if crop.size:
-                    image = Image.fromarray(
-                        np.clip(crop, 0, 255).astype(np.uint8)
-                    ).convert("RGB")
-                    return (
-                        image.resize(
-                            (IMAGE_SIZE, IMAGE_SIZE), Image.Resampling.LANCZOS
-                        ),
-                        "aerial_reference",
-                    )
-    except Exception:
-        pass
-    return _build_schematic(detail, cell_i=cell_i, cell_j=cell_j), "schematic_reference"
-
-
-def _generate_cloudflare(
-    prompt: str, reference: Image.Image, seed: int
-) -> Image.Image | None:
-    creds = _cloudflare_credentials()
-    if creds is None:
-        return None
-    account, token = creds
-    try:
-        import httpx
-
-        buffer = io.BytesIO()
-        reference.save(buffer, format="PNG")
-        files = {
-            "input_image_0": ("reference.png", buffer.getvalue(), "image/png")
-        }
-        data = {
-            "prompt": prompt,
-            "width": "1024",
-            "height": "1024",
-            "steps": "25",
-            "guidance": "3.5",
-            "seed": str(int(seed)),
-        }
-        response = httpx.post(
-            f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/"
-            f"{CLOUDFLARE_MODEL}",
-            headers={"Authorization": f"Bearer {token}"},
-            data=data,
-            files=files,
-            timeout=300,
-        )
-        if response.status_code != 200:
-            return None
-        payload = response.json()
-        b64 = (payload.get("result") or {}).get("image")
-        if not b64:
-            return None
-        return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
-    except Exception:
-        return None
 
 # Scientific cutaway prompt adapted from the reference image-generation brief,
 # trimmed to fit the CLIP 77-token window (depth is substituted per detail box).
@@ -493,57 +334,39 @@ class IllustrationService:
                 schematic = _build_schematic(
                     detail, cell_i=cell_i, cell_j=cell_j
                 )
-                reference, reference_kind = _build_aerial_reference(
-                    run_id, detail, cell_i=cell_i, cell_j=cell_j
-                )
                 image = schematic
                 prompt = None
-                # Primary: Cloudflare Workers AI FLUX.2 [dev] with aerial reference.
-                depth_value = summary.get("depth_mean_m")
-                cloudflare_prompt = _cloudflare_prompt(summary)
-                cloudflare_image = _generate_cloudflare(
-                    cloudflare_prompt, reference, int(seed)
-                )
-                if cloudflare_image is not None:
-                    image = cloudflare_image
-                    model_used = "cloudflare-flux-2-dev"
-                    conditioning = f"{reference_kind}_flux2_dev"
-                    prompt = cloudflare_prompt
-                    width, height = image.size
-                else:
-                    # Fallback: local SDXL-Turbo text-to-image cutaway prompt.
-                    try:
-                        import torch
+                try:
+                    import torch
 
-                        pipe = _get_pipeline()
-                        depth_text = (
-                            f"{float(depth_value):.0f}"
-                            if depth_value is not None
-                            else "5"
-                        )
-                        prompt = _PROMPT_TEMPLATE.format(depth=depth_text)
-                        generator = torch.Generator(
-                            device="cuda"
-                            if torch.cuda.is_available()
-                            else "cpu"
-                        ).manual_seed(int(seed))
-                        image = pipe(
-                            prompt=prompt,
-                            num_inference_steps=2,
-                            guidance_scale=0.0,
-                            width=IMAGE_SIZE,
-                            height=IMAGE_SIZE,
-                            generator=generator,
-                        ).images[0]
-                        model_used = "sdxl-turbo-scientific-cutaway"
-                        conditioning = "reference_prompt_text2img"
-                        width, height = image.size
-                    except Exception:
-                        image = schematic
-                        model_used = "schematic_only"
-                        conditioning = f"{reference_kind}_schematic_fallback"
-                        prompt = "deterministic schematic fallback"
-                        width, height = image.size
+                    pipe = _get_pipeline()
+                    depth_value = summary.get("depth_mean_m")
+                    depth_text = (
+                        f"{float(depth_value):.0f}"
+                        if depth_value is not None
+                        else "5"
+                    )
+                    prompt = _PROMPT_TEMPLATE.format(depth=depth_text)
+                    generator = torch.Generator(
+                        device="cuda" if torch.cuda.is_available() else "cpu"
+                    ).manual_seed(int(seed))
+                    image = pipe(
+                        prompt=prompt,
+                        num_inference_steps=2,
+                        guidance_scale=0.0,
+                        width=IMAGE_SIZE,
+                        height=IMAGE_SIZE,
+                        generator=generator,
+                    ).images[0]
+                    model_used = "sdxl-turbo-scientific-cutaway"
+                    conditioning = "local_rtx_reference_prompt_text2img"
+                    width, height = image.size
+                except Exception:
+                    image = schematic
+                    model_used = "schematic_only"
+                    conditioning = "schematic_fallback"
+                    prompt = "deterministic schematic fallback"
+                    width, height = image.size
                 buffer = io.BytesIO()
                 image.save(buffer, format="PNG")
                 data = buffer.getvalue()

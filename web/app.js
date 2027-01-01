@@ -1699,17 +1699,15 @@ async function generateIllustration(regenerate = false) {
     }
     if (status) {
       const modelLabel =
-        data.model === "cloudflare-flux-2-dev"
-          ? "Cloudflare FLUX.2 dev · aerial reference"
-          : data.model === "sdxl-turbo-scientific-cutaway"
-            ? "SDXL-Turbo · scientific cutaway prompt"
-            : data.model === "sdxl-turbo-img2img"
-              ? "SDXL-Turbo (aerial-conditioned)"
-              : data.model === "sdxl-turbo"
-                ? "SDXL-Turbo"
-                : data.model === "sd-turbo"
-                  ? "SD-Turbo"
-                  : "schematic fallback";
+        data.model === "sdxl-turbo-scientific-cutaway"
+          ? "SDXL-Turbo · local RTX · scientific cutaway prompt"
+          : data.model === "sdxl-turbo-img2img"
+            ? "SDXL-Turbo · local RTX"
+            : data.model === "sdxl-turbo"
+              ? "SDXL-Turbo · local RTX"
+              : data.model === "sd-turbo"
+                ? "SD-Turbo · local RTX"
+                : "schematic fallback";
       status.textContent =
         `${modelLabel} · ${data.width}×${data.height} · illustrative only${data.cached ? " · cached" : ""}`;
     }
