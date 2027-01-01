@@ -109,7 +109,10 @@ API, which runs a one-way nested 10 × 10 shallow-water box at 16 m resolution:
   time;
 - results cached per run/cell/time under `data/cache/detail/`.
 
-The static Cloudflare Pages viewer calls the same endpoint on
+The detail result is drawn inside the selected 160 m cell with a
+high-contrast double border (dark casing + amber line) so it is clearly
+distinct from the parent overlay. The static Cloudflare Pages viewer calls the
+same endpoint on
 `https://fishmap-api.lifejourney.today`, which is tunneled to the local API
 (`127.0.0.1:8787`). The local tunnel config is
 `~/.cloudflared/fishmap-api.yml`; backend CORS allows the Pages and local

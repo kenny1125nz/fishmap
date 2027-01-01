@@ -20,6 +20,7 @@ const state = {
   detail: null,
   detailKey: null,
   detailOverlay: null,
+  detailOutline: null,
   detailArrowLayer: null,
   detailRunning: false,
   detailToken: 0,
@@ -596,14 +597,22 @@ function updateDetailControls() {
   clear.disabled = Boolean(state.detailRunning);
 }
 
-function clearDetail(message = "", isError = false) {
-  state.detailToken += 1;
-  state.detailRunning = false;
+function removeDetailLayers() {
   if (state.detailOverlay && state.map) {
     state.map.removeLayer(state.detailOverlay);
   }
   state.detailOverlay = null;
+  if (state.detailOutline && state.map) {
+    state.map.removeLayer(state.detailOutline);
+  }
+  state.detailOutline = null;
   state.detailArrowLayer?.setSlice(null);
+}
+
+function clearDetail(message = "", isError = false) {
+  state.detailToken += 1;
+  state.detailRunning = false;
+  removeDetailLayers();
   state.detail = null;
   state.detailKey = null;
   setDetailStatus(message, isError);
@@ -611,9 +620,7 @@ function clearDetail(message = "", isError = false) {
 }
 
 function showDetail(result, key) {
-  if (state.detailOverlay && state.map) {
-    state.map.removeLayer(state.detailOverlay);
-  }
+  removeDetailLayers();
   const bounds = detailGeoBounds(result.parent_i, result.parent_j);
   const detailSlice = {
     run_id: result.run_id,
@@ -639,6 +646,28 @@ function showDetail(result, key) {
     interactive: false,
     className: "field-overlay detail-overlay",
   }).addTo(state.map);
+  state.detailOutline = L.layerGroup([
+    L.rectangle(bounds, {
+      renderer: state.detailBorderRenderer,
+      pane: "detailArrowPane",
+      interactive: false,
+      color: "#0f172a",
+      weight: 7,
+      opacity: 0.9,
+      fill: false,
+      className: "detail-border detail-border-casing",
+    }),
+    L.rectangle(bounds, {
+      renderer: state.detailBorderRenderer,
+      pane: "detailArrowPane",
+      interactive: false,
+      color: "#fbbf24",
+      weight: 3.5,
+      opacity: 1,
+      fill: false,
+      className: "detail-border detail-border-line",
+    }),
+  ]).addTo(state.map);
   state.detailArrowLayer?.setSlice(detailSlice);
   state.detail = result;
   state.detailKey = key;
@@ -669,11 +698,7 @@ async function runDetail() {
   const j = state.selected.j;
   const timeIndex = state.timeIndex;
   const key = `${state.run.run_id}:${i}:${j}:${timeIndex}`;
-  if (state.detailOverlay && state.map) {
-    state.map.removeLayer(state.detailOverlay);
-  }
-  state.detailOverlay = null;
-  state.detailArrowLayer?.setSlice(null);
+  removeDetailLayers();
   state.detail = null;
   state.detailKey = null;
   const token = ++state.detailToken;
@@ -891,6 +916,9 @@ function setupMap() {
     paneName: "detailArrowPane",
     minStride: 1,
   }).addTo(map);
+  // The map uses preferCanvas; use an explicit SVG renderer in the same top
+  // pane so the detail border stays above the image overlay.
+  state.detailBorderRenderer = L.svg({ pane: "detailArrowPane" }).addTo(map);
   state.selectedMarker = L.marker(bounds.getCenter(), {
     interactive: false,
     keyboard: false,
