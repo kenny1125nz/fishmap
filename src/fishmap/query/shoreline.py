@@ -111,7 +111,7 @@ def estimate_shoreline_bed_poc(
     confidence = np.zeros((ny, nx), dtype=np.float64)
     source = np.full((ny, nx), "land", dtype=object)
     diagnostics: dict[str, Any] = {
-        "model": "POC shoreline bed: chart depth + aerial optical shallow-depth regression + rock mask",
+        "model": "POC shoreline bed: chart depth + aerial shallow-depth model + rock mask",
         "aerial_source": "unavailable",
     }
 
@@ -139,90 +139,170 @@ def estimate_shoreline_bed_poc(
             gy1=gy1,
             enable_fetch=enable_fetch,
         )
+    used_method = "chart_only"
     if chosen is not None and hires_water is not None:
-        brightness, redness, water_fraction, chart_water_px = _cell_aerial_stats(
-            run,
-            gx0=gx0,
-            gy0=gy0,
-            gx1=gx1,
-            gy1=gy1,
-            chosen=chosen,
-            hires_water=hires_water,
-        )
         diagnostics["aerial_source"] = (
             f"LINZ aerial z{int(chosen['zoom'])}"
             + ("" if chosen["online"] else " (local cache)")
         )
-        calibration_mask = (
-            chart_water
-            & ~rock_blocked
-            & (rock_fraction < 0.05)
-            & np.isfinite(brightness)
-            & np.isfinite(redness)
-            & (chart_depth > 0.2)
-        )
-        n_samples = int(calibration_mask.sum())
-        calibration["n_samples"] = n_samples
-        usable = calibration_mask & (chart_depth > 0.2)
-        if n_samples >= 8:
-            y_log = np.log(np.maximum(chart_depth[usable], 0.2))
-            if float(np.std(y_log)) > 0.01:
-                features = np.column_stack(
-                    [
-                        np.ones(n_samples),
-                        brightness[usable],
-                        redness[usable],
-                    ]
+        neural_used = False
+        try:
+            from fishmap.query import shoreline_nn
+
+            bundle = shoreline_nn.load_model()
+        except Exception:
+            bundle = None
+        if bundle is not None:
+            try:
+                patches = shoreline_nn.extract_cell_patches(
+                    chosen,
+                    gx0=gx0,
+                    gy0=gy0,
+                    gx1=gx1,
+                    gy1=gy1,
+                    patch_size=bundle["patch_size"],
                 )
-                target = y_log
-                coeff, *_ = np.linalg.lstsq(features, target, rcond=None)
-                predicted_log = features @ coeff
-                residual = float(np.sum((target - predicted_log) ** 2))
-                total = float(np.sum((target - target.mean()) ** 2))
-                r2 = 1.0 - residual / total if total > 0 else 0.0
-                calibration["r2_log_depth"] = round(float(r2), 3)
-                calibration["coefficients"] = {
-                    "intercept": round(float(coeff[0]), 4),
-                    "brightness": round(float(coeff[1]), 6),
-                    "redness": round(float(coeff[2]), 6),
-                }
-                feature_ok = np.isfinite(brightness) & np.isfinite(redness)
-                optical_depth[feature_ok] = np.clip(
-                    np.exp(
-                        coeff[0]
-                        + coeff[1] * brightness[feature_ok]
-                        + coeff[2] * redness[feature_ok]
-                    ),
-                    0.2,
-                    30.0,
+                flat = patches.reshape((-1,) + patches.shape[-3:])
+                prediction = shoreline_nn.predict_depth(
+                    flat, bundle, mc_samples=8
                 )
-                r2_pos = max(0.0, min(1.0, r2))
-                optical_conf = (
-                    (0.25 + 0.45 * r2_pos)
-                    * np.clip(water_fraction / 0.5, 0.0, 1.0)
-                    * feature_ok
-                )
-                blend_weight = np.clip(
-                    (1.0 - chart_conf) * optical_conf * 1.2,
-                    0.0,
-                    0.65,
-                )
-                blend_weight = np.where(
-                    chart_water & ~rock_blocked & np.isfinite(optical_depth),
-                    blend_weight,
-                    0.0,
-                )
-                blend_weight = np.where(
-                    optical_depth > 0.0, blend_weight, 0.0
-                )
-                use_optical = blend_weight > 0.08
-                depth_est = np.where(
-                    use_optical & chart_water,
-                    chart_depth * (1.0 - blend_weight)
-                    + optical_depth * blend_weight,
-                    chart_depth,
-                )
-                depth_est = np.where(chart_water, np.maximum(depth_est, 0.2), np.nan)
+                if prediction is not None:
+                    pred_depth_flat, pred_std_flat = prediction
+                    pred_depth = pred_depth_flat.reshape(ny, nx)
+                    pred_std = pred_std_flat.reshape(ny, nx)
+                    metrics = bundle.get("metrics") or {}
+                    val = metrics.get("metrics_val") or {}
+                    val_r2 = float(val.get("r2", 0.0) or 0.0)
+                    base_conf = float(
+                        np.clip(0.25 + 0.45 * max(0.0, val_r2), 0.25, 0.75)
+                    )
+                    optical_depth = np.where(chart_water, pred_depth, np.nan)
+                    optical_conf = (
+                        base_conf
+                        * np.exp(-np.clip(pred_std, 0.0, 2.0))
+                        * chart_water
+                    )
+                    blend_weight = np.clip(
+                        (1.0 - chart_conf) * optical_conf * 1.6,
+                        0.0,
+                        0.8,
+                    )
+                    blend_weight = np.where(
+                        chart_water
+                        & ~rock_blocked
+                        & np.isfinite(optical_depth),
+                        blend_weight,
+                        0.0,
+                    )
+                    use_optical = blend_weight > 0.08
+                    depth_est = np.where(
+                        use_optical & chart_water,
+                        chart_depth * (1.0 - blend_weight)
+                        + optical_depth * blend_weight,
+                        chart_depth,
+                    )
+                    depth_est = np.where(
+                        chart_water, np.maximum(depth_est, 0.2), np.nan
+                    )
+                    calibration = {
+                        "model": "ShorelineDepthCNN",
+                        "patch_size": bundle["patch_size"],
+                        "n_val": metrics.get("n_val"),
+                        "val_metrics": val,
+                        "val_shallow_lt5m": metrics.get(
+                            "metrics_val_shallow_lt5m"
+                        ),
+                    }
+                    diagnostics["method"] = "neural_shallow_depth_cnn"
+                    used_method = "neural"
+                    neural_used = True
+            except Exception:
+                neural_used = False
+
+        if not neural_used:
+            brightness, redness, water_fraction, chart_water_px = _cell_aerial_stats(
+                run,
+                gx0=gx0,
+                gy0=gy0,
+                gx1=gx1,
+                gy1=gy1,
+                chosen=chosen,
+                hires_water=hires_water,
+            )
+            calibration_mask = (
+                chart_water
+                & ~rock_blocked
+                & (rock_fraction < 0.05)
+                & np.isfinite(brightness)
+                & np.isfinite(redness)
+                & (chart_depth > 0.2)
+            )
+            n_samples = int(calibration_mask.sum())
+            calibration["n_samples"] = n_samples
+            usable = calibration_mask & (chart_depth > 0.2)
+            if n_samples >= 8:
+                y_log = np.log(np.maximum(chart_depth[usable], 0.2))
+                if float(np.std(y_log)) > 0.01:
+                    features = np.column_stack(
+                        [
+                            np.ones(n_samples),
+                            brightness[usable],
+                            redness[usable],
+                        ]
+                    )
+                    target = y_log
+                    coeff, *_ = np.linalg.lstsq(features, target, rcond=None)
+                    predicted_log = features @ coeff
+                    residual = float(np.sum((target - predicted_log) ** 2))
+                    total = float(np.sum((target - target.mean()) ** 2))
+                    r2 = 1.0 - residual / total if total > 0 else 0.0
+                    calibration["r2_log_depth"] = round(float(r2), 3)
+                    calibration["coefficients"] = {
+                        "intercept": round(float(coeff[0]), 4),
+                        "brightness": round(float(coeff[1]), 6),
+                        "redness": round(float(coeff[2]), 6),
+                    }
+                    feature_ok = np.isfinite(brightness) & np.isfinite(redness)
+                    optical_depth[feature_ok] = np.clip(
+                        np.exp(
+                            coeff[0]
+                            + coeff[1] * brightness[feature_ok]
+                            + coeff[2] * redness[feature_ok]
+                        ),
+                        0.2,
+                        30.0,
+                    )
+                    r2_pos = max(0.0, min(1.0, r2))
+                    optical_conf = (
+                        (0.25 + 0.45 * r2_pos)
+                        * np.clip(water_fraction / 0.5, 0.0, 1.0)
+                        * feature_ok
+                    )
+                    blend_weight = np.clip(
+                        (1.0 - chart_conf) * optical_conf * 1.2,
+                        0.0,
+                        0.65,
+                    )
+                    blend_weight = np.where(
+                        chart_water & ~rock_blocked & np.isfinite(optical_depth),
+                        blend_weight,
+                        0.0,
+                    )
+                    blend_weight = np.where(
+                        optical_depth > 0.0, blend_weight, 0.0
+                    )
+                    use_optical = blend_weight > 0.08
+                    depth_est = np.where(
+                        use_optical & chart_water,
+                        chart_depth * (1.0 - blend_weight)
+                        + optical_depth * blend_weight,
+                        chart_depth,
+                    )
+                    depth_est = np.where(
+                        chart_water, np.maximum(depth_est, 0.2), np.nan
+                    )
+                    diagnostics["method"] = "colour_regression_fallback"
+                    used_method = "colour"
 
     blended_cells = int((blend_weight > 0.08).sum())
     # Apply rock rise/obstacles on top of the blended water depth.
@@ -249,9 +329,10 @@ def estimate_shoreline_bed_poc(
     confidence = np.where(rock_blocked, 0.65, confidence)
     confidence = np.where(chart_water, np.clip(confidence, 0.0, 1.0), np.nan)
 
+    blend_label = "chart+nn" if used_method == "neural" else "chart+optical"
     source = np.where(chart_water, "chart", "land")
     source = np.where(
-        chart_water & (blend_weight > 0.08), "chart+optical", source
+        chart_water & (blend_weight > 0.08), blend_label, source
     )
     source = np.where(raised, "rock_raised", source)
     source = np.where(rock_blocked, "rock_obstacle", source)
@@ -266,12 +347,19 @@ def estimate_shoreline_bed_poc(
         "confidence": confidence,
         "source": source,
     }
+    if used_method == "neural":
+        diagnostics["model"] = (
+            "POC shoreline bed: chart depth + neural CNN aerial shallow-depth model + rock mask"
+        )
+    elif used_method == "colour":
+        diagnostics["model"] = (
+            "POC shoreline bed fallback: chart depth + colour/brightness shallow-depth regression + rock mask"
+        )
     diagnostics.update(
         {
+            "method": used_method,
             "calibration": calibration,
-            "optical_available": bool(
-                calibration.get("r2_log_depth") is not None
-            ),
+            "optical_available": used_method in {"neural", "colour"},
             "blended_cells": blended_cells,
             "chart_only_cells": int(
                 (
@@ -290,7 +378,11 @@ def estimate_shoreline_bed_poc(
                 else 0.0
             ),
             "limitations": [
-                "POC only: shallow optical depth regression is calibrated locally against chart depths in the same box and may be weak or invalid in turbid water, glint or shallow surf",
+                (
+                    "POC shoreline depth CNN trained on GWRC chart-depth labels + LINZ aerial patches; chart labels are weak/sparse near shore and model predictions are estimates"
+                    if used_method == "neural"
+                    else "POC shallow optical colour regression is a fallback because the neural model/checkpoint was unavailable; may be weak in turbid water or glint"
+                ),
                 "chart depth is a navigation-derived grid and is unreliable close to shore",
                 "rock rise and obstacle height are estimated, not surveyed",
                 "bed elevation is relative to Chart Datum in this POC; tide/datum conversion must be handled explicitly by the consuming model",

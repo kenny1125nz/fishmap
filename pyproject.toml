@@ -23,6 +23,9 @@ dev = [
     "mapbox-vector-tile>=2",
     "pytest>=8",
 ]
+ml = [
+    "torch>=2.2",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

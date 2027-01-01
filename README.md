@@ -123,11 +123,16 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   estimate, not surveyed bathymetry;
 - **shoreline bed POC:** chart/GWRC depth (sampled on demand from the Rule
   202A raster at 10 m cell centres, cached under `data/cache/detail-depth/`,
-  parent-depth fallback) is fused with an aerial water-colour shallow-depth
-  proxy (locally calibrated log-depth regression against chart depths) blended
-  only where chart confidence is low near shore. Per-cell bed depth/elevation,
-  confidence and source are returned; rock rise/obstacles are applied on top.
-  See `docs/shoreline-bathymetry.md` for the roadmap and limitations;
+  parent-depth fallback) is fused with a small **CNN shoreline-depth model**
+  (`src/fishmap/query/shoreline_nn.py`) that predicts shallow depth from
+  centred 96 px LINZ aerial RGB patches. The neural estimate is blended mainly
+  where chart confidence is low near shore; without a local model checkpoint
+  the service falls back to the earlier colour-regression POC. Per-cell bed
+  depth/elevation, confidence and source (`chart`, `chart+nn`, `rock_raised`,
+  `rock_obstacle`) are returned; rock rise/obstacles are applied on top.
+  Training script: `scripts/train_shoreline_depth.py`; checkpoint is a local
+  gitignored artifact under `data/models/`. See
+  `docs/shoreline-bathymetry.md` for model metrics, roadmap and limitations;
 - open-boundary elevation and boundary-face velocity forcing interpolated from
   the parent harbour run (same horizontal velocity applied across layers at the
   boundary), with a 30-minute local warm-up ending at the selected time;

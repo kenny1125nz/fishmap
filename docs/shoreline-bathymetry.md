@@ -122,14 +122,38 @@ shelter, layer-specific current/shear, local depth range/confidence.
 For a selected 10 m detail box:
 
 - take chart/GWRC depth as offshore base;
-- use aerial water-colour shallow-depth proxy/calibration where chart depth is
-  shallow/unreliable;
+- estimate shallow shoreline depth with a neural model from LINZ aerial RGB
+  patches, blended only where chart confidence is low;
 - respect rock/land masks and estimate bed rise for rocks;
 - output bed elevation, water depth, confidence and source label per cell;
 - display the shoreline bed estimate and confidence in the detail/3D structure
   view;
 - keep the result explicitly labelled POC / estimated, not charted survey
   depth.
+
+### Current neural POC implementation
+
+- Model: small CNN (`ShorelineDepthCNN`, `src/fishmap/query/shoreline_nn.py`)
+  taking a centred 96 px (~21 m) aerial RGB patch around each 10 m cell and
+  predicting log depth below Chart Datum.
+- Training data: 2,068 shoreline cells from 32 spatial boxes across the
+  harbour, labels from GWRC Rule 202A 10 m chart-depth samples, patches from
+  cached LINZ zoom-19 aerial tiles (`scripts/train_shoreline_depth.py`).
+- Spatial holdout: 7 boxes / 479 samples.
+- Validation (linear depth): MAE 3.39 m, RMSE 4.50 m, R² 0.67; shallow
+  `<5 m` MAE 1.81 m (R² is poor for the narrow shallow range); `<10 m`
+  MAE 1.62 m. This is a weak-label POC, not survey accuracy.
+- Checkpoint: `data/models/shoreline-depth-cnn.pt` (gitignored local artifact;
+  retrain with:
+  ```bash
+  PYTHONPATH=src python scripts/train_shoreline_depth.py
+  ```
+  ).
+- Inference is optional (`ml` extra: `torch`); without a checkpoint/torch the
+  service falls back to the earlier colour-regression shoreline POC.
+- Blending: neural prediction is weighted mainly in shallow/low-chart-
+  confidence cells; deep chart cells stay chart-based. Rock obstacles/rises and
+  confidence remain explicit.
 
 ## Open questions
 
