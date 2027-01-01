@@ -60,9 +60,10 @@ Config: `configs/runs/wellington-tide.yaml`.
   top-level viewer run (`nz-macro-001`) on a 24 × 36 cell / 50 km NZ grid;
   map zoom now goes down to 4 so the whole macro region fits on screen. The
   viewer has no area-selector button: zoom/pan automatically switches from
-  the NZ macro layer to on-demand 2D grids from zoom 8 down to 14
-  (10 km → 100 m cells, macro-forced or parented by a covering fixed local
-  run, coastline-aware divergence-free projection, cached per grid/time), then
+  the NZ macro layer to on-demand 2D grids from zoom 7 down to 14
+  (64 × 64 cells, 20 km → 100 m cells, macro-forced or parented by a covering
+  fixed local run, coastline-aware divergence-free projection, cached per
+  grid/time), then
   to the fixed local runs where available (Coast 500 m, Harbour 160 m, Makara
   Beach 100 m). The 10 m 3D detail solver is never
   auto-run; the user selects it explicitly with 🔍 at maximum zoom.

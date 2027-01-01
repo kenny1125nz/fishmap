@@ -28,8 +28,8 @@ surrounding-ocean background first.
   draw the single-site tide-height wave. At NZ macro and Wellington Coast
   regional scale the timeline uses a neutral track/marker because one tide
   curve is not representative across a large region.
-- Zoom/pan auto-selection: below zoom 8 the NZ macro run is active. From
-  zoom 8 down to zoom 14 the viewer resolves an **on-demand nested 2D grid**
+- Zoom/pan auto-selection: below zoom 7 the NZ macro run is active. From
+  zoom 7 down to zoom 14 the viewer resolves an **on-demand 2D grid**
   centred on the current view (see "On-demand nested 2D grids" below). At
   zoom 14+ inside a configured local site it switches to the finest fixed
   local run that covers the view (Wellington Coast 500 m, Wellington Harbour
@@ -37,13 +37,15 @@ surrounding-ocean background first.
   continues. The 10 m 3D detail simulation is never auto-run: it only runs
   when the user selects a box with 🔍 at maximum zoom on a fixed local run.
 
-## On-demand nested 2D grids (zoom 8+)
+## On-demand nested 2D grids (zoom 7+)
 
 To downscale from the macro layer as the user zooms, the API now builds
-dynamic 2D grids centred on the current view and caches each frame on disk:
+dynamic 2D grids (64 × 64 cells) centred on the current view and caches each
+frame on disk:
 
 | Level | Cell size | Viewer zoom |
 |---|---:|---:|
+| 0 | 20 km | 7–8 |
 | 1 | 10 km | 8–9 |
 | 2 | 5 km | 9–10 |
 | 3 | 2 km | 10–11 |

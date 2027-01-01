@@ -61,7 +61,7 @@ const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
 const FORECAST_TIMEZONE = "Pacific/Auckland";
 const NEST2D_PREFIX = "nest2d-";
-const DYNAMIC_NEST_MIN_ZOOM = 8;
+const DYNAMIC_NEST_MIN_ZOOM = 7;
 const STATIC_LOCAL_MIN_ZOOM = 14;
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];

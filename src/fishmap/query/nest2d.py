@@ -43,13 +43,14 @@ from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 7
-NEST_CELLS = 48
+NEST2D_VERSION = 9
+NEST_CELLS = 64
 NEST_TIMEZONE = "Pacific/Auckland"
 
 # Cell sizes are doubled (or 2.5x) as we step down the hierarchy. The viewer
 # picks a level from zoom; panning recentres the same level on the new view.
 NEST_LEVELS: tuple[dict[str, float], ...] = (
+    {"level": 0, "dx": 20000.0, "zoom_min": 7.0, "zoom_max": 8.0},
     {"level": 1, "dx": 10000.0, "zoom_min": 8.0, "zoom_max": 9.0},
     {"level": 2, "dx": 5000.0, "zoom_min": 9.0, "zoom_max": 10.0},
     {"level": 3, "dx": 2000.0, "zoom_min": 10.0, "zoom_max": 11.0},
@@ -59,6 +60,7 @@ NEST_LEVELS: tuple[dict[str, float], ...] = (
     {"level": 7, "dx": 100.0, "zoom_min": 14.0, "zoom_max": 99.0},
 )
 _PARENT_DX = {
+    20000.0: 50000.0,
     100.0: 250.0,
     250.0: 500.0,
     500.0: 1000.0,
@@ -968,9 +970,9 @@ class Nest2DService:
         }
 
     def resolve(self, *, lat: float, lon: float, zoom: float) -> dict[str, Any]:
-        if zoom < 8.0:
+        if zoom < 7.0:
             raise InvalidQueryError(
-                "Dynamic 2D nests are used at zoom 8 and closer; use the NZ macro run below zoom 8"
+                "Dynamic 2D grids are used at zoom 7 and closer; use the NZ macro run below zoom 7"
             )
         grid, level_meta = self._grid_for_view(lat, lon, zoom)
         # Ensure the view is inside the macro domain; otherwise the macro
