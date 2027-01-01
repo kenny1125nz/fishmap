@@ -11,6 +11,8 @@ const state = {
   arrowLayer: null,
   selectedMarker: null,
   tileErrorShown: false,
+  hiresMask: null,
+  maskAlphaCanvas: null,
 };
 
 const UI_VARIABLES = ["current_speed", "presence"];
@@ -67,6 +69,9 @@ function createApiSource() {
     async listRuns() {
       return fetchJSON("/api/runs");
     },
+    getHiresMaskUrl(runId) {
+      return `/api/runs/${encodeURIComponent(runId)}/water-mask-hires`;
+    },
     async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
       const params = new URLSearchParams({
         variable,
@@ -121,6 +126,9 @@ function createStaticSource() {
   return {
     async listRuns() {
       return [await fetchRun()];
+    },
+    getHiresMaskUrl() {
+      return "/data/water-mask-hires.png";
     },
 
     async getSlice({ variable, species, timeIndex, sigmaIndex }) {
@@ -392,10 +400,61 @@ function buildFieldCanvas(slice) {
   return canvas;
 }
 
+async function loadHiresMask(source, runId) {
+  const url = source.getHiresMaskUrl(runId);
+  if (!url) return null;
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image.naturalWidth > 0 ? image : null;
+  } catch {
+    return null;
+  }
+}
+
+function maskImageToAlphaCanvas(image) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(image, 0, 0);
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imageData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i]; // north-up mask: white = water, black = not water
+    data[i] = 255;
+    data[i + 1] = 255;
+    data[i + 2] = 255;
+    data[i + 3] = alpha;
+  }
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+function buildOverlayCanvas(slice) {
+  const lowRes = buildFieldCanvas(slice);
+  const mask = state.maskAlphaCanvas;
+  if (!mask) return lowRes;
+
+  // Upscale colours smoothly, then clip to the high-resolution coastline mask.
+  const canvas = document.createElement("canvas");
+  canvas.width = mask.width;
+  canvas.height = mask.height;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(lowRes, 0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.drawImage(mask, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  return canvas;
+}
+
 function updateFieldOverlay(slice) {
   if (!state.map) return;
   const bounds = gridGeoBounds();
-  const url = buildFieldCanvas(slice).toDataURL("image/png");
+  const url = buildOverlayCanvas(slice).toDataURL("image/png");
   if (!state.fieldOverlay) {
     state.fieldOverlay = L.imageOverlay(url, bounds, {
       pane: "fieldPane",
@@ -680,6 +739,10 @@ async function init() {
     state.run = runs[0];
     populateControls();
     setupMap();
+    state.hiresMask = await loadHiresMask(state.source, state.run.run_id);
+    state.maskAlphaCanvas = state.hiresMask
+      ? maskImageToAlphaCanvas(state.hiresMask)
+      : null;
     bindEvents();
     initPanels();
     observeResize();

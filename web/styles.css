@@ -51,7 +51,7 @@ body {
 }
 
 .leaflet-image-layer.field-overlay {
-  image-rendering: pixelated;
+  image-rendering: auto;
 }
 
 .leaflet-control-zoom {

@@ -84,6 +84,10 @@ def export_static_site(
         disclaimer=run.disclaimer,
     )
     _write_json(data_dir / "run.json", summary.model_dump(mode="json"))
+    if run.water_mask_hires_path is not None and run.water_mask_hires_path.exists():
+        (data_dir / "water-mask-hires.png").write_bytes(
+            run.water_mask_hires_path.read_bytes()
+        )
 
     water_mask = run.water_mask
     times_dir = data_dir / "times"

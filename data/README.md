@@ -59,7 +59,7 @@ data/raw/linz/topographic/wellington-harbour/ATTRIBUTION.txt
 data/processed/masks/
 ├── wellington-harbour-water-mask.npz      # grid-aligned arrays
 ├── wellington-harbour-water-mask.png      # north-up binary mask for inspection
-├── wellington-harbour-water-mask-hires.png # zoom-14 coastline mask (north-up)
+├── wellington-harbour-water-mask-hires.png # zoom-14 coastline mask, clips the UI overlay
 ├── wellington-harbour-water-mask.json     # metadata / thresholds / attribution
 └── wellington-harbour-water-mask-preview.jpg
 ```

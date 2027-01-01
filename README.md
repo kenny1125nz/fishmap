@@ -127,6 +127,13 @@ and grid metadata. The site config points at it via `water_mask`; if absent,
 the demo falls back to unmasked fields. LINZ data attribution: © LINZ CC BY 4.0.
 The chart is not for navigation.
 
+The simulation fields remain on the 100 × 100 grid (160 m cells), but the viewer
+clips the rendered overlay with `wellington-harbour-water-mask-hires.png`
+(~7 m/px from the zoom-14 vector coastline) so coastlines stay sharp without
+inflating the data. The static export copies it to `dist/data/water-mask-hires.png`;
+the API serves it at `/api/runs/{run_id}/water-mask-hires`. Without it, the
+viewer falls back to the cell mask.
+
 ## Tests
 
 The project deliberately keeps tests minimal; see the testing section in

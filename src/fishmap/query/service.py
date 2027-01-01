@@ -63,6 +63,9 @@ class QueryService:
     def get_run(self, run_id: str) -> RunSummary:
         return self._summary(self._get_run(run_id))
 
+    def water_mask_hires_path(self, run_id: str):
+        return self._get_run(run_id).water_mask_hires_path
+
     # --------------------------------------------------------------- helpers
     @staticmethod
     def _check_time_index(run: DemoRun, time_index: int) -> None:

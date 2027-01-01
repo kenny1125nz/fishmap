@@ -10,18 +10,24 @@ from fishmap.config import REPO_ROOT
 from fishmap.contracts import GridSpec
 
 
+def resolve_data_path(relative_path: str | None) -> Path | None:
+    """Resolve a repo-relative data path, returning None when it does not exist."""
+    if not relative_path:
+        return None
+    path = Path(relative_path)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    return path if path.exists() else None
+
+
 def load_water_mask(relative_path: str | None, grid: GridSpec) -> np.ndarray | None:
     """Return a boolean ``(ny, nx)`` water mask, or ``None`` when unavailable.
 
     The array layout matches the site grid: ``j = 0`` is the southernmost row
     and ``i = 0`` is the westernmost column.
     """
-    if not relative_path:
-        return None
-    path = Path(relative_path)
-    if not path.is_absolute():
-        path = REPO_ROOT / path
-    if not path.exists():
+    path = resolve_data_path(relative_path)
+    if path is None:
         return None
 
     with np.load(path) as data:

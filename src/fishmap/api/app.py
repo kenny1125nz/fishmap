@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from fishmap.contracts import RunSummary
@@ -48,6 +49,18 @@ def get_run(run_id: str) -> RunSummary:
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
         raise  # unreachable; keeps type checkers quiet
+
+
+@app.get("/api/runs/{run_id}/water-mask-hires")
+def get_water_mask_hires(run_id: str) -> FileResponse:
+    try:
+        mask_path = service.water_mask_hires_path(run_id)
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+    if mask_path is None or not mask_path.exists():
+        raise HTTPException(status_code=404, detail="No high-resolution water mask for this run")
+    return FileResponse(mask_path, media_type="image/png", filename="water-mask-hires.png")
 
 
 @app.get("/api/runs/{run_id}/slice")
