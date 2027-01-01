@@ -57,6 +57,44 @@ def nztm2000_to_wgs84(easting: float, northing: float) -> tuple[float, float]:
     return math.degrees(phi), math.degrees(lam)
 
 
+def wgs84_to_nztm2000(lat: float, lon: float) -> tuple[float, float]:
+    """Convert WGS84 latitude/longitude in degrees to NZTM2000 easting/northing."""
+    a = _NZTM_A
+    e2 = _NZTM_E2
+    ep2 = e2 / (1.0 - e2)
+    phi = math.radians(lat)
+    lam = math.radians(lon)
+    sin_phi = math.sin(phi)
+    cos_phi = math.cos(phi)
+    tan_phi = math.tan(phi)
+    n = a / math.sqrt(1.0 - e2 * sin_phi * sin_phi)
+    t = tan_phi * tan_phi
+    c = ep2 * cos_phi * cos_phi
+    aa = (lam - _NZTM_LON0) * cos_phi
+    m = a * (
+        (1.0 - e2 / 4.0 - 3.0 * e2**2 / 64.0 - 5.0 * e2**3 / 256.0) * phi
+        - (3.0 * e2 / 8.0 + 3.0 * e2**2 / 32.0 + 45.0 * e2**3 / 1024.0)
+        * math.sin(2.0 * phi)
+        + (15.0 * e2**2 / 256.0 + 45.0 * e2**3 / 1024.0) * math.sin(4.0 * phi)
+        - (35.0 * e2**3 / 3072.0) * math.sin(6.0 * phi)
+    )
+    x = _NZTM_X0 + _NZTM_K0 * n * (
+        aa
+        + (1.0 - t + c) * aa**3 / 6.0
+        + (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * ep2) * aa**5 / 120.0
+    )
+    y = _NZTM_Y0 + _NZTM_K0 * (
+        m
+        + n * tan_phi * (
+            aa**2 / 2.0
+            + (5.0 - t + 9.0 * c + 4.0 * c * c) * aa**4 / 24.0
+            + (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * ep2)
+            * aa**6 / 720.0
+        )
+    )
+    return x, y
+
+
 class GridSpec(BaseModel):
     """Horizontal site grid plus vertical sigma discretisation.
 

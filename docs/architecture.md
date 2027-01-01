@@ -91,8 +91,9 @@ external sources: official tide/weather · bathymetry · structures · logs/obse
    are part of the contract, never an implicit flag. Every artifact records
    `mode`, `run_time`, `valid_time`, and source versions.
 6. **Offline compute is separate from online serving.** Forecast cycles publish
-   immutable runs. The API and viewer read those runs; the viewer never executes
-   physics inside a request.
+   immutable runs. The viewer never executes physics; on-demand server-side
+   artifacts (nested 2D viewport grids and user-selected 10 m 3D detail) are
+   computed by the API into disk caches on request, not inside the browser.
 7. **`evaluation` is a sidecar.** Production components do not import it. It
    evaluates the same contracts and pipeline that produce forecasts.
 8. **3D readiness belongs in contracts and the query API.** Vertical layers and

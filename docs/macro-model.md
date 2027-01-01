@@ -28,12 +28,55 @@ surrounding-ocean background first.
   draw the single-site tide-height wave. At NZ macro and Wellington Coast
   regional scale the timeline uses a neutral track/marker because one tide
   curve is not representative across a large region.
-- Zoom/pan auto-selection: below zoom 8 the NZ macro run is active; at zoom 8+
-  inside the Wellington Coast grid it switches to the 500 m coast pilot; at
-  zoom 10+ inside Wellington Harbour it switches to the 160 m harbour run; at
-  zoom 11+ inside Makara Beach it switches to the 100 m Makara run. When
-  multiple regions overlap, the finer grid wins. When panning out of a local
-  region, it falls back to the macro run.
+- Zoom/pan auto-selection: below zoom 8 the NZ macro run is active. From
+  zoom 8 down to zoom 14 the viewer resolves an **on-demand nested 2D grid**
+  centred on the current view (see "On-demand nested 2D grids" below). At
+  zoom 14+ inside a configured local site it switches to the finest fixed
+  local run that covers the view (Wellington Coast 500 m, Wellington Harbour
+  160 m, Makara Beach 100 m); outside those sites the dynamic 100 m 2D level
+  continues. The 10 m 3D detail simulation is never auto-run: it only runs
+  when the user selects a box with 🔍 at maximum zoom on a fixed local run.
+
+## On-demand nested 2D grids (zoom 8+)
+
+To downscale from the macro layer as the user zooms, the API now builds
+dynamic 2D grids centred on the current view and caches each frame on disk:
+
+| Level | Cell size | Viewer zoom |
+|---|---:|---:|
+| 1 | 10 km | 8–9 |
+| 2 | 5 km | 9–10 |
+| 3 | 2 km | 10–11 |
+| 4 | 1 km | 11–12 |
+| 5 | 500 m | 12–13 |
+| 6 | 250 m | 13–14 |
+| 7 | 100 m | 14+ (outside fixed local runs) |
+
+- Each grid is 48 × 48 cells, snapped to its cell-size lattice and centred on
+  the map view. Small pans within the inner half of the active grid keep the
+  same cached grid; crossing a zoom level or panning near an edge resolves a
+  new one.
+- Forcing is one-way from the parent: Level 1 samples the NZ macro snapshot at
+  the target time; each finer level is driven by a parent dynamic box that
+  covers it with a two-parent-cell margin.
+- Each level runs the 2D depth-averaged shallow-water solver
+  (`hydro/local.py::simulate_local_tide`) with parent elevation/velocity on
+  open boundaries. Because global macro currents are not mass-balanced with
+  finer local bathymetry, the dynamic nest uses a parent restoring term
+  (600 s velocity, 30 s elevation) to keep the adjustment bounded and stable.
+- Geometry/depth are sampled from the finest static site source covering each
+  cell (Makara 100 m, Harbour 160 m, Coast 500 m, otherwise macro), falling
+  back to the parent nest. This is deliberately a bridge: arbitrary-region
+  shoreline/bathymetry ingestion is still coarse outside existing sites.
+- Times are 169 hourly frames (7 local days, `Pacific/Auckland`) matching the
+  other forecast runs; each frame is solved on demand and cached under
+  `data/cache/nest2d/` keyed by grid and target time. Switching time or
+  panning to a new grid computes only the newly required parent/frame chain.
+- API: `POST /api/nests/resolve` (`{lat, lon, zoom}`) returns a run summary
+  with `dynamic: true` and `nest` metadata; `GET /api/nests/{run_id}/slice`,
+  `/point`, and `/profile` serve the same query contract as static runs.
+- 3D 10 m detail stays explicit: it is only available at maximum zoom on a
+  fixed local run selected with 🔍. The viewer does not prefetch 3D detail.
 
 ## Level 1 — Cook Strait / Wellington regional nest (next)
 

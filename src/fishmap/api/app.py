@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from fishmap.contracts import RunSummary
 from fishmap.query import InvalidQueryError, NotFoundError, QueryService
 from fishmap.query.detail import DetailService
+from fishmap.query.nest2d import Nest2DService
 from fishmap.query.illustration import IllustrationService
 
 WEB_DIR = Path(__file__).resolve().parents[3] / "web"
@@ -42,6 +43,7 @@ app.add_middleware(
 )
 service = QueryService()
 detail_service = DetailService()
+nest2d_service = Nest2DService()
 illustration_service = IllustrationService()
 
 
@@ -51,6 +53,12 @@ class DetailRequest(BaseModel):
     gx1: int
     gy1: int
     time_index: int = 0
+
+
+class NestResolveRequest(BaseModel):
+    lat: float
+    lon: float
+    zoom: float
 
 
 class IllustrationRequest(DetailRequest):
@@ -173,6 +181,86 @@ def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
             gx1=request.gx1,
             gy1=request.gy1,
             time_index=request.time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.post("/api/nests/resolve")
+def post_nest_resolve(request: NestResolveRequest) -> dict[str, Any]:
+    try:
+        return nest2d_service.resolve(
+            lat=request.lat,
+            lon=request.lon,
+            zoom=request.zoom,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.get("/api/nests/{run_id}/slice")
+def get_nest_slice(
+    run_id: str,
+    variable: str,
+    species: str | None = None,
+    time_index: int = 0,
+    sigma_index: int = 0,
+    include_vectors: bool = False,
+) -> dict[str, Any]:
+    try:
+        return nest2d_service.slice(
+            run_id,
+            variable=variable,
+            species=species,
+            time_index=time_index,
+            sigma_index=sigma_index,
+            include_vectors=include_vectors,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.get("/api/nests/{run_id}/point")
+def get_nest_point(
+    run_id: str,
+    x: float,
+    y: float,
+    species: str | None = None,
+    time_index: int = 0,
+) -> dict[str, Any]:
+    try:
+        return nest2d_service.point(
+            run_id,
+            x=x,
+            y=y,
+            species=species,
+            time_index=time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.get("/api/nests/{run_id}/profile")
+def get_nest_profile(
+    run_id: str,
+    variable: str,
+    x: float,
+    y: float,
+    species: str | None = None,
+    time_index: int = 0,
+) -> dict[str, Any]:
+    try:
+        return nest2d_service.profile(
+            run_id,
+            variable=variable,
+            x=x,
+            y=y,
+            species=species,
+            time_index=time_index,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)

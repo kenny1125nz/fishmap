@@ -60,8 +60,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   top-level viewer run (`nz-macro-001`) on a 24 × 36 cell / 50 km NZ grid;
   map zoom now goes down to 4 so the whole macro region fits on screen. The
   viewer has no area-selector button: zoom/pan automatically switches from
-  NZ macro to Wellington Coast (z≥8), Wellington Harbour (z≥10, 160 m) or
-  Makara Beach (z≥11, 100 m), choosing the finer grid where regions overlap.
+  the NZ macro layer to on-demand nested 2D grids from zoom 8 down to 14
+  (10 km → 100 m cells, parent-forced by the previous level, cached per
+  grid/time), then to the fixed local runs where available (Coast 500 m,
+  Harbour 160 m, Makara Beach 100 m). The 10 m 3D detail solver is never
+  auto-run; the user selects it explicitly with 🔍 at maximum zoom.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.
@@ -127,6 +130,10 @@ API endpoints:
 - `POST /api/runs/{run_id}/detail` with JSON
   `{"gx0": 835, "gy0": 803, "gx1": 845, "gy1": 813, "time_index": 36}`
   (global 10 m cell indices)
+- `POST /api/nests/resolve` with `{"lat": -41.29, "lon": 174.78, "zoom": 10}`
+  resolves an on-demand nested 2D grid for the current view; then
+  `GET /api/nests/{run_id}/slice`, `/point`, and `/profile` serve it like a
+  regular run. Results cache frame-by-frame under `data/cache/nest2d/`.
 
 ### On-demand 10 m detail
 

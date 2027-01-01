@@ -39,6 +39,8 @@ class LocalTideParameters:
     include_advection: bool = True
     max_dt_seconds: float = 0.5
     cfl_target: float = 0.7
+    relax_tau_seconds: float = 0.0
+    relax_eta_tau_seconds: float = 0.0
     n_sigma: int = 8
     vertical_viscosity: float = 0.005
     boundary_velocity_relax_seconds: float = 30.0
@@ -271,6 +273,13 @@ def simulate_local_tide(
     v[forced_v] = vf0[forced_v]
     eta[forced] = eta0[forced]
 
+    relax_tau = float(params.relax_tau_seconds)
+    relax_eta_tau = float(params.relax_eta_tau_seconds) or relax_tau
+    if relax_tau > 0.0 or relax_eta_tau > 0.0:
+        eta_target, _uc_target, _vc_target, uf_target, vf_target = snapshot(0)
+    else:
+        eta_target = uf_target = vf_target = None
+
     drag = float(params.drag_coefficient)
     viscosity = float(params.horizontal_viscosity)
     include_advection = bool(params.include_advection)
@@ -359,6 +368,14 @@ def simulate_local_tide(
         v_new *= v_active
         u_new[forced_u] = uf_b[forced_u]
         v_new[forced_v] = vf_b[forced_v]
+        if relax_tau > 0.0:
+            alpha = min(1.0, dt / relax_tau)
+            u_new += alpha * (uf_target - u_new) * u_active
+            v_new += alpha * (vf_target - v_new) * v_active
+            u_new *= u_active
+            v_new *= v_active
+            u_new[forced_u] = uf_b[forced_u]
+            v_new[forced_v] = vf_b[forced_v]
 
         flux_u = u_new * h_face_u * u_active
         flux_v = v_new * h_face_v * v_active
@@ -366,6 +383,9 @@ def simulate_local_tide(
             flux_v[1:, :] - flux_v[:-1, :]
         ) * inv_dy
         eta_new = eta - dt * divergence
+        if relax_eta_tau > 0.0:
+            alpha = min(1.0, dt / relax_eta_tau)
+            eta_new += alpha * (eta_target - eta_new)
         eta_new[forced] = eta_b[forced]
         eta_new[~wet] = 0.0
         eta, u, v = eta_new, u_new, v_new

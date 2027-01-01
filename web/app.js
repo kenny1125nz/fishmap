@@ -44,6 +44,9 @@ const state = {
   timeRulerKey: "",
   runSwitching: false,
   runSwitchToken: 0,
+  viewSyncTimer: null,
+  viewSyncToken: 0,
+  pendingViewSync: false,
 };
 
 const API_BASE =
@@ -57,6 +60,9 @@ const staticUrl = (path) =>
 const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
 const FORECAST_TIMEZONE = "Pacific/Auckland";
+const NEST2D_PREFIX = "nest2d-";
+const DYNAMIC_NEST_MIN_ZOOM = 8;
+const STATIC_LOCAL_MIN_ZOOM = 14;
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
 const SPECIES_EMOJI = { kahawai: "🐟", snapper: "🐠" };
@@ -140,6 +146,50 @@ async function requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
   });
 }
 
+function isDynamicNestRun(runOrId) {
+  const id = typeof runOrId === "string" ? runOrId : runOrId?.run_id;
+  return Boolean(id && String(id).startsWith(NEST2D_PREFIX));
+}
+
+async function requestNestResolve({ lat, lon, zoom }) {
+  return fetchJSON(`${API_BASE}/api/nests/resolve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lat, lon, zoom }),
+  });
+}
+
+async function requestNestSlice({
+  runId,
+  variable,
+  species,
+  timeIndex,
+  sigmaIndex,
+}) {
+  const params = new URLSearchParams({
+    variable,
+    time_index: String(timeIndex),
+    sigma_index: String(sigmaIndex),
+    include_vectors: "true",
+  });
+  if (species) params.set("species", species);
+  return fetchJSON(
+    `${API_BASE}/api/nests/${encodeURIComponent(runId)}/slice?${params.toString()}`,
+  );
+}
+
+async function requestNestPoint({ runId, x, y, species, timeIndex }) {
+  const params = new URLSearchParams({
+    x: String(x),
+    y: String(y),
+    species,
+    time_index: String(timeIndex),
+  });
+  return fetchJSON(
+    `${API_BASE}/api/nests/${encodeURIComponent(runId)}/point?${params.toString()}`,
+  );
+}
+
 async function requestIllustration({
   runId,
   gx0,
@@ -180,9 +230,22 @@ function createApiSource() {
       return fetchJSON("/api/runs");
     },
     getHiresMaskUrl(runId) {
+      if (isDynamicNestRun(runId)) return null;
       return `/api/runs/${encodeURIComponent(runId)}/water-mask-hires`;
     },
+    async resolveNest({ lat, lon, zoom }) {
+      return requestNestResolve({ lat, lon, zoom });
+    },
     async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
+      if (isDynamicNestRun(runId)) {
+        return requestNestSlice({
+          runId,
+          variable,
+          species,
+          timeIndex,
+          sigmaIndex,
+        });
+      }
       const params = new URLSearchParams({
         variable,
         time_index: String(timeIndex),
@@ -193,6 +256,9 @@ function createApiSource() {
       return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/slice?${params.toString()}`);
     },
     async getPoint({ runId, x, y, species, timeIndex }) {
+      if (isDynamicNestRun(runId)) {
+        return requestNestPoint({ runId, x, y, species, timeIndex });
+      }
       const params = new URLSearchParams({
         x: String(x),
         y: String(y),
@@ -258,17 +324,31 @@ function createStaticSource() {
 
   return {
     selectRun(run) {
+      if (isDynamicNestRun(run)) return;
       activePath = run?.data_path || "/data";
     },
     async listRuns() {
       const runs = await fetchJSON(staticUrl("/data/runs.json"));
       return Array.isArray(runs) && runs.length ? runs : [await fetchRun()];
     },
-    getHiresMaskUrl() {
+    getHiresMaskUrl(runId) {
+      if (isDynamicNestRun(runId)) return null;
       return staticUrl(`${activePath}/water-mask-hires.png`);
     },
+    async resolveNest({ lat, lon, zoom }) {
+      return requestNestResolve({ lat, lon, zoom });
+    },
 
-    async getSlice({ variable, species, timeIndex, sigmaIndex }) {
+    async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
+      if (isDynamicNestRun(runId)) {
+        return requestNestSlice({
+          runId,
+          variable,
+          species,
+          timeIndex,
+          sigmaIndex,
+        });
+      }
       const run = await fetchRun();
       const meta = run.variables.find((item) => item.id === variable);
       if (!meta) throw new Error(`Unknown variable: ${variable}`);
@@ -338,7 +418,10 @@ function createStaticSource() {
       };
     },
 
-    async getPoint({ x, y, species, timeIndex }) {
+    async getPoint({ runId, x, y, species, timeIndex }) {
+      if (isDynamicNestRun(runId)) {
+        return requestNestPoint({ runId, x, y, species, timeIndex });
+      }
       const run = await fetchRun();
       const site = run.site;
       const selectedSpecies = findSpecies(run, species);
@@ -636,18 +719,26 @@ function updateSelectedMarker() {
 }
 
 const RUN_MIN_ZOOM = {
-  "wellington-coast-pilot": 8,
-  "wellington-harbour-demo": 10,
-  "makara-beach": 11,
+  "wellington-coast-pilot": STATIC_LOCAL_MIN_ZOOM,
+  "wellington-harbour-demo": STATIC_LOCAL_MIN_ZOOM,
+  "makara-beach": STATIC_LOCAL_MIN_ZOOM,
 };
 
-function desiredRunForView() {
-  if (!state.map || !state.runs.length) return state.run;
-  const macroRun =
-    state.runs.find((run) => run.site?.site_id === "nz-macro") ?? state.runs[0];
+function macroRunForView() {
+  return (
+    state.runs.find((run) => run.site?.site_id === "nz-macro") ??
+    state.runs[0] ??
+    state.run
+  );
+}
+
+function staticLocalRunForView() {
+  if (!state.map) return null;
   const zoom = state.map.getZoom();
+  if (zoom < STATIC_LOCAL_MIN_ZOOM) return null;
   const center = state.map.getCenter();
   const candidates = state.runs.filter((run) => {
+    if (isDynamicNestRun(run)) return false;
     const siteId = run.site?.site_id;
     const minZoom = RUN_MIN_ZOOM[siteId];
     if (minZoom === undefined || zoom < minZoom) return false;
@@ -660,11 +751,45 @@ function desiredRunForView() {
       center.lng <= bounds.east
     );
   });
-  if (!candidates.length) return macroRun;
+  if (!candidates.length) return null;
   candidates.sort(
     (a, b) => (a.site?.dx ?? Infinity) - (b.site?.dx ?? Infinity),
   );
   return candidates[0];
+}
+
+function desiredRunForView() {
+  if (!state.map || !state.runs.length) return state.run;
+  const zoom = state.map.getZoom();
+  if (zoom < DYNAMIC_NEST_MIN_ZOOM) return macroRunForView();
+  const staticRun = staticLocalRunForView();
+  if (staticRun) return staticRun;
+  // Dynamic 2D nest requested below.
+  return null;
+}
+
+function dynamicNestCoversView(run) {
+  if (!state.map || !isDynamicNestRun(run)) return false;
+  const zoom = state.map.getZoom();
+  const nest = run.nest;
+  if (nest) {
+    if (zoom < (nest.zoom_min ?? 0) || zoom >= (nest.zoom_max ?? Infinity)) {
+      return false;
+    }
+  }
+  const bounds = run.site?.wgs84_bounds;
+  if (!bounds) return false;
+  const center = state.map.getCenter();
+  const latSpan = bounds.north - bounds.south;
+  const lngSpan = bounds.east - bounds.west;
+  const marginLat = latSpan * 0.25;
+  const marginLng = lngSpan * 0.25;
+  return (
+    center.lat <= bounds.north - marginLat &&
+    center.lat >= bounds.south + marginLat &&
+    center.lng >= bounds.west + marginLng &&
+    center.lng <= bounds.east - marginLng
+  );
 }
 
 async function activateRun(run) {
@@ -672,6 +797,10 @@ async function activateRun(run) {
   state.runSwitching = true;
   const token = ++state.runSwitchToken;
   stopTimePlayback();
+  const prevTimeIso = state.run?.times?.[state.timeIndex] ?? null;
+  const prevSpecies = $("species-select")?.value ?? "";
+  const prevVariable = $("variable-select")?.value ?? "";
+  const prevSigma = Number($("sigma-select")?.value ?? 0) || 0;
   try {
     clearDetail();
     if (!$("point-panel").hidden) closePointPanel();
@@ -694,21 +823,79 @@ async function activateRun(run) {
       ? maskImageToAlphaCanvas(state.hiresMask)
       : null;
     populateControls();
+    if (run.species.some((item) => item.id === prevSpecies)) {
+      $("species-select").value = prevSpecies;
+      updateSpeciesControl();
+    }
+    if (
+      UI_VARIABLES.includes(prevVariable) &&
+      variableMeta(prevVariable)
+    ) {
+      $("variable-select").value = prevVariable;
+      updateVariableControl();
+    }
+    const sigmaCount = run.site.sigma_centers.length;
+    $("sigma-select").value = String(
+      Math.max(0, Math.min(sigmaCount - 1, prevSigma)),
+    );
+    updateDepthControl();
+    if (prevTimeIso) {
+      const prevMs = Date.parse(prevTimeIso);
+      const timeMs = run.times.map((iso) => Date.parse(String(iso)));
+      let nearest = 0;
+      let best = Infinity;
+      timeMs.forEach((ms, index) => {
+        const diff = Math.abs(ms - prevMs);
+        if (diff < best) {
+          best = diff;
+          nearest = index;
+        }
+      });
+      setTimeIndex(nearest, false);
+    }
     updateDetailControls();
     await loadSlice();
   } finally {
     if (token === state.runSwitchToken) {
       state.runSwitching = false;
+      state.pendingViewSync = false;
       void syncActiveRunToView();
     }
   }
 }
 
 async function syncActiveRunToView() {
-  if (!state.map || state.runSwitching || state.areaSelecting) return;
+  if (!state.map || state.areaSelecting) return;
+  if (state.runSwitching) {
+    state.pendingViewSync = true;
+    return;
+  }
+  const token = ++state.viewSyncToken;
   const desired = desiredRunForView();
-  if (desired && desired.run_id !== state.run?.run_id) {
-    await activateRun(desired);
+  if (desired) {
+    if (desired.run_id !== state.run?.run_id) {
+      await activateRun(desired);
+    }
+    return;
+  }
+  if (isDynamicNestRun(state.run) && dynamicNestCoversView(state.run)) {
+    return;
+  }
+  try {
+    const center = state.map.getCenter();
+    const zoom = state.map.getZoom();
+    const run = await state.source.resolveNest?.({
+      lat: center.lat,
+      lon: center.lng,
+      zoom,
+    });
+    if (token !== state.viewSyncToken) return;
+    if (!run?.run_id) return;
+    if (run.run_id === state.run?.run_id) return;
+    await activateRun(run);
+  } catch (error) {
+    if (token !== state.viewSyncToken) return;
+    setStatus(`2D nest failed: ${error.message}`, true);
   }
 }
 
@@ -886,7 +1073,7 @@ function refreshAreaPreview() {
 }
 
 function updateDetailControls() {
-  const visible = isMaxZoom();
+  const visible = isMaxZoom() && !isDynamicNestRun(state.run);
   const section = $("detail-section");
   const detailOpen = $("detail-open");
   const selecting = Boolean(state.areaSelecting);
@@ -2379,7 +2566,11 @@ function setupMap() {
     updateDetailControls();
   });
   map.on("moveend zoomend", () => {
-    void syncActiveRunToView();
+    if (state.viewSyncTimer) clearTimeout(state.viewSyncTimer);
+    state.viewSyncTimer = setTimeout(() => {
+      state.viewSyncTimer = null;
+      void syncActiveRunToView();
+    }, 260);
   });
   map.on("mousedown", onAreaMouseDown);
   map.on("mousemove", onAreaMouseMove);
@@ -2762,17 +2953,7 @@ function tideHeightAtMinute(minutes, heights, target) {
 function drawTideWave() {
   const canvas = $("tide-wave");
   const slider = $("time-slider");
-  const heights = state.run?.tide_heights_m;
-  const minutes = state.timeMinutes;
-  if (
-    !canvas ||
-    !slider ||
-    !Array.isArray(heights) ||
-    heights.length < 2 ||
-    heights.length !== minutes.length
-  ) {
-    return;
-  }
+  if (!canvas || !slider) return;
   const wrap = canvas.parentElement;
   const width = wrap?.clientWidth ?? 0;
   const height = wrap?.clientHeight ?? 0;
@@ -2785,6 +2966,16 @@ function drawTideWave() {
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
+
+  const heights = state.run?.tide_heights_m;
+  const minutes = state.timeMinutes;
+  if (
+    !Array.isArray(heights) ||
+    heights.length < 2 ||
+    heights.length !== minutes.length
+  ) {
+    return;
+  }
 
   const siteId = state.run?.site?.site_id;
   const localTideCurve =
