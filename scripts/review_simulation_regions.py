@@ -231,6 +231,8 @@ def analyze_frame(
     near_speed_ratio = None
     near_dir_shift = None
     onshore_ratio = None
+    coast_tangent_fraction = None
+    coast_normal_fraction = None
     if wet.any() and (~wet).any():
         dist = ndimage.distance_transform_edt(wet)
         max_dist = float(dist[wet].max())
@@ -249,16 +251,33 @@ def analyze_frame(
                 near_dir_shift = _circular_diff(near_dir, off_dir)
         gy, gx = np.gradient(dist)
         mag = np.hypot(gx, gy)
-        coast = wet & (dist > 0.0) & (dist <= 1.5) & (mag > 1e-9)
+        coast = wet & (dist > 0.0) & (dist <= 2.5) & (mag > 1e-9)
         if coast.any():
             # gradient of distance-to-land points offshore; negative dot is
             # flow toward the coast.
             ux = gx[coast] / mag[coast]
             uy = gy[coast] / mag[coast]
+            cspeed = speed[coast]
             onshore = -(u[coast] * ux + v[coast] * uy)
-            coast_speed = float(speed[coast].mean())
+            coast_speed = float(cspeed.mean())
             if coast_speed > 1e-9:
                 onshore_ratio = float(np.maximum(onshore, 0.0).mean() / coast_speed)
+                valid_speed = cspeed > 1e-9
+                if valid_speed.any():
+                    tangent_component = -u[coast] * uy + v[coast] * ux
+                    normal_component = u[coast] * ux + v[coast] * uy
+                    coast_tangent_fraction = float(
+                        np.mean(
+                            np.abs(tangent_component[valid_speed])
+                            / cspeed[valid_speed]
+                        )
+                    )
+                    coast_normal_fraction = float(
+                        np.mean(
+                            np.abs(normal_component[valid_speed])
+                            / cspeed[valid_speed]
+                        )
+                    )
 
     pj, pi = _nearest_wet_point(grid, wet, region["lat"], region["lon"])
     point_speed = float(speed[pj, pi]) if wet.any() else 0.0
@@ -296,12 +315,16 @@ def analyze_frame(
         and near_dir_shift is not None
         and near_speed_ratio < 0.8
         and near_dir_shift < 10.0
+        and (coast_tangent_fraction is None or coast_tangent_fraction < 0.8)
     ):
         flags.append(
             {
                 "severity": "warning",
                 "code": "slow_without_turning",
-                "detail": f"near/off speed={near_speed_ratio:.2f}, direction shift={near_dir_shift:.1f}°",
+                "detail": (
+                    f"near/off speed={near_speed_ratio:.2f}, direction shift={near_dir_shift:.1f}°, "
+                    f"coast-tangent alignment={coast_tangent_fraction}"
+                ),
             }
         )
     if onshore_ratio is not None and onshore_ratio > 0.2:
@@ -373,6 +396,12 @@ def analyze_frame(
             "near_speed_ratio": None if near_speed_ratio is None else round(near_speed_ratio, 3),
             "near_dir_shift_deg": None if near_dir_shift is None else round(near_dir_shift, 2),
             "onshore_ratio": None if onshore_ratio is None else round(onshore_ratio, 3),
+            "coast_tangent_fraction": None
+            if coast_tangent_fraction is None
+            else round(coast_tangent_fraction, 3),
+            "coast_normal_fraction": None
+            if coast_normal_fraction is None
+            else round(coast_normal_fraction, 3),
             "point_speed": round(point_speed, 4),
             "point_direction_deg": None if point_direction is None else round(point_direction, 2),
             "point_cell": [pi, pj],
@@ -747,10 +776,12 @@ def main() -> None:
             pm = prev["metrics"]
             cm = cur["metrics"]
             if (
-                pm["point_direction_deg"] is not None
+                prev["grid"]["dx"] < 10000.0
+                and cur["grid"]["dx"] < 10000.0
+                and pm["point_direction_deg"] is not None
                 and cm["point_direction_deg"] is not None
-                and pm["point_speed"] > 0.01
-                and cm["point_speed"] > 0.01
+                and pm["point_speed"] > 0.03
+                and cm["point_speed"] > 0.03
             ):
                 jump = _circular_diff(pm["point_direction_deg"], cm["point_direction_deg"])
                 if jump > 35.0:

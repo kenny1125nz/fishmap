@@ -2493,7 +2493,7 @@ function toggleDetailSelection() {
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ARROW_MIN_LENGTH = 10; // px, keeps very weak currents readable
 const ARROW_MAX_LENGTH = 36; // px at 0.50 m/s
-const ARROW_MIN_SPEED = 0.002; // m/s, below this direction is noise
+const ARROW_MIN_SPEED = 0.0005; // m/s, keep weak harbour currents readable
 
 const ArrowLayer = window.L
   ? L.Layer.extend({

@@ -177,6 +177,64 @@ def _solve_ocean(
     return result
 
 
+def _coastal_tangent_steer(
+    grid: GridSpec,
+    wet: np.ndarray,
+    u: np.ndarray,
+    v: np.ndarray,
+    ref_u: np.ndarray,
+    ref_v: np.ndarray,
+    *,
+    radius_cells: float = 4.5,
+    strength: float = 0.85,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Blend nearshore flow toward the coastline tangent direction.
+
+    The elliptic projection enforces zero normal transport on faces, but after
+    face-to-cell averaging diagonal coasts still retain a normal component and
+    low-speed coastal cells can flip direction between nested resolutions.  A
+    smooth tangent blend near land (with the alongshore sign inherited from
+    the parent flow) keeps direction coherent along headlands/bays while
+    preserving the local speed magnitude.
+    """
+    wet = np.asarray(wet, dtype=bool)
+    if not wet.any() or not (~wet).any():
+        return u, v
+    dist = ndimage.distance_transform_edt(wet)
+    gy, gx = np.gradient(dist)
+    mag = np.hypot(gx, gy)
+    valid = wet & (mag > 1e-9) & (dist > 0.0) & (dist < radius_cells)
+    if not valid.any():
+        return u, v
+    nx = np.divide(gx, mag, out=np.zeros_like(gx), where=mag > 1e-9)
+    ny = np.divide(gy, mag, out=np.zeros_like(gy), where=mag > 1e-9)
+    # Offshore normal (nx, ny); one tangent orientation is (-ny, nx).
+    tx = -ny
+    ty = nx
+    ref_parallel = np.asarray(ref_u, dtype=np.float64) * tx + np.asarray(ref_v, dtype=np.float64) * ty
+    proj_parallel = np.asarray(u, dtype=np.float64) * tx + np.asarray(v, dtype=np.float64) * ty
+    sign_source = np.where(
+        np.abs(ref_parallel) > 1e-6,
+        ref_parallel,
+        proj_parallel,
+    )
+    sign = np.where(sign_source >= 0.0, 1.0, -1.0)
+    tx = tx * sign
+    ty = ty * sign
+    t = np.clip((radius_cells - dist) / max(radius_cells - 1.0, 1e-6), 0.0, 1.0)
+    weight = (t * t * (3.0 - 2.0 * t)) * float(strength)
+    weight = np.where(valid, weight, 0.0)
+    speed = np.hypot(u, v)
+    u_t = tx * speed
+    v_t = ty * speed
+    u_new = (1.0 - weight) * np.asarray(u, dtype=np.float64) + weight * u_t
+    v_new = (1.0 - weight) * np.asarray(v, dtype=np.float64) + weight * v_t
+    return (
+        np.where(wet, u_new, 0.0),
+        np.where(wet, v_new, 0.0),
+    )
+
+
 def solve_regime_flow(
     *,
     grid: GridSpec,
@@ -190,6 +248,7 @@ def solve_regime_flow(
     tide_rate_m_per_s: float = 0.0,
     extra_u: np.ndarray | None = None,
     extra_v: np.ndarray | None = None,
+    parent_is_harbour: bool = False,
 ) -> tuple[ProjectionResult, str, dict[str, Any]]:
     """Apply the generic regime chosen for this local grid."""
     regime = classification.dominant
@@ -212,13 +271,42 @@ def solve_regime_flow(
         dist_open = ndimage.distance_transform_edt(~open_cells)
         shelter_scale = max(4.0, 0.15 * min(nx, ny))
         shelter = np.clip(dist_open / shelter_scale, 0.0, 1.0)
-        ocean_scale = 0.25 + 0.35 * (1.0 - shelter)
+        # Damp open-coast inflow once at the harbour boundary; once the parent
+        # is already a sheltered-harbour field, preserve its flow instead of
+        # repeatedly multiplying it by ~0.3 at every nested level.
+        if parent_is_harbour:
+            ocean_scale = 0.85 + 0.15 * (1.0 - shelter)
+        else:
+            ocean_scale = 0.35 + 0.35 * (1.0 - shelter)
         u_damped = np.where(wet, u_s * ocean_scale, 0.0)
         v_damped = np.where(wet, v_s * ocean_scale, 0.0)
+        # Tidal filling/emptying also needs a visible along-basin direction,
+        # not only a weak divergence source.  Add a tide-rate-scaled body
+        # forcing directed along the distance-from-open-water gradient before
+        # the continuity-constrained projection.
+        gy, gx = np.gradient(dist_open)
+        grad_mag = np.hypot(gx, gy)
+        gx_unit = np.divide(gx, grad_mag, out=np.zeros_like(gx), where=grad_mag > 1e-9)
+        gy_unit = np.divide(gy, grad_mag, out=np.zeros_like(gy), where=grad_mag > 1e-9)
+        tide_speed_base = 0.22 * min(1.5, abs(float(tide_rate_m_per_s)) / 8.0e-5)
+        tide_speed_field = tide_speed_base * (0.45 + 0.55 * shelter)
+        sign = 1.0 if float(tide_rate_m_per_s) >= 0.0 else -1.0
+        u_tide = np.where(wet, sign * tide_speed_field * gx_unit, 0.0)
+        v_tide = np.where(wet, sign * tide_speed_field * gy_unit, 0.0)
         # Continuity: rising tide (deta/dt > 0) needs convergence, i.e.
         # target divergence = -deta/dt. The open boundary cells exchange water
         # with the parent outside the grid, while land faces stay no-normal.
         divergence_target = np.where(wet, -float(tide_rate_m_per_s), 0.0)
+        # Components completely disconnected from any open-boundary cell have
+        # no exchange and must not receive a net volume source.
+        labels, count = ndimage.label(wet)
+        if count > 1:
+            open_components = set(int(v) for v in np.unique(labels[open_cells]) if v != 0)
+            for component in range(1, int(count) + 1):
+                if component not in open_components:
+                    divergence_target = np.where(
+                        labels == component, 0.0, divergence_target
+                    )
         projection = project_parent_flow(
             grid=grid,
             wet=wet,
@@ -235,12 +323,36 @@ def solve_regime_flow(
             divergence_target=divergence_target,
             restore_energy=False,
         )
+        # A pure gradient body forcing is mostly removed by the elliptic
+        # projection (it is irrotational), leaving only a very weak minimum-
+        # norm filling flow.  Add the tide-gradient velocity after projection,
+        # tapered in very shallow water, so harbours have a visible along-
+        # basin ebb/flood direction while the projected part still carries the
+        # volume-conserving exchange.
+        t = np.clip((np.asarray(depth, dtype=np.float64) - 0.5) / 5.5, 0.0, 1.0)
+        taper = t * t * (3.0 - 2.0 * t)
+        projection.u = np.where(wet, projection.u + u_tide * taper, 0.0)
+        projection.v = np.where(wet, projection.v + v_tide * taper, 0.0)
+        projection.u, projection.v = _coastal_tangent_steer(
+            grid,
+            wet,
+            projection.u,
+            projection.v,
+            u_damped,
+            v_damped,
+            strength=0.88,
+        )
+        projection.diagnostics["tide_gradient_velocity_added"] = True
         extra = {
             "tide_rate_m_per_h": round(float(tide_rate_m_per_s) * 3600.0, 3),
             "harbour_shelter_mean": (
                 round(float(shelter[wet].mean()), 3) if wet.any() else 0.0
             ),
             "harbour_volume_conserving": True,
+            "tide_gradient_speed_m_s": round(float(tide_speed_field[wet].mean()), 4)
+            if wet.any()
+            else 0.0,
+            "parent_preserved": bool(parent_is_harbour),
         }
         model_name = HARBOUR_MODEL
     elif regime == "open_ocean":
@@ -255,6 +367,13 @@ def solve_regime_flow(
             extra_u=extra_u,
             extra_v=extra_v,
         )
+        if (~wet).any():
+            _, ref_u, ref_v = _sample_parent_centers(
+                grid, parent_grid, parent_eta, parent_u, parent_v
+            )
+            projection.u, projection.v = _coastal_tangent_steer(
+                grid, wet, projection.u, projection.v, ref_u, ref_v
+            )
         model_name = OCEAN_MODEL
     else:
         projection = project_parent_flow(
@@ -272,6 +391,12 @@ def solve_regime_flow(
             max_speed_factor=1.6,
             extra_u=extra_u,
             extra_v=extra_v,
+        )
+        _, ref_u, ref_v = _sample_parent_centers(
+            grid, parent_grid, parent_eta, parent_u, parent_v
+        )
+        projection.u, projection.v = _coastal_tangent_steer(
+            grid, wet, projection.u, projection.v, ref_u, ref_v
         )
         model_name = COAST_MODEL
     return projection, model_name, extra

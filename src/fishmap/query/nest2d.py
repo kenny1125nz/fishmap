@@ -52,7 +52,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 22
+NEST2D_VERSION = 25
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
 SIM_BUFFER_CELLS = 24
@@ -1164,6 +1164,12 @@ class Nest2DService:
             _grid_water, _grid_integral, mask_source = self._grid_coastline_mask(
                 sim_grid, size=mask_size
             )
+            parent_is_harbour = bool(
+                parent_frame.diagnostics.get("coast_model")
+                == "sheltered_harbour_tide_model"
+                or parent_frame.diagnostics.get("coastline_class")
+                == "sheltered_harbour"
+            )
             classification = self._classify_grid(grid, wet_sim)
             coast_class = classification.dominant
             coast_metrics = classification.metrics
@@ -1202,6 +1208,7 @@ class Nest2DService:
                 tide_rate_m_per_s=tide_rate,
                 extra_u=drift_u,
                 extra_v=drift_v,
+                parent_is_harbour=parent_is_harbour,
             )
             sl = (slice(oy, oy + grid.ny), slice(ox, ox + grid.nx))
             base_u = projection.u[sl].astype(np.float64)
