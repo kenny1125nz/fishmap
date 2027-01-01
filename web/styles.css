@@ -675,6 +675,7 @@ h3 {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: linear-gradient(180deg, #f8fafc 0%, #eef6f8 100%);
+  touch-action: none;
 }
 
 .tide-wave {
@@ -1605,6 +1606,15 @@ h3 {
   .time-slider-wrap {
     height: 48px;
     border-radius: 10px;
+    cursor: grab;
+  }
+
+  .time-slider-wrap.dragging {
+    cursor: grabbing;
+  }
+
+  #time-slider {
+    pointer-events: none;
   }
 
   .timeline-status.error {

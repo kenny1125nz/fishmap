@@ -2532,6 +2532,40 @@ function nearestTimeIndex(minutes) {
   return nearest;
 }
 
+const MOBILE_TIMELINE_WINDOW_MINUTES = 48 * 60;
+
+function isMobileTimeline() {
+  return window.matchMedia("(max-width: 900px)").matches;
+}
+
+function currentTimelineWindow() {
+  const total = Math.max(1, state.timeSpanMinutes);
+  if (!isMobileTimeline()) {
+    return { start: 0, length: total, end: total };
+  }
+  const length = Math.min(total, MOBILE_TIMELINE_WINDOW_MINUTES);
+  const maxStart = Math.max(0, total - length);
+  const activeMinute = state.timeMinutes[state.timeIndex] ?? 0;
+  const start = Math.max(0, Math.min(maxStart, activeMinute - length / 2));
+  return { start, length, end: start + length };
+}
+
+function tideHeightAtMinute(minutes, heights, target) {
+  const last = minutes.length - 1;
+  if (target <= minutes[0]) return heights[0];
+  if (target >= minutes[last]) return heights[last];
+  let index = 0;
+  while (index < last - 1 && minutes[index + 1] < target) index += 1;
+  const m0 = minutes[index];
+  const m1 = minutes[index + 1];
+  const h0 = heights[index];
+  const h1 = heights[index + 1];
+  if (!Number.isFinite(h0)) return h1;
+  if (!Number.isFinite(h1)) return h0;
+  const fraction = m1 === m0 ? 0 : (target - m0) / (m1 - m0);
+  return h0 + (h1 - h0) * Math.max(0, Math.min(1, fraction));
+}
+
 function drawTideWave() {
   const canvas = $("tide-wave");
   const slider = $("time-slider");
@@ -2559,18 +2593,38 @@ function drawTideWave() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  const finite = heights.filter((value) => Number.isFinite(value));
-  if (finite.length < 2) return;
+  const timeWindow = currentTimelineWindow();
+  const samples = [];
+  const startHeight = tideHeightAtMinute(minutes, heights, timeWindow.start);
+  if (Number.isFinite(startHeight)) {
+    samples.push({ minute: timeWindow.start, value: startHeight });
+  }
+  for (let index = 0; index < minutes.length; index += 1) {
+    const minute = minutes[index];
+    const value = heights[index];
+    if (
+      minute > timeWindow.start &&
+      minute < timeWindow.end &&
+      Number.isFinite(value)
+    ) {
+      samples.push({ minute, value });
+    }
+  }
+  const endHeight = tideHeightAtMinute(minutes, heights, timeWindow.end);
+  if (Number.isFinite(endHeight)) {
+    samples.push({ minute: timeWindow.end, value: endHeight });
+  }
+  if (samples.length < 2) return;
+  const finite = samples.map((sample) => sample.value);
   const low = Math.min(...finite);
   const high = Math.max(...finite);
   const span = high - low || 1;
-  const total = Math.max(1, state.timeSpanMinutes);
   const padY = 8;
   const yFor = (value) =>
     padY + (1 - (value - low) / span) * (height - padY * 2);
-  const points = heights.map((value, index) => ({
-    x: (minutes[index] / total) * width,
-    y: yFor(value),
+  const points = samples.map((sample) => ({
+    x: ((sample.minute - timeWindow.start) / timeWindow.length) * width,
+    y: yFor(sample.value),
   }));
 
   const traceWave = () => {
@@ -2601,8 +2655,11 @@ function drawTideWave() {
   ctx.strokeStyle = "rgba(37, 99, 235, 0.68)";
   ctx.stroke();
 
-  const currentMinutes = Math.max(0, Math.min(total, Number(slider.value) || 0));
-  const progress = currentMinutes / total;
+  const activeMinute = state.timeMinutes[state.timeIndex] ?? 0;
+  const progress = Math.max(
+    0,
+    Math.min(1, (activeMinute - timeWindow.start) / timeWindow.length),
+  );
   const thumbWidth =
     parseFloat(getComputedStyle(slider).getPropertyValue("--time-thumb-w")) ||
     32;
@@ -2651,8 +2708,12 @@ function updateTimeUI() {
   if (Number.isFinite(tideHeight)) {
     slider.title = `Tide height ${tideHeight.toFixed(2)} m`;
   }
+  const timeWindow = currentTimelineWindow();
+  const activeMinute = state.timeMinutes[index] ?? 0;
   const rawProgress =
-    state.timeSpanMinutes > 0 ? (Number(slider.value) / state.timeSpanMinutes) * 100 : 0;
+    timeWindow.length > 0
+      ? ((activeMinute - timeWindow.start) / timeWindow.length) * 100
+      : 0;
   const progress = Math.max(0, Math.min(100, rawProgress));
   slider.style.setProperty("--progress", `${progress.toFixed(2)}%`);
   document.querySelectorAll(".time-tick").forEach((tick) => {
@@ -2676,6 +2737,79 @@ function setTimeIndex(index, load = true) {
     if (changed) clearDetail();
     loadSlice();
   }
+}
+
+function bindMobileTimelineDrag() {
+  const wrap = document.querySelector(".time-slider-wrap");
+  const slider = $("time-slider");
+  if (!wrap || !slider) return;
+  let drag = null;
+
+  const thumbWidth = () =>
+    parseFloat(getComputedStyle(slider).getPropertyValue("--time-thumb-w")) ||
+    32;
+
+  const selectMinute = (minute) => {
+    const nearest = nearestTimeIndex(
+      Math.max(0, Math.min(state.timeSpanMinutes, minute)),
+    );
+    if (nearest === state.timeIndex) return;
+    setTimeIndex(nearest, true);
+  };
+
+  wrap.addEventListener("pointerdown", (event) => {
+    if (!isMobileTimeline() || drag) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    slider.focus({ preventScroll: true });
+    const timeWindow = currentTimelineWindow();
+    const travel = Math.max(1, wrap.clientWidth - thumbWidth());
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      lastX: event.clientX,
+      minute: state.timeMinutes[state.timeIndex],
+      startWindow: timeWindow,
+      minutesPerPx: Math.max(1, timeWindow.length) / travel,
+      moved: false,
+    };
+    wrap.setPointerCapture?.(event.pointerId);
+    wrap.classList.add("dragging");
+  });
+
+  wrap.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    event.preventDefault();
+    if (Math.abs(event.clientX - drag.startX) > 3) drag.moved = true;
+    const dx = event.clientX - drag.lastX;
+    if (!dx) return;
+    drag.lastX = event.clientX;
+    drag.minute += dx * drag.minutesPerPx;
+    selectMinute(drag.minute);
+  });
+
+  const finishDrag = (event, cancelled) => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!cancelled && !drag.moved) {
+      const rect = wrap.getBoundingClientRect();
+      const thumb = thumbWidth();
+      const travel = Math.max(1, wrap.clientWidth - thumb);
+      const x = event.clientX - rect.left - wrap.clientLeft - thumb / 2;
+      const progress = Math.max(0, Math.min(1, x / travel));
+      selectMinute(
+        drag.startWindow.start + progress * drag.startWindow.length,
+      );
+    }
+    const pointerId = drag.pointerId;
+    drag = null;
+    wrap.classList.remove("dragging");
+    if (wrap.hasPointerCapture?.(pointerId)) {
+      wrap.releasePointerCapture(pointerId);
+    }
+  };
+
+  wrap.addEventListener("pointerup", (event) => finishDrag(event, false));
+  wrap.addEventListener("pointercancel", (event) => finishDrag(event, true));
 }
 
 function stopTimePlayback() {
@@ -2827,6 +2961,7 @@ function bindEvents() {
   $("time-slider").addEventListener("change", () => {
     setTimeIndex(state.timeIndex, false);
   });
+  bindMobileTimelineDrag();
   $("time-play").addEventListener("click", toggleTimePlayback);
   $("illustration-generate").addEventListener("click", () =>
     generateIllustration(state.illustrationShown),
