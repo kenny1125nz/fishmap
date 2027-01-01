@@ -53,10 +53,16 @@ python scripts/export_static.py
 python -m http.server 8766 --directory dist   # preview at http://127.0.0.1:8766
 ```
 
-Deploy the generated `dist/` directory to the `fishmap` Cloudflare Pages
-project:
+Pushes to `main` deploy automatically through
+`.github/workflows/deploy.yml` once `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` are set as repository secrets. The workflow runs the
+smoke tests, exports `dist/`, and deploys it to the `fishmap` Cloudflare Pages
+project.
+
+To deploy manually:
 
 ```bash
+python scripts/export_static.py
 wrangler pages deploy dist --project-name fishmap --branch main
 ```
 
