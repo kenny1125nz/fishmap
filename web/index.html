@@ -76,10 +76,18 @@
     </section>
   </div>
 
-  <aside class="panel point-panel" aria-labelledby="point-heading">
+  <button type="button" id="point-open" class="point-open" title="Point inspection" aria-label="Open point inspection" aria-haspopup="dialog" aria-expanded="false" aria-controls="point-panel">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="6"></circle>
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"></circle>
+    </svg>
+  </button>
+
+  <aside id="point-panel" class="panel point-panel" aria-labelledby="point-heading" hidden>
     <div class="panel-head">
       <h2 id="point-heading">Point inspection</h2>
-      <button type="button" class="panel-toggle" data-target="point-body" aria-expanded="true" aria-label="Collapse point inspection">−</button>
+      <button type="button" id="point-panel-close" class="panel-expand point-panel-close" aria-label="Close point inspection">×</button>
     </div>
     <div id="point-body" class="panel-body">
       <div id="point-empty" class="muted">Click the map to inspect a cell.</div>

@@ -2834,6 +2834,8 @@ function bindEvents() {
   $("structure-expand").addEventListener("click", openStructureModal);
   $("illustration-expand").addEventListener("click", openIllustrationModal);
   $("illustration-image").addEventListener("click", openIllustrationModal);
+  $("point-open").addEventListener("click", openPointPanel);
+  $("point-panel-close").addEventListener("click", closePointPanel);
   $("info-open").addEventListener("click", openInfoModal);
   $("info-modal-close").addEventListener("click", closeInfoModal);
   $("info-modal").addEventListener("click", (event) => {
@@ -2858,6 +2860,7 @@ function bindEvents() {
     if (event.key !== "Escape") return;
     if (!$("info-modal").hidden) closeInfoModal();
     else if (state.mediaModal) closeMediaModal();
+    else if (!$("point-panel").hidden) closePointPanel();
   });
   window.addEventListener("resize", () => {
     if (state.mediaModal === "structure") drawModalStructureIfOpen();
@@ -2870,6 +2873,32 @@ function bindEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopTimePlayback();
   });
+}
+
+function openPointPanel() {
+  const panel = $("point-panel");
+  const button = $("point-open");
+  if (!panel || !panel.hidden) return;
+  panel.hidden = false;
+  button.hidden = true;
+  button.setAttribute("aria-expanded", "true");
+  // The profile canvases have zero size while hidden; draw after layout.
+  requestAnimationFrame(() => {
+    drawProfile();
+    drawDetailProfile();
+    state.arrowLayer?.redraw();
+    state.detailArrowLayer?.redraw();
+  });
+}
+
+function closePointPanel() {
+  const panel = $("point-panel");
+  const button = $("point-open");
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  button.hidden = false;
+  button.setAttribute("aria-expanded", "false");
+  button.focus();
 }
 
 function setPanelExpanded(button, expanded) {
