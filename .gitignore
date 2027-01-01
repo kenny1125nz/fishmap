@@ -12,3 +12,6 @@ data/*
 
 # Editor lock files
 .~lock.*#
+
+# Wrangler local caches
+.wrangler/
