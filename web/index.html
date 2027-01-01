@@ -69,12 +69,28 @@
 
   <a id="map-attribution" class="map-attribution" href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener" title="Aerial imagery attribution — opens LINZ copyright">Aerial imagery © LINZ CC BY 4.0</a>
 
-  <div class="depth-control" role="group" aria-label="Depth layer">
-    <span class="depth-label">Depth</span>
-    <div class="depth-slider-wrap">
-      <input id="sigma-select" class="depth-slider" type="range" min="0" max="7" step="1" value="0" orient="vertical" aria-orientation="vertical" aria-label="Depth layer">
+  <div class="map-rail">
+    <div class="depth-group">
+      <button type="button" id="depth-toggle" class="map-tool depth-toggle" title="Show depth slider" aria-label="Show depth slider" aria-expanded="false" aria-controls="depth-control">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"></path>
+        </svg>
+      </button>
+      <div id="depth-control" class="depth-control" role="group" aria-label="Depth layer" hidden>
+        <span class="depth-label">Depth</span>
+        <div class="depth-slider-wrap">
+          <input id="sigma-select" class="depth-slider" type="range" min="0" max="7" step="1" value="0" orient="vertical" aria-orientation="vertical" aria-label="Depth layer">
+        </div>
+        <output id="depth-readout" class="depth-readout" for="sigma-select">1/8 · σ 0.06</output>
+      </div>
     </div>
-    <output id="depth-readout" class="depth-readout" for="sigma-select">1/8 · σ 0.06</output>
+    <div class="zoom-control" role="group" aria-label="Map zoom">
+      <span class="zoom-end" aria-hidden="true">+</span>
+      <div class="depth-slider-wrap zoom-slider-wrap">
+        <input id="zoom-slider" class="depth-slider zoom-slider" type="range" min="9" max="18" step="1" value="11" orient="vertical" aria-orientation="vertical" aria-label="Map zoom">
+      </div>
+      <span class="zoom-end" aria-hidden="true">−</span>
+    </div>
   </div>
 
   <button type="button" id="point-open" class="point-open" title="Point inspection" aria-label="Open point inspection" aria-haspopup="dialog" aria-expanded="false" aria-controls="point-panel">
@@ -185,7 +201,7 @@
         </section>
         <section class="info-section">
           <h4>How to use</h4>
-          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable and current arrows; drag the right-side vertical slider to change depth layer. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
+          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable and current arrows. Use the ↕ button on the right to expand the depth slider, and the vertical + / − slider to change map zoom. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
           <p class="hint">Vertical profiles: σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
           <p class="hint">On-demand detail: at maximum zoom, click Select area to drag a new box on the map, then Run 10 m detail. Click any 10 m detail cell for bed confidence/source and its vertical current profile.</p>
         </section>

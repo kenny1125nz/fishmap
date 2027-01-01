@@ -72,7 +72,8 @@ Config: `configs/runs/wellington-tide.yaml`.
   arrows (shaft plus open V arrowhead) with fixed screen-space sizing: 10 px
   minimum for weak currents and up to 36 px at 50 cm/s. Sampling density adapts
   to zoom, and arrows are hidden during zoom animation and redrawn crisply
-  afterward.
+  afterward. On the right, an icon button expands the vertical depth slider
+  beside the always-visible vertical map zoom slider.
 
 ## Run the demo
 

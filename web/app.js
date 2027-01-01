@@ -2529,7 +2529,6 @@ function setupMap() {
     maxZoom: 18,
     preferCanvas: true,
   });
-  L.control.zoom({ position: "bottomleft" }).addTo(map);
   for (const [name, zIndex] of [
     ["fieldPane", 420],
     ["arrowPane", 430],
@@ -2565,6 +2564,7 @@ function setupMap() {
       ? { paddingTopLeft: [336, 24], paddingBottomRight: [356, 24] }
       : { paddingTopLeft: [12, 130], paddingBottomRight: [12, 96] },
   );
+  syncZoomControl();
 
   state.arrowLayer = new ArrowLayer().addTo(map);
   state.detailArrowLayer = new ArrowLayer({
@@ -2580,7 +2580,10 @@ function setupMap() {
     icon: L.divIcon({ className: "selected-cell-marker", iconSize: [18, 18] }),
   }).addTo(map);
   map.on("click", onMapClick);
-  map.on("zoomend", updateDetailControls);
+  map.on("zoomend", () => {
+    syncZoomControl();
+    updateDetailControls();
+  });
   map.on("mousedown", onAreaMouseDown);
   map.on("mousemove", onAreaMouseMove);
   map.on("mouseup", onAreaMouseUp);
@@ -3033,7 +3036,34 @@ function observeResize() {
   if (tideWave?.parentElement) observer.observe(tideWave.parentElement);
 }
 
+function syncZoomControl() {
+  const slider = $("zoom-slider");
+  const map = state.map;
+  if (!slider || !map) return;
+  slider.min = String(map.getMinZoom());
+  slider.max = String(map.getMaxZoom());
+  const zoom = map.getZoom();
+  slider.value = String(zoom);
+  slider.title = `Map zoom ${zoom}`;
+  slider.setAttribute("aria-valuetext", `Zoom ${zoom}`);
+}
+
 function bindEvents() {
+  $("depth-toggle").addEventListener("click", () => {
+    const control = $("depth-control");
+    const button = $("depth-toggle");
+    const open = control.hidden;
+    control.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    const label = open ? "Hide depth slider" : "Show depth slider";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  });
+  $("zoom-slider").addEventListener("input", () => {
+    const zoom = Number($("zoom-slider").value);
+    if (!state.map || state.map.getZoom() === zoom) return;
+    state.map.setZoom(zoom);
+  });
   $("species-toggle").addEventListener("click", () => {
     setChoiceBarOpen("species", $("species-bar").hidden);
   });
