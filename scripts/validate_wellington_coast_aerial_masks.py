@@ -84,6 +84,8 @@ def main() -> None:
                     "total_cells": total,
                     "water_fraction": round(wet / max(total, 1), 4),
                     "metrics": slice_payload.get("coastline_metrics"),
+                    "sim_cells": slice_payload.get("sim_cells"),
+                    "sim_buffer_cells": slice_payload.get("sim_buffer_cells"),
                     "seconds": round(time.time() - started, 2),
                 }
                 records.append(record)
@@ -94,10 +96,16 @@ def main() -> None:
                         f"{name} z{zoom}: detail grid has no mixed coast "
                         f"(wet={wet}/{total})"
                     )
+                buffer = slice_payload.get("sim_buffer_cells") or [0, 0, 0, 0]
+                if zoom >= 13 and max(buffer) < 12:
+                    failures.append(
+                        f"{name} z{zoom}: simulation buffer too small {buffer}"
+                    )
                 print(
                     f"{name:22s} z{zoom} {record['cell_size_m']:>5.0f}m "
                     f"water={record['water_fraction']:.3f} "
                     f"model={record['coast_model']} mask={mask_source} "
+                    f"buf={record['sim_buffer_cells']} "
                     f"t={record['seconds']:.2f}s",
                     flush=True,
                 )

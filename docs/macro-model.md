@@ -88,6 +88,12 @@ frame on disk:
   curve by sampling the macro sea-level series at the grid centre (plus
   Wellington datum), and use the same on-demand caching/mask mechanism as the
   Makara pilot across all coastlines.
+- **Simulation-domain buffer:** every non-overview grid is solved on an
+  expanded domain with up to 24 extra cells on each side (clamped inside the
+  NZ macro domain), then cropped to the 96 × 96 display grid. Nearby headlands,
+  channels and open-water boundaries outside the viewport therefore influence
+  the projection before display; boundary-condition artefacts occur outside the
+  visible area instead of at the image edge. `slice` reports `sim_buffer_cells`.
 - **Depth continuity:** child depth starts from the parent field and feathers
   in the finest static local bathymetry over 6 cells near its coverage edge,
   then smooths over the wet mask (σ = 2 cells). This removes artificial

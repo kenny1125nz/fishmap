@@ -46,9 +46,11 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 17
+NEST2D_VERSION = 18
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
+SIM_BUFFER_CELLS = 24
+SIM_MASK_SIZE = 1536
 NEST_TIMEZONE = "Pacific/Auckland"
 
 # Cell sizes are doubled (or 2.5x) as we step down the hierarchy. The viewer
@@ -707,9 +709,9 @@ class Nest2DService:
         return s / total
 
     def _grid_coastline_mask(
-        self, grid: GridSpec
+        self, grid: GridSpec, *, size: int = 1024
     ) -> tuple[np.ndarray, np.ndarray, str]:
-        key = self._grid_key(grid)
+        key = f"{self._grid_key(grid)}:{size}"
         with self._lock:
             cached = self._grid_mask_cache.get(key)
             if cached is not None:
@@ -719,21 +721,21 @@ class Nest2DService:
         source = "natural_earth_10m"
         try:
             land = rasterize_grid_land(
-                grid, size=1024, cache_version=f"v{NEST2D_VERSION}"
+                grid, size=size, cache_version=f"v{NEST2D_VERSION}"
             )
             if land is not None:
                 source = "linz_topo_ondemand"
         except Exception:
             land = None
         if land is None:
-            land = self._render_global_land(grid, 1024, 1024)
+            land = self._render_global_land(grid, size, size)
         water = ~land
         if grid.dx <= AERIAL_MASK_MAX_DX:
             try:
                 aerial = rasterize_grid_aerial_mask(
                     grid,
                     prior_water=water,
-                    size=1024,
+                    size=size,
                     cache_version=f"v{NEST2D_VERSION}",
                 )
             except Exception:
@@ -792,8 +794,10 @@ class Nest2DService:
         self,
         grid: GridSpec,
         parent_frame: NestFrame | None,
+        *,
+        mask_size: int = 1024,
     ) -> tuple[np.ndarray, np.ndarray]:
-        key = self._grid_key(grid)
+        key = f"{self._grid_key(grid)}:{mask_size}"
         with self._lock:
             cached = self._geometry_cache.get(key)
             if cached is not None:
@@ -802,7 +806,9 @@ class Nest2DService:
         wet = np.zeros((grid.ny, grid.nx), dtype=bool)
         depth = np.full((grid.ny, grid.nx), np.nan, dtype=np.float64)
         sources = self._static_sources()
-        _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(grid)
+        _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(
+            grid, size=mask_size
+        )
         use_aerial_mask = _mask_source.startswith("linz_aerial")
         parent_grid = parent_frame.grid if parent_frame is not None else None
         parent_depths = self._parent_depth_field(grid, parent_frame)
@@ -1062,6 +1068,43 @@ class Nest2DService:
             "shelter_mean": round(float(shelter[wet].mean()), 3) if wet.any() else 0.0,
         }
 
+    def _simulation_grid(
+        self, grid: GridSpec
+    ) -> tuple[GridSpec, int, int]:
+        """Expand the simulated domain by a buffer inside the NZ macro domain.
+
+        Display/slices still use the requested view grid; the projection is
+        solved on the larger domain and then cropped so boundary conditions and
+        nearby headlands/basins influence the visible result without edge
+        artefacts.
+        """
+        macro = self._macro_run().site
+        mx0, my0, mx1, my1 = macro.bounds
+        dx, dy = float(grid.dx), float(grid.dy)
+        could_left = int(math.floor((grid.x0 - mx0) / dx + 1e-6)) if grid.x0 > mx0 else 0
+        could_right = int(
+            math.floor((mx1 - (grid.x0 + grid.nx * dx)) / dx + 1e-6)
+        ) if grid.x0 + grid.nx * dx < mx1 else 0
+        could_bottom = int(math.floor((grid.y0 - my0) / dy + 1e-6)) if grid.y0 > my0 else 0
+        could_top = int(
+            math.floor((my1 - (grid.y0 + grid.ny * dy)) / dy + 1e-6)
+        ) if grid.y0 + grid.ny * dy < my1 else 0
+        left = min(SIM_BUFFER_CELLS, max(0, could_left))
+        right = min(SIM_BUFFER_CELLS, max(0, could_right))
+        bottom = min(SIM_BUFFER_CELLS, max(0, could_bottom))
+        top = min(SIM_BUFFER_CELLS, max(0, could_top))
+        if left == 0 and right == 0 and bottom == 0 and top == 0:
+            return grid, 0, 0
+        sim_grid = self._make_grid(
+            level=int(self._level_by_dx(grid.dx)["level"]),
+            dx=dx,
+            x0=grid.x0 - left * dx,
+            y0=grid.y0 - bottom * dy,
+            nx=grid.nx + left + right,
+            ny=grid.ny + bottom + top,
+        )
+        return sim_grid, left, bottom
+
     def _compute_frame(
         self,
         grid: GridSpec,
@@ -1074,8 +1117,16 @@ class Nest2DService:
             return cached
         with self._lock:
             macro = self._macro_run()
+            sim_grid, ox, oy = self._simulation_grid(grid)
+            buffered = (
+                sim_grid.nx != grid.nx
+                or sim_grid.ny != grid.ny
+                or ox != 0
+                or oy != 0
+            )
+            mask_size = SIM_MASK_SIZE if buffered else 1024
             static_parent = (
-                self._matching_static_parent(grid)
+                self._matching_static_parent(sim_grid)
                 if allow_static_parent and grid.dx < macro.site.dx
                 else None
             )
@@ -1083,20 +1134,24 @@ class Nest2DService:
                 parent_frame = self._static_run_snapshot(static_parent, target_time)
             else:
                 parent_frame = self._macro_snapshot(target_time)
-            wet, depth = self._geometry_from_parent(grid, parent_frame)
+            wet_sim, depth_sim = self._geometry_from_parent(
+                sim_grid, parent_frame, mask_size=mask_size
+            )
             started = time.perf_counter()
-            _grid_water, _grid_integral, mask_source = self._grid_coastline_mask(grid)
-            coast_class, coast_metrics = self._classify_coast(wet)
+            _grid_water, _grid_integral, mask_source = self._grid_coastline_mask(
+                sim_grid, size=mask_size
+            )
+            coast_class, coast_metrics = self._classify_coast(wet_sim)
             model_extra: dict[str, Any] = {}
             if coast_class == "sheltered_harbour":
                 eta_s, u_syn, v_syn, model_extra = self._sheltered_parent_velocities(
-                    grid, wet, parent_frame, target_time
+                    sim_grid, wet_sim, parent_frame, target_time
                 )
                 projection = project_parent_flow(
-                    grid=grid,
-                    wet=wet,
-                    depth=depth,
-                    parent_grid=grid,
+                    grid=sim_grid,
+                    wet=wet_sim,
+                    depth=depth_sim,
+                    parent_grid=sim_grid,
                     parent_eta=eta_s,
                     parent_u=u_syn,
                     parent_v=v_syn,
@@ -1109,9 +1164,9 @@ class Nest2DService:
                 model_name = "sheltered_harbour_tide_model"
             elif coast_class == "open_ocean":
                 projection = project_parent_flow(
-                    grid=grid,
-                    wet=wet,
-                    depth=depth,
+                    grid=sim_grid,
+                    wet=wet_sim,
+                    depth=depth_sim,
                     parent_grid=parent_frame.grid,
                     parent_eta=parent_frame.eta,
                     parent_u=parent_frame.u,
@@ -1125,9 +1180,9 @@ class Nest2DService:
                 model_name = "open_ocean_shelf_model"
             else:
                 projection = project_parent_flow(
-                    grid=grid,
-                    wet=wet,
-                    depth=depth,
+                    grid=sim_grid,
+                    wet=wet_sim,
+                    depth=depth_sim,
                     parent_grid=parent_frame.grid,
                     parent_eta=parent_frame.eta,
                     parent_u=parent_frame.u,
@@ -1139,13 +1194,14 @@ class Nest2DService:
                     max_speed_factor=1.6,
                 )
                 model_name = "open_coast_projection_model"
+            sl = (slice(oy, oy + grid.ny), slice(ox, ox + grid.nx))
             frame = NestFrame(
                 grid=grid,
-                eta=projection.eta,
-                u=projection.u,
-                v=projection.v,
-                wet=wet,
-                depth=depth,
+                eta=projection.eta[sl],
+                u=projection.u[sl],
+                v=projection.v[sl],
+                wet=wet_sim[sl],
+                depth=depth_sim[sl],
                 diagnostics={
                     **projection.diagnostics,
                     **model_extra,
@@ -1154,6 +1210,14 @@ class Nest2DService:
                     "coastline_class": coast_class,
                     "coastline_metrics": coast_metrics,
                     "coast_mask_source": mask_source,
+                    "sim_cells": [sim_grid.nx, sim_grid.ny],
+                    "display_cells": [grid.nx, grid.ny],
+                    "sim_buffer_cells": [
+                        ox,
+                        oy,
+                        sim_grid.nx - grid.nx - ox,
+                        sim_grid.ny - grid.ny - oy,
+                    ],
                     "parent_run_id": (
                         static_parent.run_id if static_parent is not None else None
                     ),
@@ -1180,12 +1244,38 @@ class Nest2DService:
         )
         if path.exists():
             return path
-        size = 1024
-        water, _integral, _source = self._grid_coastline_mask(grid)
+        out_size = 1024
+        sim_grid, ox, oy = self._simulation_grid(grid)
+        buffered = (
+            sim_grid.nx != grid.nx
+            or sim_grid.ny != grid.ny
+            or ox != 0
+            or oy != 0
+        )
+        mask_size = SIM_MASK_SIZE if buffered else out_size
+        water_full, _integral, _source = self._grid_coastline_mask(
+            sim_grid, size=mask_size
+        )
+        if buffered:
+            x0f = ox / sim_grid.nx * mask_size
+            x1f = (ox + grid.nx) / sim_grid.nx * mask_size
+            y0f = (1.0 - (oy + grid.ny) / sim_grid.ny) * mask_size
+            y1f = (1.0 - oy / sim_grid.ny) * mask_size
+            image = Image.fromarray((water_full * 255).astype(np.uint8), mode="L")
+            cropped = image.crop((x0f, y0f, x1f, y1f)).resize(
+                (out_size, out_size), Image.Resampling.NEAREST
+            )
+            water = np.asarray(cropped) > 127
+        else:
+            water = water_full
         x_min, y_min, x_max, y_max = grid.bounds
-        cols_x = x_min + (np.arange(size) + 0.5) / size * (x_max - x_min)
-        rows_y = y_max - (np.arange(size) + 0.5) / size * (y_max - y_min)
-        hires_overlays = [] if _source.startswith("linz_aerial") else list(reversed(self._static_sources()))
+        cols_x = x_min + (np.arange(out_size) + 0.5) / out_size * (x_max - x_min)
+        rows_y = y_max - (np.arange(out_size) + 0.5) / out_size * (y_max - y_min)
+        hires_overlays = (
+            []
+            if _source.startswith("linz_aerial")
+            else list(reversed(self._static_sources()))
+        )
         for source in hires_overlays:
             hires = source.get("hires_water")
             if hires is None:
@@ -1444,6 +1534,8 @@ class Nest2DService:
             "coast_model": frame.diagnostics.get("coast_model", "open_coast_projection_model"),
             "coastline_metrics": frame.diagnostics.get("coastline_metrics"),
             "coast_mask_source": frame.diagnostics.get("coast_mask_source"),
+            "sim_cells": frame.diagnostics.get("sim_cells"),
+            "sim_buffer_cells": frame.diagnostics.get("sim_buffer_cells"),
             "coast_model_label": {
                 "open_coast_projection_model": "Open coast",
                 "sheltered_harbour_tide_model": "Sheltered harbour",

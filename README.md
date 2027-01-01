@@ -65,7 +65,10 @@ Config: `configs/runs/wellington-tide.yaml`.
   domain with 60×90 / 80×120 / 120×180 grids, finer levels use 96 × 96
   view-centred grids clamped to the NZ domain; the current view is
   partitioned into the active grid and simulated/cached per grid/time,
-  macro-forced or parented by a covering fixed local run). At zoom 14+ every
+  macro-forced or parented by a covering fixed local run; each non-overview
+  grid is solved on a domain expanded by up to 24 cells per side and cropped to
+  the 96×96 visible grid so nearby structures outside the view influence the
+  flow). At zoom 14+ every
   coast gets the same Makara-style on-demand local grid (100 → 50 → 25 → 10 m
   at successive zoom levels) including a local tide-height curve and
   **aerial-derived local coastline masks** (validated around Wellington with
