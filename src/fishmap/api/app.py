@@ -179,6 +179,22 @@ def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
         raise
 
 
+@app.post("/api/runs/{run_id}/detail/prefetch")
+def post_detail_prefetch(run_id: str, request: DetailRequest) -> dict[str, Any]:
+    try:
+        return detail_service.prefetch(
+            run_id,
+            gx0=request.gx0,
+            gy0=request.gy0,
+            gx1=request.gx1,
+            gy1=request.gy1,
+            time_index=request.time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
 @app.post("/api/runs/{run_id}/illustration")
 def post_illustration(
     run_id: str, request: IllustrationRequest

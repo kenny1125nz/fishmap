@@ -77,6 +77,9 @@ class DetailService:
     ):
         self._run = run
         self._lock = threading.Lock()
+        self._prefetch_cond = threading.Condition()
+        self._prefetch_latest: tuple[str, int, int, int, int, int] | None = None
+        self._prefetch_thread: threading.Thread | None = None
         self._memory_cache: dict[str, dict[str, Any]] = {}
         self._parent_cache: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
         self._hires_cache: dict[str, np.ndarray | None] = {}
@@ -475,18 +478,16 @@ class DetailService:
         }
 
     # ------------------------------------------------------------------ main
-    def run(
+    def _validate_detail_request(
         self,
-        run_id: str,
+        run: DemoRun,
         *,
         gx0: int,
         gy0: int,
         gx1: int,
         gy1: int,
-        time_index: int = 0,
-    ) -> dict[str, Any]:
-        run = self._get_run(run_id)
-        grid = run.site
+        time_index: int,
+    ) -> tuple[int, int, int]:
         total_nx, total_ny = self._detail_grid_shape(run)
         if not (
             0 <= gx0 < gx1 <= total_nx and 0 <= gy0 < gy1 <= total_ny
@@ -506,19 +507,157 @@ class DetailService:
                 f"Detail area too large: {nx} x {ny} = {cell_count} cells "
                 f"(max {MAX_DETAIL_CELLS})"
             )
+        return nx, ny, cell_count
 
-        cache_key = (
+    @staticmethod
+    def _detail_cache_key(
+        run_id: str,
+        *,
+        gx0: int,
+        gy0: int,
+        gx1: int,
+        gy1: int,
+        time_index: int,
+    ) -> str:
+        return (
             f"{run_id}:v{DETAIL_VERSION}:"
             f"gx{gx0}-{gx1}:gy{gy0}-{gy1}:t{time_index}"
+        )
+
+    def _detail_cache_path(
+        self,
+        run_id: str,
+        *,
+        gx0: int,
+        gy0: int,
+        gx1: int,
+        gy1: int,
+        time_index: int,
+    ) -> Path:
+        return (
+            self._cache_dir
+            / run_id
+            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}-v{DETAIL_VERSION}.json"
+        )
+
+    def _prefetch_worker(self) -> None:
+        while True:
+            with self._prefetch_cond:
+                while self._prefetch_latest is None:
+                    self._prefetch_cond.wait()
+                request = self._prefetch_latest
+                self._prefetch_latest = None
+            if request is None:
+                continue
+            run_id, gx0, gy0, gx1, gy1, time_index = request
+            try:
+                self.run(
+                    run_id,
+                    gx0=gx0,
+                    gy0=gy0,
+                    gx1=gx1,
+                    gy1=gy1,
+                    time_index=time_index,
+                )
+            except Exception:
+                # Prefetch is opportunistic: dry/rock areas and fetch failures
+                # are retried only if the user explicitly requests detail later.
+                pass
+
+    def prefetch(
+        self,
+        run_id: str,
+        *,
+        gx0: int,
+        gy0: int,
+        gx1: int,
+        gy1: int,
+        time_index: int = 0,
+    ) -> dict[str, Any]:
+        """Queue a background 10 m detail run for the current viewport area.
+
+        The same in-memory/disk cache as :meth:`run` is used. Only the latest
+        queued request is kept so panning quickly does not build a backlog.
+        """
+        run = self._get_run(run_id)
+        self._validate_detail_request(
+            run,
+            gx0=gx0,
+            gy0=gy0,
+            gx1=gx1,
+            gy1=gy1,
+            time_index=time_index,
+        )
+        cache_key = self._detail_cache_key(
+            run_id,
+            gx0=gx0,
+            gy0=gy0,
+            gx1=gx1,
+            gy1=gy1,
+            time_index=time_index,
+        )
+        cache_path = self._detail_cache_path(
+            run_id,
+            gx0=gx0,
+            gy0=gy0,
+            gx1=gx1,
+            gy1=gy1,
+            time_index=time_index,
+        )
+        if cache_key in self._memory_cache or cache_path.exists():
+            return {"status": "cached", "key": cache_key}
+        with self._prefetch_cond:
+            self._prefetch_latest = (run_id, gx0, gy0, gx1, gy1, time_index)
+            if self._prefetch_thread is None or not self._prefetch_thread.is_alive():
+                self._prefetch_thread = threading.Thread(
+                    target=self._prefetch_worker,
+                    name="fishmap-detail-prefetch",
+                    daemon=True,
+                )
+                self._prefetch_thread.start()
+            self._prefetch_cond.notify()
+        return {"status": "queued", "key": cache_key}
+
+    def run(
+        self,
+        run_id: str,
+        *,
+        gx0: int,
+        gy0: int,
+        gx1: int,
+        gy1: int,
+        time_index: int = 0,
+    ) -> dict[str, Any]:
+        run = self._get_run(run_id)
+        grid = run.site
+        nx, ny, cell_count = self._validate_detail_request(
+            run,
+            gx0=gx0,
+            gy0=gy0,
+            gx1=gx1,
+            gy1=gy1,
+            time_index=time_index,
+        )
+
+        cache_key = self._detail_cache_key(
+            run_id,
+            gx0=gx0,
+            gy0=gy0,
+            gx1=gx1,
+            gy1=gy1,
+            time_index=time_index,
         )
         cached = self._memory_cache.get(cache_key)
         if cached is not None:
             return {**cached, "cached": True}
 
-        cache_path = (
-            self._cache_dir
-            / run_id
-            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}-v{DETAIL_VERSION}.json"
+        cache_path = self._detail_cache_path(
+            run_id,
+            gx0=gx0,
+            gy0=gy0,
+            gx1=gx1,
+            gy1=gy1,
+            time_index=time_index,
         )
         if cache_path.exists():
             try:
