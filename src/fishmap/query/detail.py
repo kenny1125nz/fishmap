@@ -37,7 +37,7 @@ from fishmap.query.rocks import detect_rocks
 from fishmap.query.service import InvalidQueryError, NotFoundError
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 5
+DETAIL_VERSION = 6
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015

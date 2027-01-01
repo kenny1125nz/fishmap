@@ -33,6 +33,12 @@ CELL_SIZE_M = 10.0
 
 REDNESS_THRESHOLD = -20.0
 BRIGHTNESS_THRESHOLD = 45.0
+TEXTURE_STD_THRESHOLD = 8.0
+TEXTURE_DILATE_PIXELS = 2
+WHITE_OBJECT_BRIGHTNESS = 165.0
+WHITE_OBJECT_SATURATION = 0.18
+WHITE_OBJECT_REDNESS = -10.0
+WHITE_OBJECT_FRACTION = 0.45
 MIN_COMPONENT_AREA_M2 = 1.0
 
 AERIAL_CACHE_ROOT = REPO_ROOT / "data" / "cache" / "detail-aerial"
@@ -276,22 +282,55 @@ def detect_rocks(
     blue = arr[..., 2]
     brightness = (red + green + blue) / 3.0
     redness = red - (green + blue) / 2.0
+    max_channel = np.maximum(np.maximum(red, green), blue)
+    min_channel = np.minimum(np.minimum(red, green), blue)
+    saturation = (max_channel - min_channel) / (max_channel + 1e-3)
+
+    # Local texture (5x5 luminance standard deviation) suppresses smooth beach
+    # sand and flat shallow sediment while retaining rough rock/reef surfaces.
+    mean_lum = ndimage.uniform_filter(brightness, size=5)
+    mean_sq = ndimage.uniform_filter(brightness * brightness, size=5)
+    texture = np.sqrt(np.maximum(mean_sq - mean_lum * mean_lum, 0.0))
+    textured = (texture >= TEXTURE_STD_THRESHOLD) & chart_water
+    near_texture = ndimage.binary_dilation(
+        textured, iterations=TEXTURE_DILATE_PIXELS
+    )
     candidate = (
         chart_water
         & (redness > REDNESS_THRESHOLD)
         & (brightness > BRIGHTNESS_THRESHOLD)
+        & near_texture
     )
     min_pixels = max(6, int(round(MIN_COMPONENT_AREA_M2 / (chosen["pixel_size_m"] ** 2))))
     labels, component_count = ndimage.label(candidate)
     if component_count:
         sizes = np.bincount(labels.ravel())
-        keep = sizes >= min_pixels
+        white_pixels = (
+            chart_water
+            & (brightness > WHITE_OBJECT_BRIGHTNESS)
+            & (saturation < WHITE_OBJECT_SATURATION)
+            & (redness > WHITE_OBJECT_REDNESS)
+        )
+        white_counts = np.bincount(
+            labels.ravel(), weights=white_pixels.reshape(-1).astype(np.float64)
+        )
+        white_fraction = white_counts / np.maximum(sizes, 1)
+        keep = (sizes >= min_pixels) & (
+            white_fraction < WHITE_OBJECT_FRACTION
+        )
         keep[0] = False
         filtered = keep[labels]
         kept_components = int(np.count_nonzero(keep))
+        white_objects_removed = int(
+            np.count_nonzero(
+                (sizes >= min_pixels)
+                & (white_fraction >= WHITE_OBJECT_FRACTION)
+            )
+        )
     else:
         filtered = candidate
         kept_components = 0
+        white_objects_removed = 0
 
     # Pixel-level mask cropped to the selected box for crisp display on the map.
     mask_x0 = max(0, int(math.floor(bx0)) - crop_x0)
@@ -342,6 +381,10 @@ def detect_rocks(
         "pixel_size_m": chosen["pixel_size_m"],
         "redness_threshold": REDNESS_THRESHOLD,
         "brightness_threshold": BRIGHTNESS_THRESHOLD,
+        "texture_std_threshold": TEXTURE_STD_THRESHOLD,
+        "texture_dilate_pixels": TEXTURE_DILATE_PIXELS,
+        "white_object_fraction": WHITE_OBJECT_FRACTION,
+        "white_objects_removed": white_objects_removed,
         "min_component_area_m2": MIN_COMPONENT_AREA_M2,
         "min_component_pixels": min_pixels,
         "candidate_pixels": int(filtered.sum()),
@@ -354,13 +397,14 @@ def detect_rocks(
         "kept_components": kept_components,
         "method": (
             "Within the chart water mask, flag brown/grey/bright aerial pixels "
-            "(redness > threshold and brightness > threshold), remove isolated "
-            "specks by connected-component area, return the pixel-level mask "
-            "for display, and aggregate coverage per 10 m simulation cell."
+            "(redness and brightness thresholds) near local texture "
+            "(5x5 luminance std), remove isolated specks and mostly white "
+            "foam/boat-like components, return the pixel-level mask for display, "
+            "and aggregate coverage per 10 m simulation cell."
         ),
         "limitations": [
-            "colour heuristic, not a trained rock classifier",
-            "may confuse foam, kelp, boats, shadows, or shallow sediment",
+            "colour/texture heuristic, not a trained rock classifier",
+            "may confuse foam, kelp, wharf structures, shadows, or some shallow sediment",
             "zoom 19 tiles fetched on demand and cached; offline fallback is lower-resolution zoom 17",
             "not a survey-grade navigation hazard layer",
         ],
