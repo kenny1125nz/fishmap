@@ -3681,6 +3681,20 @@ async function init() {
     state.source.selectRun?.(state.run);
     populateControls();
     setupMap();
+    if (new URLSearchParams(window.location.search).has("review")) {
+      // Read-only-ish hook used by Playwright visual review scripts; only
+      // exposed when the page is opened with ?review=1.
+      window.__fishmapReview = {
+        state,
+        map: state.map,
+        setView(lat, lon, zoom) {
+          state.map.setView([lat, lon], zoom, { animate: false });
+        },
+        setTimeIndex(index) {
+          setTimeIndex(Number(index), true);
+        },
+      };
+    }
     state.hiresMask = await loadHiresMask(state.source, state.run.run_id);
     state.maskAlphaCanvas = state.hiresMask
       ? maskImageToAlphaCanvas(state.hiresMask)
