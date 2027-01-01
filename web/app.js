@@ -32,6 +32,8 @@ const state = {
   illustrationRunning: false,
   illustrationShown: false,
   illustrationToken: 0,
+  mediaModal: null,
+  structureGLs: null,
   areaSelection: null,
   areaPreview: null,
   areaSelecting: false,
@@ -880,6 +882,7 @@ function removeDetailLayers() {
   if (structurePanel) structurePanel.hidden = true;
   const structureCaption = $("structure-caption");
   if (structureCaption) structureCaption.textContent = "";
+  if (state.mediaModal) closeMediaModal();
   resetIllustration();
 }
 
@@ -1149,7 +1152,10 @@ function prepareDenseStructure(result) {
     .then(([bed, rock]) => {
       result._denseLoading = false;
       result._dense = bed ? { bed, rock } : null;
-      if (state.detail === result) drawDetailStructure();
+      if (state.detail === result) {
+        drawDetailStructure();
+        drawModalStructureIfOpen();
+      }
     })
     .catch(() => {
       result._denseLoading = false;
@@ -1158,8 +1164,9 @@ function prepareDenseStructure(result) {
 }
 
 function getStructureGL(glCanvas) {
-  let stateGL = state.structureGL;
-  if (stateGL && stateGL.canvas === glCanvas) return stateGL;
+  if (!state.structureGLs) state.structureGLs = new Map();
+  const existing = state.structureGLs.get(glCanvas);
+  if (existing) return existing;
   const gl =
     glCanvas.getContext("webgl2", { antialias: true, alpha: false }) ||
     glCanvas.getContext("webgl", { antialias: true, alpha: false });
@@ -1195,7 +1202,7 @@ function getStructureGL(glCanvas) {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
   const vertexBuffer = gl.createBuffer();
   const indexBuffer = gl.createBuffer();
-  stateGL = {
+  const stateGL = {
     canvas: glCanvas,
     gl,
     program,
@@ -1206,7 +1213,7 @@ function getStructureGL(glCanvas) {
     indexKey: null,
     indexCount: 0,
   };
-  state.structureGL = stateGL;
+  state.structureGLs.set(glCanvas, stateGL);
   return stateGL;
 }
 
@@ -1235,7 +1242,12 @@ function getStructureIndices(width, height) {
   return { indices, count };
 }
 
-function drawDenseStructure(result, glCanvas, overlayCanvas) {
+function drawDenseStructure(
+  result,
+  glCanvas,
+  overlayCanvas,
+  captionEl = $("structure-caption"),
+) {
   const dense = result._dense;
   if (!dense?.bed) return false;
   const cssW = overlayCanvas.clientWidth;
@@ -1558,8 +1570,7 @@ function drawDenseStructure(result, glCanvas, overlayCanvas) {
       } · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
     }
   }
-  const caption = $("structure-caption");
-  if (caption) caption.textContent = captionText;
+  if (captionEl) captionEl.textContent = captionText;
   return true;
 }
 
@@ -1636,6 +1647,8 @@ function resetIllustration() {
     button.disabled = false;
     button.textContent = "Generate illustrative reef scene";
   }
+  const expand = $("illustration-expand");
+  if (expand) expand.hidden = true;
 }
 
 async function generateIllustration(regenerate = false) {
@@ -1674,7 +1687,16 @@ async function generateIllustration(regenerate = false) {
       wrap.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
     const overlay = $("illustration-overlay");
-    if (overlay) overlay.textContent = illustrationOverlayText(result);
+    const overlayText = illustrationOverlayText(result);
+    if (overlay) overlay.textContent = overlayText;
+    const expand = $("illustration-expand");
+    if (expand) expand.hidden = false;
+    if (state.mediaModal === "illustration") {
+      const modalImage = $("modal-illustration-image");
+      if (modalImage) modalImage.src = data.image_data_url;
+      const modalOverlay = $("modal-illustration-overlay");
+      if (modalOverlay) modalOverlay.textContent = overlayText;
+    }
     if (status) {
       const modelLabel =
         data.model === "sdxl-turbo"
@@ -1699,6 +1721,60 @@ async function generateIllustration(regenerate = false) {
       status.classList.add("error");
     }
   }
+}
+
+function drawModalStructureIfOpen() {
+  if (state.mediaModal !== "structure") return;
+  const result = state.detail;
+  const glCanvas = $("modal-structure-gl-canvas");
+  const overlayCanvas = $("modal-structure-canvas");
+  const caption = $("modal-structure-caption");
+  if (!result || !glCanvas || !overlayCanvas) return;
+  if (result._dense) {
+    drawDenseStructure(result, glCanvas, overlayCanvas, caption);
+  } else {
+    if (caption) {
+      caption.textContent = result.bed_depth_image
+        ? "Loading dense per-pixel 3D structure…"
+        : "Dense 3D structure is not available for this result.";
+    }
+    if (result.bed_depth_image) prepareDenseStructure(result);
+  }
+}
+
+function openStructureModal() {
+  if (!state.detail) return;
+  state.mediaModal = "structure";
+  $("media-modal-title").textContent =
+    "Simulated 3D underwater structure (expanded)";
+  $("modal-structure").hidden = false;
+  $("modal-illustration").hidden = true;
+  $("media-modal").hidden = false;
+  requestAnimationFrame(() => drawModalStructureIfOpen());
+}
+
+function openIllustrationModal() {
+  const image = $("illustration-image");
+  if (!state.detail || !state.illustrationShown || !image?.src) return;
+  state.mediaModal = "illustration";
+  $("media-modal-title").textContent =
+    "Illustrative fishing scene (expanded · AI-generated)";
+  $("modal-structure").hidden = true;
+  $("modal-illustration").hidden = false;
+  $("modal-illustration-image").src = image.src;
+  $("modal-illustration-overlay").textContent =
+    $("illustration-overlay").textContent;
+  $("media-modal").hidden = false;
+}
+
+function closeMediaModal() {
+  state.mediaModal = null;
+  const modal = $("media-modal");
+  if (modal) modal.hidden = true;
+  const modalImage = $("modal-illustration-image");
+  if (modalImage) modalImage.removeAttribute("src");
+  const caption = $("modal-structure-caption");
+  if (caption) caption.textContent = "";
 }
 
 function drawDetailStructure() {
@@ -2735,6 +2811,24 @@ function bindEvents() {
   $("illustration-generate").addEventListener("click", () =>
     generateIllustration(state.illustrationShown),
   );
+  $("structure-expand").addEventListener("click", openStructureModal);
+  $("illustration-expand").addEventListener("click", openIllustrationModal);
+  $("illustration-image").addEventListener("click", openIllustrationModal);
+  $("media-modal-close").addEventListener("click", closeMediaModal);
+  $("media-modal").addEventListener("click", (event) => {
+    if (
+      event.target === $("media-modal") ||
+      event.target.classList?.contains("media-modal-backdrop")
+    ) {
+      closeMediaModal();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.mediaModal) closeMediaModal();
+  });
+  window.addEventListener("resize", () => {
+    if (state.mediaModal === "structure") drawModalStructureIfOpen();
+  });
   window.addEventListener("mouseup", () => {
     if (state.areaSelecting && state.areaDragStart && state.areaDragLastLatLng) {
       finishAreaSelection(state.areaDragLastLatLng);

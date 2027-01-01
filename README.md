@@ -156,7 +156,9 @@ local **SDXL-Turbo** diffusion model (RTX 3060 / `diffusers`) to generate an
 illustrative reef/cutaway image conditioned on the detail-box summary. Real
 depth range, rock cover, current direction/speed (surface and bed) and fishing
 cues are overlaid deterministically; the image is explicitly labelled
-AI-generated/not to scale and is not fed back into the simulation. See
+AI-generated/not to scale and is not fed back into the simulation. Both the
+dense 3D structure view and the illustration have ⤢ expand buttons that open
+large modal views (click illustration / Escape / backdrop closes). See
 `docs/illustration.md`; install the optional `ml` extra and cache the model
 locally (`data/cache/huggingface/`). Falls back to a deterministic schematic if
 torch/diffusers/model are unavailable.

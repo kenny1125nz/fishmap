@@ -83,7 +83,10 @@ and selected 10 m cell (if one is selected). The image is shown with:
 - fishing cues hint (rock edges, current seams, foam lines, sheltered lee).
 
 Clicking **Regenerate** requests a new random seed. Images are cached per
-detail box/time/cell/seed.
+detail box/time/cell/seed. The 3D structure view has an expand button (⤢) that
+opens a large modal canvas, and the illustration can be expanded to a large
+modal view by clicking the image or its ⤢ button. Close with ×, backdrop click
+or Escape.
 
 ## Limitations
 

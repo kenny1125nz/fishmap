@@ -67,7 +67,10 @@
     <section id="structure-panel" class="panel structure-panel" aria-labelledby="structure-heading" hidden>
       <div class="panel-head">
         <h2 id="structure-heading">Simulated 3D underwater structure</h2>
-        <button type="button" class="panel-toggle" data-target="structure-body" aria-expanded="true" aria-label="Collapse 3D structure">−</button>
+        <div class="panel-head-actions">
+          <button type="button" id="structure-expand" class="panel-expand" title="Expand 3D structure" aria-label="Expand 3D structure">⤢</button>
+          <button type="button" class="panel-toggle" data-target="structure-body" aria-expanded="true" aria-label="Collapse 3D structure">−</button>
+        </div>
       </div>
       <div id="structure-body" class="panel-body">
         <div class="structure-canvas-wrap">
@@ -83,7 +86,10 @@
         <div class="illustration-block">
           <div class="illustration-head">
             <h3>Illustrative fishing scene</h3>
-            <span class="badge">AI / GENERATED</span>
+            <div class="panel-head-actions">
+              <span class="badge">AI / GENERATED</span>
+              <button type="button" id="illustration-expand" class="panel-expand" title="Expand illustration" aria-label="Expand illustration" hidden>⤢</button>
+            </div>
           </div>
           <button type="button" id="illustration-generate" class="detail-button illustration-button">Generate illustrative reef scene</button>
           <div id="illustration-status" class="detail-status" role="status"></div>
@@ -169,6 +175,32 @@
       <input id="time-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Forecast time">
       <div id="time-ticks" class="time-ticks" aria-hidden="true"></div>
       <div id="time-days" class="time-days" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <div id="media-modal" class="media-modal" hidden role="dialog" aria-modal="true" aria-labelledby="media-modal-title">
+    <div class="media-modal-backdrop" data-close-modal></div>
+    <div class="media-modal-dialog">
+      <div class="media-modal-head">
+        <h3 id="media-modal-title">Expanded view</h3>
+        <button type="button" id="media-modal-close" class="media-modal-close" aria-label="Close expanded view">×</button>
+      </div>
+      <div class="media-modal-body">
+        <div id="modal-structure" class="modal-structure" hidden>
+          <div class="structure-canvas-wrap modal-structure-canvas-wrap">
+            <canvas id="modal-structure-gl-canvas" class="structure-canvas structure-gl-canvas" aria-hidden="true"></canvas>
+            <canvas id="modal-structure-canvas" class="structure-canvas structure-overlay-canvas" aria-label="Expanded 3D underwater structure view"></canvas>
+          </div>
+          <div id="modal-structure-caption" class="structure-caption muted small"></div>
+        </div>
+        <div id="modal-illustration" class="modal-illustration" hidden>
+          <figure class="modal-illustration-figure">
+            <img id="modal-illustration-image" alt="Expanded illustrative reef scene">
+            <div class="illustration-tag">Illustrative / AI-generated · not to scale · not survey data</div>
+            <figcaption id="modal-illustration-overlay" class="illustration-overlay"></figcaption>
+          </figure>
+        </div>
+      </div>
     </div>
   </div>
 
