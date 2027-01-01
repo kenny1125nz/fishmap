@@ -243,6 +243,19 @@ def load_box_aerial(
     return None
 
 
+def box_pixel_bounds(chosen: dict[str, Any]) -> tuple[int, int, int, int]:
+    """Pixel slice of the selected box inside a stitched aerial crop."""
+    arr = chosen["arr"]
+    height, width = arr.shape[:2]
+    crop_x0, crop_y0, _crop_x1, _crop_y1 = chosen["crop_world"]
+    bx0, by0, bx1, by1 = chosen["box_world"]
+    mask_x0 = max(0, int(math.floor(bx0)) - crop_x0)
+    mask_x1 = min(width, int(math.ceil(bx1)) - crop_x0)
+    mask_y0 = max(0, int(math.floor(by0)) - crop_y0)
+    mask_y1 = min(height, int(math.ceil(by1)) - crop_y0)
+    return mask_x0, mask_y0, mask_x1, mask_y1
+
+
 def detect_rocks(
     run,
     *,
@@ -351,10 +364,7 @@ def detect_rocks(
         white_objects_removed = 0
 
     # Pixel-level mask cropped to the selected box for crisp display on the map.
-    mask_x0 = max(0, int(math.floor(bx0)) - crop_x0)
-    mask_x1 = min(width, int(math.ceil(bx1)) - crop_x0)
-    mask_y0 = max(0, int(math.floor(by0)) - crop_y0)
-    mask_y1 = min(height, int(math.ceil(by1)) - crop_y0)
+    mask_x0, mask_y0, mask_x1, mask_y1 = box_pixel_bounds(chosen)
     box_pixels = filtered[mask_y0:mask_y1, mask_x0:mask_x1]
     mask_height, mask_width = box_pixels.shape
     rock_image: str | None = None

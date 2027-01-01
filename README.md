@@ -123,15 +123,16 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   estimate, not surveyed bathymetry;
 - **shoreline bed POC:** chart/GWRC depth (sampled on demand from the Rule
   202A raster at 10 m cell centres, cached under `data/cache/detail-depth/`,
-  parent-depth fallback) is fused with a small **CNN shoreline-depth model**
-  (`src/fishmap/query/shoreline_nn.py`) that predicts shallow depth from
-  centred 96 px LINZ aerial RGB patches. The neural estimate is blended mainly
-  where chart confidence is low near shore; without a local model checkpoint
-  the service falls back to the earlier colour-regression POC. Per-cell bed
+  parent-depth fallback) is fused with a dense **U-Net shoreline-depth model**
+  (`src/fishmap/query/shoreline_nn.py`) that predicts bed depth **per LINZ
+  aerial pixel** from zoom-19 RGB imagery. The dense pixel field is blended
+  with chart depth mainly where chart confidence is low near shore, then
+  aggregated to 10 m cells for the 10 m × 10 m × 8-layer simulation. Fallbacks:
+  older cell-CNN checkpoint → colour regression → chart-only. Per-cell bed
   depth/elevation, confidence and source (`chart`, `chart+nn`, `rock_raised`,
-  `rock_obstacle`) are returned; rock rise/obstacles are applied on top.
-  Training script: `scripts/train_shoreline_depth.py`; checkpoint is a local
-  gitignored artifact under `data/models/`. See
+  `rock_obstacle`) are returned plus a per-pixel bed-depth PNG for the 3D
+  structure view. Training script: `scripts/train_shoreline_dense.py`;
+  checkpoint is a local gitignored artifact under `data/models/`. See
   `docs/shoreline-bathymetry.md` for model metrics, roadmap and limitations;
 - open-boundary elevation and boundary-face velocity forcing interpolated from
   the parent harbour run (same horizontal velocity applied across layers at the
@@ -145,9 +146,10 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
 The result is drawn inside the selected area with a high-contrast double border
 (dark casing + amber line); the pixel-level detected rock mask is shown as a
 crisp magenta overlay. A floating **Simulated 3D underwater structure** panel
-shows an oblique view of the local bed (depth-coloured), raised rock obstacles
-(magenta columns), translucent water surface and the selected cell’s
-layer-by-layer current arrows.
+renders the **per-aerial-pixel** POC bed-depth field and pixel-level rock mask
+as a dense WebGL heightfield (depth-coloured bed, raised magenta rock pixels),
+with the selected 10 m cell’s layer-by-layer current arrows drawn on top. Only
+the flow simulation remains 10 m × 10 m × 8 sigma layers.
 Clicking any small 10 m cell selects it for local point inspection
 (depth-avg speed, POC water depth, rock cover, cell state, bed confidence/
 source) plus a real vertical current-speed profile from the 8 sigma layers. The static Cloudflare Pages

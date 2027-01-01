@@ -1076,10 +1076,467 @@ function drawDetailProfile() {
   }
 }
 
+const structureIndexCache = new Map();
+
+function loadImagePixels(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = image.naturalWidth;
+      c.height = image.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      resolve({
+        width: c.width,
+        height: c.height,
+        data: ctx.getImageData(0, 0, c.width, c.height).data,
+      });
+    };
+    image.onerror = () => reject(new Error("Could not decode detail image"));
+    image.src = dataUrl;
+  });
+}
+
+function prepareDenseStructure(result) {
+  if (!result || result._dense || result._denseLoading) return;
+  result._denseLoading = true;
+  const bedPromise = result.bed_depth_image
+    ? loadImagePixels(result.bed_depth_image)
+    : Promise.resolve(null);
+  const rockPromise = result.rock_image
+    ? loadImagePixels(result.rock_image)
+    : Promise.resolve(null);
+  Promise.all([bedPromise, rockPromise])
+    .then(([bed, rock]) => {
+      result._denseLoading = false;
+      result._dense = bed ? { bed, rock } : null;
+      if (state.detail === result) drawDetailStructure();
+    })
+    .catch(() => {
+      result._denseLoading = false;
+      result._dense = null;
+    });
+}
+
+function getStructureGL(glCanvas) {
+  let stateGL = state.structureGL;
+  if (stateGL && stateGL.canvas === glCanvas) return stateGL;
+  const gl =
+    glCanvas.getContext("webgl2", { antialias: true, alpha: false }) ||
+    glCanvas.getContext("webgl", { antialias: true, alpha: false });
+  if (!gl) return null;
+  let uintExt = true;
+  if (!(typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext)) {
+    uintExt = Boolean(gl.getExtension("OES_element_index_uint"));
+  }
+  if (!uintExt) return null;
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      gl.deleteShader(shader);
+      return null;
+    }
+    return shader;
+  };
+  const vertexShader = compile(
+    gl.VERTEX_SHADER,
+    "attribute vec3 a_pos; attribute vec3 a_color; varying vec3 v_color; void main(){ gl_Position = vec4(a_pos, 1.0); v_color = a_color; }",
+  );
+  const fragmentShader = compile(
+    gl.FRAGMENT_SHADER,
+    "precision mediump float; varying vec3 v_color; void main(){ gl_FragColor = vec4(v_color, 1.0); }",
+  );
+  if (!vertexShader || !fragmentShader) return null;
+  const program = gl.createProgram();
+  gl.attachShader(program, vertexShader);
+  gl.attachShader(program, fragmentShader);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+  const vertexBuffer = gl.createBuffer();
+  const indexBuffer = gl.createBuffer();
+  stateGL = {
+    canvas: glCanvas,
+    gl,
+    program,
+    aPos: gl.getAttribLocation(program, "a_pos"),
+    aColor: gl.getAttribLocation(program, "a_color"),
+    vertexBuffer,
+    indexBuffer,
+    indexKey: null,
+    indexCount: 0,
+  };
+  state.structureGL = stateGL;
+  return stateGL;
+}
+
+function getStructureIndices(width, height) {
+  const key = `${width}x${height}`;
+  if (structureIndexCache.has(key)) return structureIndexCache.get(key);
+  if (structureIndexCache.size > 3) structureIndexCache.clear();
+  const count = (width - 1) * (height - 1) * 6;
+  const indices = new Uint32Array(count);
+  let p = 0;
+  for (let r = 0; r < height - 1; r++) {
+    for (let c = 0; c < width - 1; c++) {
+      const a = r * width + c;
+      const b = a + 1;
+      const d = a + width;
+      const e = d + 1;
+      indices[p++] = a;
+      indices[p++] = d;
+      indices[p++] = b;
+      indices[p++] = b;
+      indices[p++] = d;
+      indices[p++] = e;
+    }
+  }
+  structureIndexCache.set(key, { indices, count });
+  return { indices, count };
+}
+
+function drawDenseStructure(result, glCanvas, overlayCanvas) {
+  const dense = result._dense;
+  if (!dense?.bed) return false;
+  const cssW = overlayCanvas.clientWidth;
+  const cssH = overlayCanvas.clientHeight;
+  if (!cssW || !cssH) return false;
+  const dpr = window.devicePixelRatio || 1;
+  for (const canvas of [glCanvas, overlayCanvas]) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  const glState = getStructureGL(glCanvas);
+  if (!glState) return false;
+  const gl = glState.gl;
+  const bed = dense.bed;
+  const rock = dense.rock;
+  const W = bed.width;
+  const H = bed.height;
+  const nx = result.nx;
+  const ny = result.ny;
+  const widthM = nx * result.dx;
+  const heightM = ny * result.dy;
+  const depthScale = Number(result.bed_depth_image_scale_m || 40);
+  const rockBlocked = result.rock_blocked || [];
+  const rockFraction = result.rock_fraction || [];
+  const chartDepth = result.chart_depth || [];
+  const colCell = new Int32Array(W);
+  for (let c = 0; c < W; c++) {
+    colCell[c] = Math.min(nx - 1, Math.floor(((c + 0.5) / W) * nx));
+  }
+  const rowCell = new Int32Array(H);
+  for (let r = 0; r < H; r++) {
+    rowCell[r] = Math.min(ny - 1, Math.floor(((r + 0.5) / H) * ny));
+  }
+  const bedData = bed.data;
+  const rockData = rock?.data;
+  const rockW = rock?.width || 0;
+  const rockH = rock?.height || 0;
+  let maxDepth = 2;
+  for (let p = 3; p < bedData.length; p += 4) {
+    if (bedData[p] > 0) {
+      const depth = (bedData[p - 3] / 255) * depthScale;
+      if (depth > maxDepth) maxDepth = depth;
+    }
+  }
+  const zExag = Math.min(3, Math.max(1.2, 12 / Math.max(maxDepth, 1)));
+  const yaw = 0.62;
+  const pitch = 0.58;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const sinP = Math.sin(pitch);
+  const cosP = Math.cos(pitch);
+  const raw = (x, y, z) => {
+    const xc = x - widthM / 2;
+    const yc = y - heightM / 2;
+    const rx = xc * cosY - yc * sinY;
+    const ry = xc * sinY + yc * cosY;
+    return [rx, ry * sinP - z * zExag * cosP, ry * cosP + z * zExag * sinP];
+  };
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minD = Infinity;
+  let maxD = -Infinity;
+  for (const x of [0, widthM]) {
+    for (const y of [0, heightM]) {
+      for (const z of [0, -maxDepth]) {
+        const [rx, sy, dep] = raw(x, y, z);
+        minX = Math.min(minX, rx);
+        maxX = Math.max(maxX, rx);
+        minY = Math.min(minY, sy);
+        maxY = Math.max(maxY, sy);
+        minD = Math.min(minD, dep);
+        maxD = Math.max(maxD, dep);
+      }
+    }
+  }
+  const pad = 14;
+  const scale = Math.min(
+    (cssW - pad * 2) / Math.max(maxX - minX, 1e-6),
+    (cssH - pad * 2) / Math.max(maxY - minY, 1e-6),
+  );
+  const offsetX = cssW / 2 - ((minX + maxX) / 2) * scale;
+  const offsetY = cssH / 2 - ((minY + maxY) / 2) * scale;
+  const project = (x, y, z) => {
+    const [rx, sy, dep] = raw(x, y, z);
+    return [
+      offsetX + rx * scale,
+      offsetY + sy * scale,
+      maxD > minD ? 1 - (2 * (dep - minD)) / (maxD - minD) : 0,
+    ];
+  };
+  const depthRamp = [
+    [254, 240, 138],
+    [56, 189, 248],
+    [59, 130, 246],
+    [99, 102, 241],
+  ];
+  const vertices = new Float32Array(W * H * 6);
+  let vp = 0;
+  for (let r = 0; r < H; r++) {
+    const y = heightM - ((r + 0.5) / H) * heightM;
+    const rr = rockData
+      ? Math.min(rockH - 1, Math.floor(((r + 0.5) / H) * rockH))
+      : 0;
+    for (let c = 0; c < W; c++) {
+      const x = ((c + 0.5) / W) * widthM;
+      const bi = (r * W + c) * 4;
+      const bedAlpha = bedData[bi + 3];
+      const depth = bedAlpha > 0 ? (bedData[bi] / 255) * depthScale : null;
+      const cellIdx = (ny - 1 - rowCell[r]) * nx + colCell[c];
+      let rockHit = false;
+      if (rockData) {
+        const rc = Math.min(rockW - 1, Math.floor(((c + 0.5) / W) * rockW));
+        const ri = (rr * rockW + rc) * 4;
+        rockHit = rockData[ri + 3] > 20;
+      }
+      const blocked = Boolean(rockBlocked[cellIdx]);
+      let z;
+      let color;
+      if (rockHit) {
+        if (blocked) {
+          z = 0.0;
+          color = [244, 114, 182];
+        } else {
+          const d =
+            depth === null
+              ? Number(chartDepth[cellIdx] ?? result.depth?.[cellIdx] ?? 4)
+              : depth;
+          z = -d;
+          const mix = 0.6 + 0.3 * Math.min(1, rockFraction[cellIdx] || 0);
+          color = [219, 39, 119].map(
+            (value, channel) =>
+              value * mix +
+              sampleColor(
+                depthRamp,
+                Math.min(1, d / 40),
+              )[channel] *
+                (1 - mix),
+          );
+        }
+      } else if (depth !== null) {
+        z = -depth;
+        color = sampleColor(depthRamp, Math.min(1, depth / 40));
+      } else if (blocked) {
+        const d = Number(chartDepth[cellIdx] ?? result.depth?.[cellIdx] ?? 4);
+        z = -Math.max(d, 0.5);
+        color = [62, 38, 58];
+      } else {
+        z = 0;
+        color = [44, 55, 74];
+      }
+      const projected = project(x, y, z);
+      const screenX = projected[0];
+      const screenY = projected[1];
+      const ndcZ = projected[2];
+      vertices[vp++] = (screenX / cssW) * 2 - 1;
+      vertices[vp++] = 1 - (screenY / cssH) * 2;
+      vertices[vp++] = ndcZ;
+      vertices[vp++] = color[0] / 255;
+      vertices[vp++] = color[1] / 255;
+      vertices[vp++] = color[2] / 255;
+    }
+  }
+  gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  gl.clearColor(0.043, 0.071, 0.125, 1);
+  gl.clearDepth(1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.BLEND);
+  gl.useProgram(glState.program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, glState.vertexBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(glState.aPos);
+  gl.vertexAttribPointer(glState.aPos, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(glState.aColor);
+  gl.vertexAttribPointer(glState.aColor, 3, gl.FLOAT, false, 24, 12);
+  const indexData = getStructureIndices(W, H);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glState.indexBuffer);
+  if (glState.indexKey !== `${W}x${H}`) {
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indexData.indices, gl.STATIC_DRAW);
+    glState.indexKey = `${W}x${H}`;
+    glState.indexCount = indexData.count;
+  }
+  gl.drawElements(gl.TRIANGLES, indexData.count, gl.UNSIGNED_INT, 0);
+
+  // 2D overlay: selected-cell current arrows and selection outline.
+  const ctx = overlayCanvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  glCanvas.style.display = "block";
+  const dp = state.detailPoint;
+  const meanBedConfidence = result.stats?.bed_confidence_mean;
+  const bedMeanNote =
+    meanBedConfidence === null || meanBedConfidence === undefined
+      ? ""
+      : ` · bed POC mean confidence ${Math.round(meanBedConfidence * 100)}%`;
+  let captionText = `Dense per-aerial-pixel bed depth (${W} × ${H} px), pixel-level rock mask and water surface${bedMeanNote}. Click a 10 m cell to show its 8-layer current profile.`;
+  if (dp && dp.i >= 0 && dp.i < nx && dp.j >= 0 && dp.j < ny) {
+    const idx = dp.j * nx + dp.i;
+    const xCenter = (dp.i + 0.5) * result.dx;
+    const yCenter = (dp.j + 0.5) * result.dy;
+    if (result.mask?.[idx]) {
+      const depth = result.depth?.[idx] ?? 0;
+      const x0 = dp.i * result.dx;
+      const x1 = x0 + result.dx;
+      const y0 = dp.j * result.dy;
+      const y1 = y0 + result.dy;
+      const corners = [
+        project(x0, y0, -depth),
+        project(x1, y0, -depth),
+        project(x1, y1, -depth),
+        project(x0, y1, -depth),
+      ];
+      ctx.strokeStyle = "#22d3ee";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      corners.forEach((p, index) => {
+        if (index === 0) ctx.moveTo(p[0], p[1]);
+        else ctx.lineTo(p[0], p[1]);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      const top = project(xCenter, yCenter, 0);
+      const bottom = project(xCenter, yCenter, -depth);
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.75)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(top[0], top[1]);
+      ctx.lineTo(bottom[0], bottom[1]);
+      ctx.stroke();
+      ctx.restore();
+      const layers = result.layers;
+      if (layers?.sigma && layers?.speed) {
+        const nLayers = layers.n_sigma || layers.sigma.length;
+        const minDim = Math.min(widthM, heightM);
+        for (let layerIndex = 0; layerIndex < nLayers; layerIndex++) {
+          const speed = layers.speed[layerIndex]?.[idx];
+          const u = layers.u?.[layerIndex]?.[idx];
+          const v = layers.v?.[layerIndex]?.[idx];
+          if (
+            speed === null ||
+            speed === undefined ||
+            u === null ||
+            u === undefined ||
+            v === null ||
+            v === undefined
+          ) {
+            continue;
+          }
+          const mag = Math.hypot(u, v);
+          if (mag < 1e-7) continue;
+          const sigma = layers.sigma[layerIndex];
+          const z = -sigma * depth;
+          const lenM =
+            minDim * 0.07 +
+            minDim * 0.17 * Math.min(1, speed / SPEED_SCALE_MAX);
+          const ux = u / mag;
+          const uy = v / mag;
+          const a = project(
+            xCenter - (ux * lenM) / 2,
+            yCenter - (uy * lenM) / 2,
+            z,
+          );
+          const b = project(
+            xCenter + (ux * lenM) / 2,
+            yCenter + (uy * lenM) / 2,
+            z,
+          );
+          ctx.strokeStyle = "rgba(2, 6, 23, 0.8)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(a[0], a[1]);
+          ctx.lineTo(b[0], b[1]);
+          ctx.stroke();
+          ctx.strokeStyle = "#fde68a";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(a[0], a[1]);
+          ctx.lineTo(b[0], b[1]);
+          ctx.stroke();
+          const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+          const head = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(
+            b[0] - head * Math.cos(angle - Math.PI / 6),
+            b[1] - head * Math.sin(angle - Math.PI / 6),
+          );
+          ctx.lineTo(b[0], b[1]);
+          ctx.lineTo(
+            b[0] - head * Math.cos(angle + Math.PI / 6),
+            b[1] - head * Math.sin(angle + Math.PI / 6),
+          );
+          ctx.stroke();
+        }
+      }
+      const surfaceSpeed = result.layers?.speed?.[0]?.[idx];
+      const bottomSpeed =
+        result.layers?.speed?.[
+          (result.layers?.n_sigma || result.layers?.speed?.length || 1) - 1
+        ]?.[idx];
+      const bedSrc = result.bed_source?.[idx];
+      const bedConf = result.bed_confidence?.[idx];
+      const bedNote = bedSrc
+        ? ` · bed ${bedSrc}${bedConf !== null && bedConf !== undefined ? ` ${Math.round(bedConf * 100)}%` : ""}`
+        : "";
+      captionText = `Cell i ${dp.i} · j ${dp.j} · depth ${depth.toFixed(1)} m · surface ${formatCmS(surfaceSpeed)} · bed ${formatCmS(bottomSpeed)} · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
+    } else {
+      const isRock = Boolean(rockBlocked[idx]);
+      const bedSrc = result.bed_source?.[idx];
+      const bedConf = result.bed_confidence?.[idx];
+      const bedNote = bedSrc
+        ? ` · bed ${bedSrc}${bedConf !== null && bedConf !== undefined ? ` ${Math.round(bedConf * 100)}%` : ""}`
+        : "";
+      captionText = `Cell i ${dp.i} · j ${dp.j} · ${
+        isRock ? "rock obstacle" : "land / dry"
+      } · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
+    }
+  }
+  const caption = $("structure-caption");
+  if (caption) caption.textContent = captionText;
+  return true;
+}
+
 function drawDetailStructure() {
   const canvas = $("structure-canvas");
+  const glCanvas = $("structure-gl-canvas");
   const result = state.detail;
   if (!canvas || !result || canvas.closest("[hidden]")) return;
+  if (result.bed_depth_image && !result._dense && !result._denseLoading) {
+    prepareDenseStructure(result);
+  }
+  if (result._dense && glCanvas) {
+    if (drawDenseStructure(result, glCanvas, canvas)) return;
+  }
+  if (glCanvas) glCanvas.style.display = "none";
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return;
@@ -1493,6 +1950,7 @@ function showDetail(result, key) {
   state.detailArrowLayer?.setSlice(detailSlice);
   state.detail = result;
   state.detailKey = key;
+  if (result.bed_depth_image) prepareDenseStructure(result);
   const stats = result.stats || {};
   const diag = result.diagnostics || {};
   const range = `${formatNumber(stats.speed_min_cm_s, 2)}–${formatNumber(
@@ -2067,6 +2525,7 @@ function observeResize() {
   observer.observe($("profile-canvas"));
   observer.observe($("detail-profile-canvas"));
   observer.observe($("structure-canvas"));
+  observer.observe($("structure-gl-canvas"));
 }
 
 function bindEvents() {

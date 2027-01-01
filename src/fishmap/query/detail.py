@@ -39,7 +39,7 @@ from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import estimate_shoreline_bed_poc
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 9
+DETAIL_VERSION = 10
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -750,6 +750,10 @@ class DetailService:
                 "bed_elevation_m": bed_elevation_values,
                 "bed_confidence": bed_confidence_values,
                 "bed_source": bed_source_values,
+                "bed_depth_image": shoreline_parts.get("bed_depth_image"),
+                "bed_depth_image_scale_m": shoreline_parts.get(
+                    "bed_depth_image_scale_m", 40.0
+                ),
                 "rock_rise": rock_rise_values,
                 "vectors": {"u": u_values, "v": v_values},
                 "layers": {
