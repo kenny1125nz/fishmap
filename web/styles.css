@@ -223,28 +223,23 @@ body {
 
 .map-attribution {
   position: fixed;
-  top: 68px;
-  right: 16px;
+  top: 16px;
+  right: 68px;
   z-index: 19;
   display: inline-flex;
   align-items: center;
-  min-height: 26px;
-  padding: 4px 9px;
-  border: 1px solid var(--panel-border);
-  border-radius: 999px;
-  background: var(--panel);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.16);
-  color: var(--ink);
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
   font-size: 10px;
   line-height: 1.2;
   text-decoration: none;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.95), 0 0 6px rgba(15, 23, 42, 0.7);
   white-space: nowrap;
 }
 
 .map-attribution:hover {
-  background: #e8f3f0;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -1530,10 +1525,10 @@ h3 {
   }
 
   .map-attribution {
-    top: auto;
-    right: auto;
-    bottom: 80px;
-    left: 12px;
+    top: 10px;
+    right: 10px;
+    bottom: auto;
+    left: auto;
   }
 
   .point-open {
