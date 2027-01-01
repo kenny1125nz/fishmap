@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Deploy the static site to Cloudflare Pages when pushing main.
+# Enable once per clone with: git config core.hooksPath .githooks
+
+deploy=false
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    deploy=true
+  fi
+done
+
+if [ "$deploy" = true ]; then
+  echo "pre-push: deploying main to Cloudflare Pages..."
+  if ! ./scripts/deploy_pages.sh; then
+    echo "pre-push: deploy failed; push aborted (use 'git push --no-verify' to bypass)." >&2
+    exit 1
+  fi
+fi

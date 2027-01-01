@@ -53,17 +53,22 @@ python scripts/export_static.py
 python -m http.server 8766 --directory dist   # preview at http://127.0.0.1:8766
 ```
 
-Pushes to `main` deploy automatically through
-`.github/workflows/deploy.yml` once `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` are set as repository secrets. The workflow runs the
-smoke tests, exports `dist/`, and deploys it to the `fishmap` Cloudflare Pages
-project.
+Auto-deploy uses a local git hook, not GitHub Actions, so no Cloudflare
+secrets are stored in GitHub. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+After that, pushing `main` runs `.githooks/pre-push`, which exports the static
+site and deploys it to the `fishmap` Cloudflare Pages project using your local
+`wrangler` login. Deploys only happen from a clone where the hook is enabled. If
+a deploy fails, the push is aborted; use `git push --no-verify` to bypass it.
 
 To deploy manually:
 
 ```bash
-python scripts/export_static.py
-wrangler pages deploy dist --project-name fishmap --branch main
+./scripts/deploy_pages.sh
 ```
 
 The static export writes compact JSON bundles under `dist/data/` (time + species
