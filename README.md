@@ -60,15 +60,20 @@ Config: `configs/runs/wellington-tide.yaml`.
   top-level viewer run (`nz-macro-001`) on a 24 × 36 cell / 50 km NZ grid;
   map zoom now goes down to 4 so the whole macro region fits on screen. The
   viewer has no area-selector button: zoom/pan automatically switches from
-  the NZ macro layer to on-demand 2D grids from zoom 7 down to maximum zoom
-  (96 × 96 cells, 20 km → 100 m cells, macro-forced or parented by a covering
-  fixed local run, coastline-aware divergence-free projection, cached per
-  grid/time). At zoom 14+ every coast gets the same Makara-style on-demand
-  local 100 m grid including a local tide-height curve; configured fixed runs
-  (Coast 500 m, Harbour 160 m, Makara Beach 100 m) are only auto-selected at
-  maximum zoom inside their sites so the user-selected 10 m 3D detail parent
-  is available. The 10 m 3D detail solver is never auto-run; the user selects
-  it explicitly with 🔍 at maximum zoom.
+  the NZ macro layer to on-demand 2D simulation grids at **every zoom level**
+  from 4 to 17.5 (20 km → 100 m cells; coarse overview levels cover the NZ
+  domain with 60×90 / 80×120 / 120×180 grids, finer levels use 96 × 96
+  view-centred grids clamped to the NZ domain; the current view is
+  partitioned into the active grid and simulated/cached per grid/time,
+  macro-forced or parented by a covering fixed local run). At zoom 14+ every
+  coast gets the same Makara-style on-demand local 100 m grid including a
+  local tide-height curve; configured fixed runs (Coast 500 m, Harbour 160 m,
+  Makara Beach 100 m) are only auto-selected at maximum zoom inside their
+  sites so the user-selected 10 m 3D detail parent is available. Each grid is
+  classified by coastline geometry into open ocean, sheltered harbour/inlet or
+  open coast, and uses the corresponding projection/tide-filling model instead
+  of a single generic field. The 10 m 3D detail solver is never auto-run; the
+  user selects it explicitly with 🔍 at maximum zoom.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.

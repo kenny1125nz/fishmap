@@ -28,17 +28,28 @@ surrounding-ocean background first.
   draw the single-site tide-height wave. At NZ macro and Wellington Coast
   regional scale the timeline uses a neutral track/marker because one tide
   curve is not representative across a large region.
-- Zoom/pan auto-selection: below zoom 7 the NZ macro run is active. From
-  zoom 7 down to zoom 17.5 the viewer resolves an **on-demand 2D grid**
-  centred on the current view (see "On-demand nested 2D grids" below). At
-  zoom 14+ every coast uses the same on-demand local 100 m grid (96 × 96
-  cells, LINZ topo/hires coastline mask, local tide curve, cached frames) —
-  the configured Makara/Harbour/Coast fixed runs are **not** auto-selected as
-  the default display there. At maximum zoom (>=17.5) inside a configured
-  fixed local site the viewer switches to its finest fixed run only so the
+- Unified zoom/pan simulation: **every zoom level from 4 to 17.5** resolves an
+  on-demand 2D simulation grid centred on the current view (96 × 96 cells;
+  the viewport is partitioned into this grid and simulated/cached per frame).
+  The NZ macro layer is only the parent dataset for the coarsest levels, not a
+  bypass layer. At zoom 14+ every coast uses the same on-demand local 100 m
+  grid (LINZ topo/hires coastline mask, local tide curve, cached frames); the
+  configured Makara/Harbour/Coast fixed runs are **not** auto-selected as the
+  default display there. At maximum zoom (>=17.5) inside a configured fixed
+  local site the viewer switches to its finest fixed run only so the
   user-selected 10 m 3D detail parent remains available; outside configured
   sites the dynamic 100 m grid continues. The 10 m 3D detail is never
   auto-run: it only runs when the user selects a box with 🔍 at maximum zoom.
+- Coastline-adaptive models: each grid is classified from its water fraction
+  and open-boundary fraction into `open_ocean` (mostly water with wide open
+  boundaries), `sheltered_harbour` (enclosed bay/harbour) or `open_coast`.
+  `open_coast` uses the full parent-flow coastline projection with headland
+  acceleration cap and shallow taper; `open_ocean` uses a shelf projection with
+  a lower acceleration cap; `sheltered_harbour` damps open-ocean parent flow
+  with distance-from-entrance sheltering, adds tide-driven filling/emptying
+  from the local sea-level rate along the distance-from-open-water gradient,
+  and uses a higher effective depth floor / gentler taper. The active model
+  label is returned with each slice and shown in the viewer status line.
 
 ## On-demand nested 2D grids (zoom 7+)
 
@@ -46,21 +57,26 @@ To downscale from the macro layer as the user zooms, the API now builds
 dynamic 2D grids (96 × 96 cells) centred on the current view and caches each
 frame on disk:
 
-| Level | Cell size | Viewer zoom |
-|---|---:|---:|
-| 0 | 20 km | 7–8 |
-| 1 | 10 km | 8–9 |
-| 2 | 5 km | 9–10 |
-| 3 | 2 km | 10–11 |
-| 4 | 1 km | 11–12 |
-| 5 | 500 m | 12–13 |
-| 6 | 250 m | 13–14 |
-| 7 | 100 m | 14+ (outside fixed local runs) |
+| Level | Cell size | Grid cells | Viewer zoom |
+|---|---:|---:|---:|
+| 8 | 20 km | 60×90 (NZ domain) | 4–5 |
+| 9 | 15 km | 80×120 (NZ domain) | 5–6 |
+| 10 | 10 km | 120×180 (NZ domain) | 6–7 |
+| 0 | 12.5 km | 96×96 | 7–8 |
+| 1 | 7 km | 96×96 | 8–9 |
+| 2 | 4 km | 96×96 | 9–10 |
+| 3 | 2 km | 96×96 | 10–11 |
+| 4 | 1 km | 96×96 | 11–12 |
+| 5 | 500 m | 96×96 | 12–13 |
+| 6 | 250 m | 96×96 | 13–14 |
+| 7 | 100 m | 96×96 | 14+ |
 
-- Each grid is 48 × 48 cells, snapped to its cell-size lattice and centred on
-  the map view. Small pans within the inner half of the active grid keep the
-  same cached grid; crossing a zoom level or panning near an edge resolves a
-  new one.
+- Coarse overview grids cover the NZ macro domain directly (60×90 / 80×120 /
+  120×180 cells at 20/15/10 km); finer grids are 96 × 96 cells snapped to their
+  cell-size lattice, centred on the map view and clamped inside the NZ macro
+  domain so NZTM/longitude bounds stay valid. Small pans within the inner half
+  of the active grid keep the same cached grid; crossing a zoom level or
+  panning near an edge resolves a new one.
 - Forcing is one-way from the parent: a grid with no covering fixed local run
   samples the NZ macro snapshot at the target time; when a fixed local run
   covers at least 40% of the grid (e.g. the 500 m/250 m layers around Makara

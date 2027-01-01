@@ -59,6 +59,7 @@ def project_parent_flow(
     taper_zero_m: float = 1.0,
     taper_full_m: float = 5.0,
     pad_cells: int = 8,
+    max_speed_factor: float = 1.6,
 ) -> ProjectionResult:
     wet_orig = np.asarray(wet, dtype=bool)
     depth_orig = np.where(
@@ -262,7 +263,7 @@ def project_parent_flow(
     local_scale = np.full_like(raw_speed, energy_scale)
     # Cap projected acceleration around headlands to a plausible multiple of
     # the local parent speed.
-    max_factor = 1.6
+    max_factor = float(max_speed_factor)
     cap_scale = np.where(
         raw_speed > 1e-12,
         max_factor * parent_speed_orig / np.maximum(raw_speed, 1e-12),

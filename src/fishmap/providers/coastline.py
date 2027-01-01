@@ -63,9 +63,9 @@ def _tile_bounds(grid: GridSpec, zoom: int) -> tuple[int, int, int, int]:
     return x_min, x_max, y_min, y_max
 
 
-def choose_topo_zoom(grid: GridSpec, *, max_tiles: int = 64) -> int:
-    chosen = 6
-    for zoom in range(6, 15):
+def choose_topo_zoom(grid: GridSpec, *, max_tiles: int = 64) -> int | None:
+    chosen: int | None = None
+    for zoom in range(2, 15):
         x0, x1, y0, y1 = _tile_bounds(grid, zoom)
         count = (x1 - x0 + 1) * (y1 - y0 + 1)
         if count <= max_tiles:
@@ -192,6 +192,8 @@ def rasterize_grid_land(
         except Exception:
             pass
     zoom = choose_topo_zoom(grid)
+    if zoom is None:
+        return None
     tile_paths = ensure_topo_tiles(grid, zoom)
     if not tile_paths:
         return None

@@ -45,16 +45,19 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 11
+NEST2D_VERSION = 13
 NEST_CELLS = 96
 NEST_TIMEZONE = "Pacific/Auckland"
 
 # Cell sizes are doubled (or 2.5x) as we step down the hierarchy. The viewer
 # picks a level from zoom; panning recentres the same level on the new view.
 NEST_LEVELS: tuple[dict[str, float], ...] = (
-    {"level": 0, "dx": 20000.0, "zoom_min": 7.0, "zoom_max": 8.0},
-    {"level": 1, "dx": 10000.0, "zoom_min": 8.0, "zoom_max": 9.0},
-    {"level": 2, "dx": 5000.0, "zoom_min": 9.0, "zoom_max": 10.0},
+    {"level": 8, "dx": 20000.0, "zoom_min": 4.0, "zoom_max": 5.0, "nx": 60, "ny": 90},
+    {"level": 9, "dx": 15000.0, "zoom_min": 5.0, "zoom_max": 6.0, "nx": 80, "ny": 120},
+    {"level": 10, "dx": 10000.0, "zoom_min": 6.0, "zoom_max": 7.0, "nx": 120, "ny": 180},
+    {"level": 0, "dx": 12500.0, "zoom_min": 7.0, "zoom_max": 8.0},
+    {"level": 1, "dx": 7000.0, "zoom_min": 8.0, "zoom_max": 9.0},
+    {"level": 2, "dx": 4000.0, "zoom_min": 9.0, "zoom_max": 10.0},
     {"level": 3, "dx": 2000.0, "zoom_min": 10.0, "zoom_max": 11.0},
     {"level": 4, "dx": 1000.0, "zoom_min": 11.0, "zoom_max": 12.0},
     {"level": 5, "dx": 500.0, "zoom_min": 12.0, "zoom_max": 13.0},
@@ -369,11 +372,23 @@ class Nest2DService:
     def _grid_for_view(self, lat: float, lon: float, zoom: float) -> tuple[GridSpec, dict[str, float]]:
         level = self._level_for_zoom(zoom)
         dx = float(level["dx"])
-        cx, cy = wgs84_to_nztm2000(lat, lon)
-        nx = NEST_CELLS
-        ny = NEST_CELLS
-        x0 = round((cx - 0.5 * nx * dx) / dx) * dx
-        y0 = round((cy - 0.5 * ny * dx) / dx) * dx
+        nx = int(level.get("nx", NEST_CELLS))
+        ny = int(level.get("ny", NEST_CELLS))
+        macro = self._macro_run().site
+        mx0, my0, mx1, my1 = macro.bounds
+        if nx * dx >= (mx1 - mx0) - 1.0 and ny * dx >= (my1 - my0) - 1.0:
+            # Coarse overview levels: cover the NZ macro domain directly so
+            # the grid stays inside the valid NZTM / longitude range.
+            x0 = mx0
+            y0 = my0
+        else:
+            cx, cy = wgs84_to_nztm2000(lat, lon)
+            x0 = round((cx - 0.5 * nx * dx) / dx) * dx
+            y0 = round((cy - 0.5 * ny * dx) / dx) * dx
+            width = nx * dx
+            height = ny * dx
+            x0 = min(max(x0, mx0), max(mx0, mx1 - width))
+            y0 = min(max(y0, my0), max(my0, my1 - height))
         grid = self._make_grid(
             level=int(level["level"]),
             dx=dx,
@@ -898,6 +913,89 @@ class Nest2DService:
         )
         tmp.replace(path)
 
+    @staticmethod
+    def _classify_coast(wet: np.ndarray) -> tuple[str, dict[str, Any]]:
+        """Classify local coastline geometry into open-ocean/coast/sheltered."""
+        if wet.size == 0 or not wet.any():
+            return "land", {"water_fraction": 0.0, "open_boundary_fraction": 0.0}
+        ny, nx = wet.shape
+        water_fraction = float(wet.mean())
+        boundary = np.zeros_like(wet, dtype=bool)
+        boundary[0, :] = True
+        boundary[-1, :] = True
+        boundary[:, 0] = True
+        boundary[:, -1] = True
+        open_boundary_fraction = float(
+            (wet & boundary).sum() / max(int(boundary.sum()), 1)
+        )
+        if water_fraction >= 0.85 and open_boundary_fraction >= 0.55:
+            coast_class = "open_ocean"
+        elif open_boundary_fraction <= 0.24 or water_fraction <= 0.34:
+            coast_class = "sheltered_harbour"
+        else:
+            coast_class = "open_coast"
+        return coast_class, {
+            "water_fraction": round(water_fraction, 3),
+            "open_boundary_fraction": round(open_boundary_fraction, 3),
+        }
+
+    def _sheltered_parent_velocities(
+        self,
+        grid: GridSpec,
+        wet: np.ndarray,
+        parent_frame: NestFrame,
+        target_time: datetime,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+        """Sheltered-harbour logic: damp open-ocean flow and add tidal filling."""
+        eta_s, u_s, v_s = self.sample_parent_to_grid(grid, parent_frame)
+        ny, nx = wet.shape
+        open_cells = np.zeros_like(wet, dtype=bool)
+        open_cells[0, :] = wet[0, :]
+        open_cells[-1, :] = wet[-1, :]
+        open_cells[:, 0] = wet[:, 0]
+        open_cells[:, -1] = wet[:, -1]
+        if not open_cells.any():
+            open_cells = wet.copy()
+        dist_open = ndimage.distance_transform_edt(~open_cells)
+        shelter_scale = max(4.0, 0.15 * min(nx, ny))
+        shelter = np.clip(dist_open / shelter_scale, 0.0, 1.0)
+        ocean_scale = 0.25 + 0.35 * (1.0 - shelter)
+        u_syn = u_s * ocean_scale
+        v_syn = v_s * ocean_scale
+
+        # Tidal filling/emptying from the local sea-level rate, directed
+        # inward/outward along the distance-from-open-water gradient.
+        deta_dt = 0.0
+        tide_heights = self._tide_heights_m(grid)
+        times = self._times_list()
+        tz = ZoneInfo(NEST_TIMEZONE)
+        target = target_time.astimezone(tz)
+        index = next(
+            (idx for idx, value in enumerate(times) if abs((value - target).total_seconds()) < 60),
+            None,
+        )
+        if tide_heights and index is not None:
+            if 0 < index < len(tide_heights) - 1:
+                deta_dt = (tide_heights[index + 1] - tide_heights[index - 1]) / (2 * 3600.0)
+            elif index < len(tide_heights) - 1:
+                deta_dt = (tide_heights[index + 1] - tide_heights[index]) / 3600.0
+            elif index > 0:
+                deta_dt = (tide_heights[index] - tide_heights[index - 1]) / 3600.0
+        gy, gx = np.gradient(dist_open)
+        grad_mag = np.hypot(gx, gy)
+        gx_unit = np.divide(gx, grad_mag, out=np.zeros_like(gx), where=grad_mag > 1e-9)
+        gy_unit = np.divide(gy, grad_mag, out=np.zeros_like(gy), where=grad_mag > 1e-9)
+        tide_speed_base = 0.14 * min(1.5, abs(deta_dt) / 8.0e-5)
+        tide_speed_field = tide_speed_base * (0.45 + 0.55 * shelter)
+        sign = 1.0 if deta_dt >= 0.0 else -1.0
+        u_syn = u_syn + sign * tide_speed_field * gx_unit
+        v_syn = v_syn + sign * tide_speed_field * gy_unit
+        return eta_s, u_syn, v_syn, {
+            "tide_rate_m_per_h": round(deta_dt * 3600.0, 3),
+            "tidal_current_speed_m_s": round(float(tide_speed_base), 3),
+            "shelter_mean": round(float(shelter[wet].mean()), 3) if wet.any() else 0.0,
+        }
+
     def _compute_frame(
         self,
         grid: GridSpec,
@@ -921,19 +1019,59 @@ class Nest2DService:
                 parent_frame = self._macro_snapshot(target_time)
             wet, depth = self._geometry_from_parent(grid, parent_frame)
             started = time.perf_counter()
-            projection = project_parent_flow(
-                grid=grid,
-                wet=wet,
-                depth=depth,
-                parent_grid=parent_frame.grid,
-                parent_eta=parent_frame.eta,
-                parent_u=parent_frame.u,
-                parent_v=parent_frame.v,
-                depth_floor_m=5.0,
-                taper_zero_m=1.0,
-                taper_full_m=5.0,
-                pad_cells=4,
-            )
+            coast_class, coast_metrics = self._classify_coast(wet)
+            model_extra: dict[str, Any] = {}
+            if coast_class == "sheltered_harbour":
+                eta_s, u_syn, v_syn, model_extra = self._sheltered_parent_velocities(
+                    grid, wet, parent_frame, target_time
+                )
+                projection = project_parent_flow(
+                    grid=grid,
+                    wet=wet,
+                    depth=depth,
+                    parent_grid=grid,
+                    parent_eta=eta_s,
+                    parent_u=u_syn,
+                    parent_v=v_syn,
+                    depth_floor_m=8.0,
+                    taper_zero_m=0.5,
+                    taper_full_m=6.0,
+                    pad_cells=4,
+                    max_speed_factor=1.2,
+                )
+                model_name = "sheltered_harbour_tide_model"
+            elif coast_class == "open_ocean":
+                projection = project_parent_flow(
+                    grid=grid,
+                    wet=wet,
+                    depth=depth,
+                    parent_grid=parent_frame.grid,
+                    parent_eta=parent_frame.eta,
+                    parent_u=parent_frame.u,
+                    parent_v=parent_frame.v,
+                    depth_floor_m=5.0,
+                    taper_zero_m=1.0,
+                    taper_full_m=5.0,
+                    pad_cells=4,
+                    max_speed_factor=1.4,
+                )
+                model_name = "open_ocean_shelf_model"
+            else:
+                projection = project_parent_flow(
+                    grid=grid,
+                    wet=wet,
+                    depth=depth,
+                    parent_grid=parent_frame.grid,
+                    parent_eta=parent_frame.eta,
+                    parent_u=parent_frame.u,
+                    parent_v=parent_frame.v,
+                    depth_floor_m=5.0,
+                    taper_zero_m=1.0,
+                    taper_full_m=5.0,
+                    pad_cells=4,
+                    max_speed_factor=1.6,
+                )
+                model_name = "open_coast_projection_model"
             frame = NestFrame(
                 grid=grid,
                 eta=projection.eta,
@@ -943,6 +1081,11 @@ class Nest2DService:
                 depth=depth,
                 diagnostics={
                     **projection.diagnostics,
+                    **model_extra,
+                    "model": model_name,
+                    "coast_model": model_name,
+                    "coastline_class": coast_class,
+                    "coastline_metrics": coast_metrics,
                     "parent_run_id": (
                         static_parent.run_id if static_parent is not None else None
                     ),
@@ -1057,7 +1200,7 @@ class Nest2DService:
                 "mode": "forecast",
                 "run_time": times[0].isoformat(),
                 "source": (
-                    f"On-demand nested 2D shallow-water simulation · "
+                    f"On-demand adaptive 2D simulation (open coast / sheltered harbour / open ocean) · "
                     f"level {level} · {int(round(grid.dx))} m cells"
                 ),
             },
@@ -1077,14 +1220,14 @@ class Nest2DService:
                 "zoom_max": float(level_meta["zoom_max"]),
                 "cells": NEST_CELLS,
                 "parent_cell_size_m": _PARENT_DX.get(grid.dx),
-                "model": "one-way nested 2D depth-averaged shallow-water",
+                "model": "adaptive coastline-aware 2D model (open coast / sheltered harbour / open ocean)",
             },
         }
 
     def resolve(self, *, lat: float, lon: float, zoom: float) -> dict[str, Any]:
-        if zoom < 7.0:
+        if zoom < 4.0:
             raise InvalidQueryError(
-                "Dynamic 2D grids are used at zoom 7 and closer; use the NZ macro run below zoom 7"
+                "Dynamic 2D grids are used at zoom 4 and closer"
             )
         grid, level_meta = self._grid_for_view(lat, lon, zoom)
         # Ensure the view is inside the macro domain; otherwise the macro
@@ -1229,6 +1372,16 @@ class Nest2DService:
             "dy": grid.dy,
             "values": self._flat(values_2d, valid_2d),
             "mask": valid_2d.reshape(-1).astype(bool).tolist(),
+            "coast_model": frame.diagnostics.get("coast_model", "open_coast_projection_model"),
+            "coastline_metrics": frame.diagnostics.get("coastline_metrics"),
+            "coast_model_label": {
+                "open_coast_projection_model": "Open coast",
+                "sheltered_harbour_tide_model": "Sheltered harbour",
+                "open_ocean_shelf_model": "Open ocean",
+            }.get(
+                frame.diagnostics.get("coast_model", "open_coast_projection_model"),
+                "Adaptive coast",
+            ),
         }
         if include_vectors:
             result["vectors"] = {

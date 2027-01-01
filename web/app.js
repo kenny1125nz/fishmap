@@ -61,7 +61,7 @@ const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
 const FORECAST_TIMEZONE = "Pacific/Auckland";
 const NEST2D_PREFIX = "nest2d-";
-const DYNAMIC_NEST_MIN_ZOOM = 7;
+const DYNAMIC_NEST_MIN_ZOOM = 4;
 const STATIC_LOCAL_MIN_ZOOM = 17.5;
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
@@ -3523,6 +3523,7 @@ async function init() {
     observeResize();
     await loadSlice();
     updateDetailControls();
+    void syncActiveRunToView();
   } catch (error) {
     setStatus(`Error: ${error.message}`, true);
   }
@@ -3556,8 +3557,9 @@ async function loadSlice() {
       updateDetailControls();
     }
 
+    const coastTag = slice.coast_model_label ? ` · ${slice.coast_model_label}` : "";
     setStatus(
-      `${slice.label} · ${slice.nx} × ${slice.ny} cells · click a cell`,
+      `${slice.label} · ${slice.nx} × ${slice.ny} cells${coastTag} · click a cell`,
     );
     updateFieldOverlay(slice);
     state.arrowLayer?.setSlice(slice);
