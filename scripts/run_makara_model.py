@@ -36,9 +36,11 @@ sys.path.insert(0, str(SCRIPT_ROOT / "scripts"))
 sys.path.insert(0, str(SCRIPT_ROOT / "src"))
 
 from fishmap.config import REPO_ROOT, load_site_config  # noqa: E402
+from fishmap.contracts.grid import nztm2000_to_wgs84  # noqa: E402
 from fishmap.hydro.barotropic import TideModelParameters, simulate_tide  # noqa: E402
 from fishmap.hydro.tides import TideSeries  # noqa: E402
 from fishmap.masks import load_depth_grid, load_water_mask  # noqa: E402
+from fishmap.providers.macro import load_macro_grid, sample_macro_series  # noqa: E402
 from fishmap.providers.wave import interpolate_forecast_to_times  # noqa: E402
 
 SITE_CONFIG = REPO_ROOT / "configs" / "sites" / "makara-beach.yaml"
@@ -73,6 +75,11 @@ def main() -> None:
     parser.add_argument("--spinup-hours", type=float, default=SPINUP_HOURS)
     parser.add_argument("--interval-minutes", type=float, default=OUTPUT_INTERVAL_MINUTES)
     parser.add_argument("--dt-seconds", type=float, default=DT_SECONDS)
+    parser.add_argument(
+        "--use-macro-background",
+        action="store_true",
+        help="Use the NZ surrounding-seas macro ocean grid as the base current/sea-level field instead of the local tide solver",
+    )
     args = parser.parse_args()
     site_config = load_site_config(args.site_config)
     grid = site_config.site
@@ -86,18 +93,23 @@ def main() -> None:
         )
     forecast = json.loads(args.forecast.read_text(encoding="utf-8"))
 
-    tide_config = yaml.safe_load(WELLINGTON_TIDE_CONFIG.read_text(encoding="utf-8"))["tide"]
-    from urllib.parse import unquote
+    tide_config = None
+    tide = None
+    if not args.use_macro_background:
+        tide_config = yaml.safe_load(
+            WELLINGTON_TIDE_CONFIG.read_text(encoding="utf-8")
+        )["tide"]
+        from urllib.parse import unquote
 
-    csv_paths = [
-        REPO_ROOT / "data" / "raw" / "tides" / unquote(url.split("/")[-1])
-        for url in tide_config["csv_urls"]
-    ]
-    tide = TideSeries.from_linz_csv(
-        [path for path in csv_paths if path.exists()],
-        datum_m=float(tide_config["mean_sea_level_m"]),
-        timezone=tide_config.get("timezone", "Pacific/Auckland"),
-    )
+        csv_paths = [
+            REPO_ROOT / "data" / "raw" / "tides" / unquote(url.split("/")[-1])
+            for url in tide_config["csv_urls"]
+        ]
+        tide = TideSeries.from_linz_csv(
+            [path for path in csv_paths if path.exists()],
+            datum_m=float(tide_config["mean_sea_level_m"]),
+            timezone=tide_config.get("timezone", "Pacific/Auckland"),
+        )
 
     timezone = ZoneInfo("Pacific/Auckland")
     forecast_start = datetime.combine(
@@ -129,18 +141,63 @@ def main() -> None:
         f"{len(output_times)} outputs | wet cells {int(wet.sum())}",
         flush=True,
     )
-    started = time.time()
-    simulation = simulate_tide(
-        wet=wet,
-        depth=depth,
-        params=params,
-        tide_anomaly=tide.anomaly_m,
-        start=start,
-        end=forecast_end,
-        output_times=output_times,
-        progress=lambda message: print("  " + message, flush=True),
-    )
-    print(f"Tide simulation finished in {time.time() - started:.1f} s", flush=True)
+    n_times = len(output_times)
+    macro_meta = None
+    if args.use_macro_background:
+        macro = load_macro_grid()
+        macro_meta = macro.get("metadata", {}).get("source", {})
+        center_x = grid.x0 + 0.5 * grid.nx * grid.dx
+        center_y = grid.y0 + 0.5 * grid.ny * grid.dy
+        center_lat, center_lon = nztm2000_to_wgs84(center_x, center_y)
+        macro_series = sample_macro_series(
+            macro,
+            lat=center_lat,
+            lon=center_lon,
+            target_times=output_times,
+            variables=("u_m_s", "v_m_s", "sea_level_m"),
+        )
+        base_u = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
+        base_v = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
+        eta = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
+        for t in range(n_times):
+            base_u[t, wet] = np.nan_to_num(macro_series["u_m_s"][t], nan=0.0)
+            base_v[t, wet] = np.nan_to_num(macro_series["v_m_s"][t], nan=0.0)
+            eta[t, wet] = np.nan_to_num(macro_series["sea_level_m"][t], nan=0.0)
+        simulation_times = output_times
+        simulation_diagnostics = {
+            "frames": n_times,
+            "wet_cells": int(wet.sum()),
+            "macro_lat": round(center_lat, 4),
+            "macro_lon": round(center_lon, 4),
+            "macro_speed_min_m_s": round(
+                float(np.min(np.hypot(base_u[:, wet], base_v[:, wet]))), 4
+            ),
+            "macro_speed_max_m_s": round(
+                float(np.max(np.hypot(base_u[:, wet], base_v[:, wet]))), 4
+            ),
+        }
+        print(
+            f"Using NZ macro background at ({center_lat:.3f}, {center_lon:.3f})",
+            flush=True,
+        )
+    else:
+        started = time.time()
+        simulation = simulate_tide(
+            wet=wet,
+            depth=depth,
+            params=params,
+            tide_anomaly=tide.anomaly_m,
+            start=start,
+            end=forecast_end,
+            output_times=output_times,
+            progress=lambda message: print("  " + message, flush=True),
+        )
+        print(f"Tide simulation finished in {time.time() - started:.1f} s", flush=True)
+        simulation_times = simulation.times
+        simulation_diagnostics = simulation.diagnostics
+        base_u = simulation.u.astype(np.float32)
+        base_v = simulation.v.astype(np.float32)
+        eta = simulation.eta
 
     series = interpolate_forecast_to_times(forecast, output_times)
     units = forecast.get("units", {})
@@ -151,11 +208,8 @@ def main() -> None:
     wind_speed = series["wind_speed_10m"] * wind_scale
     wind_dir_from = series["wind_direction_10m"]
 
-    n_times = len(output_times)
-    u_total = simulation.u.astype(np.float64).copy()
-    v_total = simulation.v.astype(np.float64).copy()
-    tide_u = simulation.u.astype(np.float32).copy()
-    tide_v = simulation.v.astype(np.float32).copy()
+    u_total = base_u.astype(np.float64).copy()
+    v_total = base_v.astype(np.float64).copy()
     wind_u = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
     wind_v = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
     wave_u = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
@@ -188,13 +242,13 @@ def main() -> None:
     npz_path = output_dir / f"{args.run_id}.npz"
     np.savez_compressed(
         npz_path,
-        times=np.array([value.isoformat() for value in simulation.times], dtype=str),
-        eta=simulation.eta,
+        times=np.array([value.isoformat() for value in simulation_times], dtype=str),
+        eta=eta,
         u=u_total,
         v=v_total,
         speed=speed,
-        tide_u=tide_u,
-        tide_v=tide_v,
+        base_u=base_u,
+        base_v=base_v,
         wind_u=wind_u,
         wind_v=wind_v,
         wave_u=wave_u,
@@ -215,7 +269,9 @@ def main() -> None:
             "mode": "forecast",
             "run_time": start.isoformat(),
             "source": (
-                "Coastal pilot: LINZ Wellington tide proxy + Open-Meteo wave/wind "
+                "NZ macro background + Open-Meteo wave/wind (wind drift + deep-water Stokes-drift parameterization)"
+                if args.use_macro_background
+                else "Coastal pilot: LINZ Wellington tide proxy + Open-Meteo wave/wind "
                 "(wind drift + deep-water Stokes-drift parameterization)"
             ),
         },
@@ -226,10 +282,18 @@ def main() -> None:
             "output_end": output_times[-1].isoformat(),
         },
         "model": {
-            "type": "barotropic tide + wind drift + wave Stokes-drift pilot",
+            "type": (
+                "NZ macro background + wind drift + wave Stokes-drift pilot"
+                if args.use_macro_background
+                else "barotropic tide + wind drift + wave Stokes-drift pilot"
+            ),
             "params": params.__dict__,
             "limitations": [
-                "tide heights/currents use LINZ Wellington port predictions as a coastal proxy",
+                (
+                    "base currents/sea level come from 1-degree NZ surrounding-seas macro grid (Open-Meteo), not a local tide nest"
+                    if args.use_macro_background
+                    else "tide heights/currents use LINZ Wellington port predictions as a coastal proxy"
+                ),
                 "no nearshore wave breaking/refraction/radiation-stress/rip-current physics yet",
                 "wind drift is a depth-uniform 1.5% wind-speed approximation",
                 "Stokes drift is a deep-water approximation attenuated linearly in <10 m water",
@@ -238,12 +302,22 @@ def main() -> None:
                 "not for navigation or fishing advice",
             ],
         },
-        "tide": {
-            "port": tide_config["port"],
-            "mean_sea_level_m": tide_config["mean_sea_level_m"],
-            "attribution": tide_config["attribution"],
-            "proxy_note": "Wellington port tide used as open-coast tide proxy in pilot",
-        },
+        "tide": (
+            {
+                "port": tide_config["port"],
+                "mean_sea_level_m": tide_config["mean_sea_level_m"],
+                "attribution": tide_config["attribution"],
+                "proxy_note": "Wellington port tide used as open-coast tide proxy in pilot",
+            }
+            if tide_config is not None
+            else {
+                "port": "Open-Meteo sea_level_height_msl",
+                "mean_sea_level_m": 1.1559,
+                "attribution": macro_meta.get("attribution", "") if macro_meta else "",
+                "proxy_note": "eta is macro sea-level anomaly; chart-datum heights approximate with Wellington Z0",
+            }
+        ),
+        "macro_source": macro_meta,
         "forecast": {
             "source": forecast.get("attribution", ""),
             "source_url": forecast.get("source_url", ""),
@@ -263,7 +337,7 @@ def main() -> None:
             "nztm_bounds": list(grid.bounds),
         },
         "diagnostics": {
-            **simulation.diagnostics,
+            **simulation_diagnostics,
             "wave_height_min_m": round(float(np.nanmin(hs)), 2),
             "wave_height_max_m": round(float(np.nanmax(hs)), 2),
             "wind_speed_max_m_s": round(float(np.nanmax(wind_speed)), 2),

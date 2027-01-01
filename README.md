@@ -56,19 +56,21 @@ Config: `configs/runs/wellington-tide.yaml`.
   around New Zealand (lat -48..-33, lon 164..180), 6-hourly for 7 days, with
   ocean current speed/direction/u/v, sea level, SST and wave height/period/
   direction. This is the coarse Level 0 background for downscaling Cook Strait
-  and Wellington coast models; see `docs/macro-model.md`. It is also exposed
-  as the 🌏 New Zealand Surrounding Seas viewer run (`nz-macro-001`) on a
-  24 × 36 cell / 50 km NZ grid; map zoom now goes down to 4 so the whole
-  macro region fits on screen.
+  and Wellington coast models; see `docs/macro-model.md`. It is also the
+  top-level viewer run (`nz-macro-001`) on a 24 × 36 cell / 50 km NZ grid;
+  map zoom now goes down to 4 so the whole macro region fits on screen. The
+  viewer has no area-selector button: zoom/pan automatically switches from
+  NZ macro to Wellington Coast (z≥8), Wellington Harbour (z≥10, 160 m) or
+  Makara Beach (z≥11, 100 m), choosing the finer grid where regions overlap.
 - **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
   `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
-  the harbour run and selectable with the 🗺️ area button in the viewer.
-  They combine the barotropic tide solver (LINZ Wellington tide proxy),
-  Open-Meteo hourly wave/wind forecast data, a 1.5% wind-drift vector and a
-  deep-water Stokes-drift approximation; they are explicit pilots without SWAN
-  breaking/refraction/radiation-stress/rip-current physics yet and use coarse
-  GEBCO bathymetry. Build/run steps and limitations are documented in
-  `docs/makara-pilot.md`.
+  the harbour run and selected automatically by zoom/pan. They now take their
+  base current/sea-level background from the NZ macro grid (via
+  `--use-macro-background`) plus Open-Meteo hourly wind/wave, a 1.5%
+  wind-drift vector and a deep-water Stokes-drift approximation; they are
+  explicit pilots without SWAN breaking/refraction/radiation-stress/rip-current
+  physics yet and use coarse GEBCO bathymetry. Build/run steps and limitations
+  are documented in `docs/makara-pilot.md`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,
   waves, rainfall or Coriolis, fixed wet/dry mask, 160 m grid, bathymetry is
   interpolated, tide curve from high/low tables, not calibrated against

@@ -19,11 +19,17 @@ surrounding-ocean background first.
 - This is deliberately coarse and low-frequency: it provides the broad ocean
   current/sea-level/wave context around New Zealand, not local reef detail.
 - Viewer run: `nz-macro-001` (site grid 24 × 36 cells at 50 km, 28 six-hourly
-  frames), selectable as 🌏 New Zealand Surrounding Seas in the 🗺️ area bar.
-  Map minimum zoom is lowered to 4 (LINZ aerial tiles load down to z4) so the
+  frames), used automatically at low zoom (the viewer has no area-selector
+  button). Map minimum zoom is 4 (LINZ aerial tiles load down to z4) so the
   whole New Zealand macro region fits on screen; the macro run fits at zoom 5
   on desktop. Site mask/depth are built by `scripts/build_nz_macro_site.py`
   (GEBCO via OpenTopoData) and the viewer run by `scripts/build_nz_macro_run.py`.
+- Zoom/pan auto-selection: below zoom 8 the NZ macro run is active; at zoom 8+
+  inside the Wellington Coast grid it switches to the 500 m coast pilot; at
+  zoom 10+ inside Wellington Harbour it switches to the 160 m harbour run; at
+  zoom 11+ inside Makara Beach it switches to the 100 m Makara run. When
+  multiple regions overlap, the finer grid wins. When panning out of a local
+  region, it falls back to the macro run.
 
 ## Level 1 — Cook Strait / Wellington regional nest (next)
 

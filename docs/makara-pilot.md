@@ -23,17 +23,20 @@ radiation-stress / rip-current physics is still the next step.
   `Pacific/Auckland`). Attribution: Open-Meteo.com (CC BY 4.0; underlying wave
   models include ECMWF/NOAA WW3). No API key is required for the public
   endpoint; check Open-Meteo terms before heavier/commercial use.
-- Model pilot (`scripts/run_makara_model.py`, run id `makara-wave-001`):
-  - tide: the existing barotropic shallow-water solver using LINZ Wellington
-    port tide predictions as a Makara open-coast proxy;
+- Model pilot (`scripts/run_makara_model.py`, run id `makara-wave-001`), now
+  regenerated with `--use-macro-background`:
+  - background currents/sea level: sampled from the NZ surrounding-seas macro
+    grid (`nz-macro-001`) at the site centre (no standalone local tide proxy);
   - wind: 10 m wind converted to a depth-uniform 1.5% wind-drift vector;
   - waves: deep-water Stokes drift `U_s = omega * k * (Hs/2)^2` directed
     toward wave direction + 180°, linearly attenuated in <10 m water;
   - hourly outputs for 7 local days, summed into the run's `u`/`v`/`speed`
-    fields. The NPZ also stores tide/wind/wave components and forcing arrays.
-- Viewer: a 🗺️ area button in the left toolbar switches between Wellington
-  Harbour and Makara Beach (`?run=makara-wave-001`); static export writes
-  `/data/runs.json` plus `/data/runs/makara-wave-001/`.
+    fields. The NPZ also stores base/wind/wave components and forcing arrays.
+- Viewer: there is no area-selector button anymore. The active dataset follows
+  map zoom and pan: NZ macro at low zoom, Wellington Coast from zoom 8 inside
+  its bounds, Wellington Harbour from zoom 10, and Makara Beach from zoom 11
+  where it is the finer grid. Static export writes `/data/runs.json`, the
+  harbour run under `/data`, and pilot runs under `/data/runs/<run_id>/`.
 
 ## Not yet implemented
 
@@ -69,10 +72,10 @@ Terawhiti, the south coast, Wellington Harbour entrance and east to Baring Head.
   - `python3 scripts/fetch_wave_forecast.py --config configs/sources/wellington-coast-forecast.yaml`
   - `python3 scripts/build_coastal_mask.py --config configs/sources/linz-topo-wellington-coast.yaml`
   - `python3 scripts/build_gebco_depth.py --config configs/sources/bathymetry-wellington-coast.yaml`
-  - `python3 scripts/run_makara_model.py --site-config configs/sites/wellington-coast.yaml --forecast data/raw/forecast/wellington-coast-open-meteo.json --run-id wellington-coast-001 --spinup-hours 12 --interval-minutes 60 --dt-seconds 6`
+  - `python3 scripts/run_makara_model.py --site-config configs/sites/wellington-coast.yaml --forecast data/raw/forecast/wellington-coast-open-meteo.json --run-id wellington-coast-001 --interval-minutes 60 --use-macro-background`
 
-The viewer's 🗺️ area selector lists Wellington Harbour, Makara Beach and
-Wellington Coast; selecting an area reloads the page with `?run=<run_id>`.
-The regional run is a 500 m pilot: 10 m local detail still works on demand
-inside selected boxes using the same detail + aerial/rock pipeline, but the
-parent bathymetry/currents are coarse and the wave forcing is spatially uniform.
+The regional run is also regenerated under the NZ macro background. It is a
+500 m pilot: 10 m local detail still works on demand inside selected boxes
+using the same detail + aerial/rock pipeline, but the parent bathymetry is
+coarse (GEBCO) and the wind/wave drift is spatially uniform; the next step is
+a Cook Strait regional nest between the NZ macro and these coast grids.

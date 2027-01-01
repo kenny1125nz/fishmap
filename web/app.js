@@ -42,6 +42,8 @@ const state = {
   areaDragLastLatLng: null,
   lastAreaSelectionTime: 0,
   timeRulerKey: "",
+  runSwitching: false,
+  runSwitchToken: 0,
 };
 
 const API_BASE =
@@ -630,6 +632,84 @@ function updateSelectedMarker() {
   const bounds = gridGeoBounds();
   const frame = gridProjectionFrame(state.slice, bounds);
   state.selectedMarker.setLatLng(cellLatLng(frame, state.selected.i, state.selected.j));
+  state.selectedMarker.setOpacity(1);
+}
+
+const RUN_MIN_ZOOM = {
+  "wellington-coast-pilot": 8,
+  "wellington-harbour-demo": 10,
+  "makara-beach": 11,
+};
+
+function desiredRunForView() {
+  if (!state.map || !state.runs.length) return state.run;
+  const macroRun =
+    state.runs.find((run) => run.site?.site_id === "nz-macro") ?? state.runs[0];
+  const zoom = state.map.getZoom();
+  const center = state.map.getCenter();
+  const candidates = state.runs.filter((run) => {
+    const siteId = run.site?.site_id;
+    const minZoom = RUN_MIN_ZOOM[siteId];
+    if (minZoom === undefined || zoom < minZoom) return false;
+    const bounds = run.site?.wgs84_bounds;
+    if (!bounds) return false;
+    return (
+      center.lat <= bounds.north &&
+      center.lat >= bounds.south &&
+      center.lng >= bounds.west &&
+      center.lng <= bounds.east
+    );
+  });
+  if (!candidates.length) return macroRun;
+  candidates.sort(
+    (a, b) => (a.site?.dx ?? Infinity) - (b.site?.dx ?? Infinity),
+  );
+  return candidates[0];
+}
+
+async function activateRun(run) {
+  if (!run || run.run_id === state.run?.run_id || state.runSwitching) return;
+  state.runSwitching = true;
+  const token = ++state.runSwitchToken;
+  stopTimePlayback();
+  try {
+    clearDetail();
+    if (!$("point-panel").hidden) closePointPanel();
+    state.selected = null;
+    state.slice = null;
+    state.point = null;
+    state.areaSelection = null;
+    state.detailPoint = null;
+    if (state.fieldOverlay && state.map) {
+      state.map.removeLayer(state.fieldOverlay);
+      state.fieldOverlay = null;
+    }
+    state.arrowLayer?.setSlice(null);
+    state.selectedMarker?.setOpacity(0);
+    state.source.selectRun?.(run);
+    state.run = run;
+    state.hiresMask = await loadHiresMask(state.source, run.run_id);
+    if (token !== state.runSwitchToken) return;
+    state.maskAlphaCanvas = state.hiresMask
+      ? maskImageToAlphaCanvas(state.hiresMask)
+      : null;
+    populateControls();
+    updateDetailControls();
+    await loadSlice();
+  } finally {
+    if (token === state.runSwitchToken) {
+      state.runSwitching = false;
+      void syncActiveRunToView();
+    }
+  }
+}
+
+async function syncActiveRunToView() {
+  if (!state.map || state.runSwitching || state.areaSelecting) return;
+  const desired = desiredRunForView();
+  if (desired && desired.run_id !== state.run?.run_id) {
+    await activateRun(desired);
+  }
 }
 
 function isMaxZoom() {
@@ -2298,6 +2378,9 @@ function setupMap() {
     syncZoomControl();
     updateDetailControls();
   });
+  map.on("moveend zoomend", () => {
+    void syncActiveRunToView();
+  });
   map.on("mousedown", onAreaMouseDown);
   map.on("mousemove", onAreaMouseMove);
   map.on("mouseup", onAreaMouseUp);
@@ -2382,56 +2465,17 @@ function setChoiceBarOpen(kind, open) {
   toggle.setAttribute("aria-expanded", String(open));
   if (open) {
     closeDepthControl();
-    for (const other of ["species", "variable", "run"]) {
-      if (other === kind) continue;
-      const otherBar = $(`${other}-bar`);
-      const otherToggle = $(`${other}-toggle`);
-      if (otherBar) otherBar.hidden = true;
-      if (otherToggle) otherToggle.setAttribute("aria-expanded", "false");
-    }
+    const other = kind === "species" ? "variable" : "species";
+    const otherBar = $(`${other}-bar`);
+    const otherToggle = $(`${other}-toggle`);
+    if (otherBar) otherBar.hidden = true;
+    if (otherToggle) otherToggle.setAttribute("aria-expanded", "false");
   }
 }
 
 function closeChoiceBars() {
   setChoiceBarOpen("species", false);
   setChoiceBarOpen("variable", false);
-  setChoiceBarOpen("run", false);
-}
-
-function buildRunBar() {
-  const button = $("run-toggle");
-  const bar = $("run-bar");
-  if (!button || !bar) return;
-  const runs = state.runs ?? [];
-  if (runs.length < 2) {
-    button.hidden = true;
-    bar.hidden = true;
-    return;
-  }
-  button.hidden = false;
-  buildChoiceBar(
-    bar,
-    runs.map((run) => ({
-      value: run.run_id,
-      label: String(run.site?.display_name ?? run.run_id).replace(/\s*\([^)]*\)\s*$/, ""),
-      title: `Area: ${run.site?.display_name ?? run.run_id}`,
-      emoji:
-        run.site?.site_id === "nz-macro"
-          ? "🌏"
-          : run.site?.site_id === "makara-beach"
-            ? "🌊"
-            : run.site?.site_id === "wellington-coast-pilot"
-              ? "🧭"
-              : "🏙️",
-    })),
-    (value) => {
-      if (value === state.run?.run_id) return;
-      const url = new URL(window.location.href);
-      url.searchParams.set("run", value);
-      window.location.assign(url.toString());
-    },
-  );
-  markChoiceBar("run-bar", state.run?.run_id ?? "");
 }
 
 function updateSpeciesControl() {
@@ -2994,7 +3038,6 @@ function toggleTimePlayback() {
 
 function populateControls() {
   const run = state.run;
-  buildRunBar();
   $("species-select").value = run.species[0]?.id ?? "";
   buildChoiceBar(
     $("species-bar"),
@@ -3076,9 +3119,6 @@ function bindEvents() {
   $("variable-toggle").addEventListener("click", () => {
     setChoiceBarOpen("variable", $("variable-bar").hidden);
   });
-  $("run-toggle").addEventListener("click", () => {
-    setChoiceBarOpen("run", $("run-bar").hidden);
-  });
   $("sigma-select").addEventListener("input", updateDepthControl);
   $("sigma-select").addEventListener("change", () => loadSlice());
   $("sigma-select").addEventListener("keydown", (event) => {
@@ -3153,7 +3193,6 @@ function bindEvents() {
     else if (
       !$("species-bar").hidden ||
       !$("variable-bar").hidden ||
-      !$("run-bar").hidden ||
       !$("depth-control").hidden
     ) {
       closeChoiceBars();
@@ -3230,8 +3269,7 @@ async function init() {
       throw new Error("No runs available");
     }
     state.runs = runs;
-    const requestedRun = new URLSearchParams(window.location.search).get("run");
-    state.run = runs.find((run) => run.run_id === requestedRun) ?? runs[0];
+    state.run = runs.find((run) => run.site?.site_id === "nz-macro") ?? runs[0];
     state.source.selectRun?.(state.run);
     populateControls();
     setupMap();
