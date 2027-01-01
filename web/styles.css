@@ -74,6 +74,54 @@ body {
   transform: translate(-50%, -50%);
 }
 
+.compute-indicator {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(440px, calc(100vw - 160px));
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.compute-spinner {
+  display: inline-block;
+  flex: 0 0 auto;
+  animation: compute-spinner-spin 1.4s linear infinite;
+}
+
+@keyframes compute-spinner-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 900px) {
+  .compute-indicator {
+    top: 64px;
+    max-width: calc(100vw - 32px);
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+}
+
 /* Floating panels */
 
 .map-tools {

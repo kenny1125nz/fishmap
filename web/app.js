@@ -47,6 +47,10 @@ const state = {
   viewSyncTimer: null,
   viewSyncToken: 0,
   pendingViewSync: false,
+  computePending: 0,
+  computeTimer: null,
+  computeHideTimer: null,
+  computeShownAt: 0,
 };
 
 const API_BASE =
@@ -886,19 +890,25 @@ async function syncActiveRunToView() {
   if (isDynamicNestRun(state.run) && dynamicNestCoversView(state.run)) {
     return;
   }
+  let resolving = false;
   try {
     const center = state.map.getCenter();
     const zoom = state.map.getZoom();
+    beginCompute("Computing 2D simulation for current view…");
+    resolving = true;
     const run = await state.source.resolveNest?.({
       lat: center.lat,
       lon: center.lng,
       zoom,
     });
+    endCompute();
+    resolving = false;
     if (token !== state.viewSyncToken) return;
     if (!run?.run_id) return;
     if (run.run_id === state.run?.run_id) return;
     await activateRun(run);
   } catch (error) {
+    if (resolving) endCompute();
     if (token !== state.viewSyncToken) return;
     setStatus(`2D nest failed: ${error.message}`, true);
   }
@@ -2218,6 +2228,7 @@ async function runDetail() {
   const token = ++state.detailToken;
   state.detailRunning = true;
   updateDetailControls();
+  beginCompute("Computing 10 m detail simulation…");
   try {
     const result = await state.source.runDetail({
       runId: state.run.run_id,
@@ -2249,6 +2260,8 @@ async function runDetail() {
     state.detailRunning = false;
     setStatus("Detail failed", true);
     updateDetailControls();
+  } finally {
+    endCompute();
   }
 }
 
@@ -2580,6 +2593,55 @@ function setupMap() {
   map.on("mousedown", onAreaMouseDown);
   map.on("mousemove", onAreaMouseMove);
   map.on("mouseup", onAreaMouseUp);
+}
+
+function setComputeText(text) {
+  const textEl = $("compute-indicator-text");
+  if (textEl && text) textEl.textContent = text;
+}
+
+function beginCompute(text = "Computing simulation in background…") {
+  state.computePending += 1;
+  const indicator = $("compute-indicator");
+  if (!indicator) return;
+  if (state.computeHideTimer) {
+    clearTimeout(state.computeHideTimer);
+    state.computeHideTimer = null;
+  }
+  if (!indicator.hidden) {
+    setComputeText(text);
+    return;
+  }
+  if (state.computeTimer) clearTimeout(state.computeTimer);
+  state.computeTimer = setTimeout(() => {
+    state.computeTimer = null;
+    if (state.computePending <= 0) return;
+    const el = $("compute-indicator");
+    if (!el) return;
+    setComputeText(text);
+    el.hidden = false;
+    state.computeShownAt = performance.now();
+  }, 120);
+}
+
+function endCompute() {
+  state.computePending = Math.max(0, state.computePending - 1);
+  if (state.computePending > 0) return;
+  if (state.computeTimer) {
+    clearTimeout(state.computeTimer);
+    state.computeTimer = null;
+  }
+  const indicator = $("compute-indicator");
+  if (!indicator || indicator.hidden) return;
+  const elapsed = performance.now() - state.computeShownAt;
+  const delay = Math.max(0, 320 - elapsed);
+  if (state.computeHideTimer) clearTimeout(state.computeHideTimer);
+  state.computeHideTimer = setTimeout(() => {
+    state.computeHideTimer = null;
+    if (state.computePending > 0) return;
+    const el = $("compute-indicator");
+    if (el) el.hidden = true;
+  }, delay);
 }
 
 function setStatus(text, isError = false) {
@@ -3533,6 +3595,8 @@ async function loadSlice() {
   if (!state.run || !state.source) return;
   const token = ++state.sliceToken;
   state.pointToken += 1; // Ignore point responses from before this control change.
+  const dynamicCompute = isDynamicNestRun(state.run);
+  if (dynamicCompute) beginCompute("Computing 2D simulation for current view…");
   setStatus("Loading…");
   try {
     const slice = await state.source.getSlice({
@@ -3568,6 +3632,8 @@ async function loadSlice() {
   } catch (error) {
     if (token !== state.sliceToken) return;
     setStatus(`Error: ${error.message}`, true);
+  } finally {
+    if (dynamicCompute) endCompute();
   }
 }
 

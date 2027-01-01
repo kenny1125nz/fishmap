@@ -13,6 +13,11 @@
 <body>
   <div id="map" class="map" aria-label="Map of the Wellington Harbour area with modelled tide current and demo fish presence overlays"></div>
 
+  <div id="compute-indicator" class="compute-indicator" role="status" aria-live="polite" hidden>
+    <span class="compute-spinner" aria-hidden="true">⏳</span>
+    <span id="compute-indicator-text">Computing simulation in background…</span>
+  </div>
+
   <div class="map-tools">
     <div class="tool-strip">
       <button type="button" id="species-toggle" class="map-tool emoji-tool" title="Fish species" aria-label="Choose fish species" aria-haspopup="true" aria-expanded="false" aria-controls="species-bar">
