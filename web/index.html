@@ -32,11 +32,17 @@
       </div>
       <div id="controls-body" class="panel-body">
         <div class="controls">
-          <label>Species
+          <div class="time-control span-2">
+            <div class="time-head">
+              <span class="field-label">Time</span>
+              <span id="time-readout" class="time-readout">—</span>
+              <button type="button" id="time-play" class="time-play" aria-label="Play time steps" title="Play through forecast times">▶</button>
+            </div>
+            <input id="time-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Forecast time">
+            <div id="time-ticks" class="time-ticks" aria-hidden="true"></div>
+          </div>
+          <label class="span-2">Species
             <select id="species-select"></select>
-          </label>
-          <label>Time
-            <select id="time-select"></select>
           </label>
           <label class="span-2">Variable
             <select id="variable-select"></select>

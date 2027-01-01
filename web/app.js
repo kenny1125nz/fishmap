@@ -13,6 +13,7 @@ const state = {
   tileErrorShown: false,
   hiresMask: null,
   maskAlphaCanvas: null,
+  playTimer: null,
 };
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
@@ -685,19 +686,94 @@ function sigmaLabel(sigma, index, count) {
   return `${index + 1}/${count} · σ ${sigma.toFixed(2)} · ${descriptor}`;
 }
 
+function shortTime(iso) {
+  const match = String(iso).match(/T(\d{2}:\d{2})/);
+  return match ? match[1] : String(iso);
+}
+
+function buildTimeSlider() {
+  const times = state.run.times;
+  const slider = $("time-slider");
+  slider.min = "0";
+  slider.max = String(Math.max(0, times.length - 1));
+  slider.step = "1";
+  // Start on a stronger flood phase rather than a slack-water frame.
+  const defaultIndex = Math.min(1, Math.max(0, times.length - 1));
+  slider.value = String(defaultIndex);
+
+  const ticks = $("time-ticks");
+  ticks.innerHTML = "";
+  times.forEach((iso, index) => {
+    const tick = document.createElement("button");
+    tick.type = "button";
+    tick.className = "time-tick";
+    tick.dataset.index = String(index);
+    tick.textContent = shortTime(iso);
+    tick.tabIndex = -1;
+    tick.addEventListener("click", () => setTimeIndex(index));
+    ticks.append(tick);
+  });
+  $("time-play").disabled = times.length < 2;
+  updateTimeUI();
+}
+
+function updateTimeUI() {
+  const slider = $("time-slider");
+  const times = state.run?.times ?? [];
+  if (!times.length) return;
+  const index = Number(slider.value);
+  $("time-readout").textContent = formatTime(times[index]);
+  const progress = times.length > 1 ? (index / (times.length - 1)) * 100 : 0;
+  slider.style.setProperty("--progress", `${progress.toFixed(2)}%`);
+  document.querySelectorAll(".time-tick").forEach((tick) => {
+    tick.classList.toggle("active", Number(tick.dataset.index) === index);
+  });
+}
+
+function setTimeIndex(index, load = true) {
+  const slider = $("time-slider");
+  const count = state.run.times.length;
+  slider.value = String(Math.max(0, Math.min(count - 1, index)));
+  updateTimeUI();
+  if (load) loadSlice();
+}
+
+function stopTimePlayback() {
+  if (state.playTimer) {
+    clearInterval(state.playTimer);
+    state.playTimer = null;
+  }
+  const button = $("time-play");
+  button.classList.remove("playing");
+  button.textContent = "▶";
+  button.setAttribute("aria-label", "Play time steps");
+  button.title = "Play through forecast times";
+}
+
+function toggleTimePlayback() {
+  if (state.playTimer) {
+    stopTimePlayback();
+    return;
+  }
+  const count = state.run.times.length;
+  if (count < 2) return;
+  const button = $("time-play");
+  button.classList.add("playing");
+  button.textContent = "⏸";
+  button.setAttribute("aria-label", "Pause time steps");
+  button.title = "Pause";
+  state.playTimer = setInterval(() => {
+    setTimeIndex((Number($("time-slider").value) + 1) % count);
+  }, 1500);
+}
+
 function populateControls() {
   const run = state.run;
   fillSelect(
     $("species-select"),
     run.species.map((species) => ({ value: species.id, label: species.label })),
   );
-  fillSelect(
-    $("time-select"),
-    run.times.map((iso, index) => ({ value: String(index), label: formatTime(iso) })),
-  );
-  // Start on a stronger flood phase rather than a slack-water frame.
-  const defaultTimeIndex = Math.min(1, Math.max(0, run.times.length - 1));
-  $("time-select").value = String(defaultTimeIndex);
+  buildTimeSlider();
   const variables = UI_VARIABLES.map((id) => variableMeta(id)).filter(Boolean);
   fillSelect(
     $("variable-select"),
@@ -723,10 +799,18 @@ function observeResize() {
 }
 
 function bindEvents() {
-  for (const id of ["species-select", "time-select", "variable-select", "sigma-select"]) {
+  for (const id of ["species-select", "variable-select", "sigma-select"]) {
     $(id).addEventListener("change", () => loadSlice());
   }
+  $("time-slider").addEventListener("input", () => {
+    updateTimeUI();
+    loadSlice();
+  });
+  $("time-play").addEventListener("click", toggleTimePlayback);
   $("vectors-toggle").addEventListener("change", () => state.arrowLayer?.redraw());
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopTimePlayback();
+  });
 }
 
 function setPanelExpanded(button, expanded) {
@@ -791,7 +875,7 @@ async function loadSlice() {
       runId: state.run.run_id,
       variable: $("variable-select").value,
       species: $("species-select").value,
-      timeIndex: Number($("time-select").value),
+      timeIndex: Number($("time-slider").value),
       sigmaIndex: Number($("sigma-select").value),
     });
     if (token !== state.sliceToken) return;
@@ -883,7 +967,7 @@ async function loadPoint() {
       x,
       y,
       species: $("species-select").value,
-      timeIndex: Number($("time-select").value),
+      timeIndex: Number($("time-slider").value),
     });
     if (token !== state.pointToken) return;
     state.point = point;
