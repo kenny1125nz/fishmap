@@ -56,8 +56,6 @@ external sources: official tide/weather · bathymetry · structures · logs/obse
                                         └──────────────┘
 
   pipeline/run ──▶ query/api ──▶ web viewer (2D now, 3D later)
-                        ▲
-       safety/access ───┘   hard constraint, applied before showing a recommendation
 ```
 
 ### Responsibilities
@@ -73,7 +71,6 @@ external sources: official tide/weather · bathymetry · structures · logs/obse
 | `evaluation` | Backtests, calibration, and ranking metrics | Predictions, observations | Evaluation reports |
 | `pipeline` | Build and publish a run: hydro → features → fish | Compute components | Immutable run artifacts and manifest |
 | `query/api` | Serve slices, profiles, point queries, and run metadata | Run artifacts | API responses |
-| `constraints` (planned) | Safety, access, and legal gates | Official forecasts, access rules | Hard no-go/access masks |
 | `web` | Minimal 2D map, time/species controls, point profile; future 3D | API | User feedback |
 
 ### Dependency rules
@@ -98,10 +95,7 @@ external sources: official tide/weather · bathymetry · structures · logs/obse
    physics inside a request.
 7. **`evaluation` is a sidecar.** Production components do not import it. It
    evaluates the same contracts and pipeline that produce forecasts.
-8. **Safety/access is separate from fish suitability.** For Makara especially, a
-   safety gate is applied after presence scoring and before showing a
-   recommendation. A fish score never overrides a no-go condition.
-9. **3D readiness belongs in contracts and the query API.** Vertical layers and
+8. **3D readiness belongs in contracts and the query API.** Vertical layers and
    `point` / `profile` / `slice` operations exist from the start. A future 3D
    viewer reuses them.
 
@@ -127,7 +121,6 @@ fishmap/
 │   ├── features/
 │   ├── fish/
 │   ├── evaluation/       # planned
-│   ├── constraints/      # safety/access gates (planned; required for Makara)
 │   ├── pipeline/
 │   ├── publish/          # static export for Pages hosting
 │   ├── query/
@@ -217,5 +210,4 @@ The Step 0 smoke tests cover only:
 2. **Step 2:** add local flow patches around representative structures and
    compare ranking gain against the baseline.
 3. **Step 3:** point profile linkage, real/feedback-driven observation loop, and
-   removal of features that add no measurable value. Makara gets its safety gate
-   before any recommendation is shown.
+   removal of features that add no measurable value.
