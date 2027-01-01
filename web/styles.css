@@ -726,6 +726,78 @@ h3 {
   background: var(--soft);
 }
 
+.detail-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.detail-button,
+.detail-clear {
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.detail-button {
+  flex: 1;
+  border: 1px solid #0f766e;
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.detail-button:hover:not(:disabled) {
+  background: #0b5f59;
+}
+
+.detail-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.detail-clear {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.detail-clear:hover:not(:disabled) {
+  background: #e8f3f0;
+  border-color: #b7e0d8;
+}
+
+.detail-status {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.detail-status:empty {
+  display: none;
+}
+
+.detail-status.error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.leaflet-image-layer.detail-overlay {
+  image-rendering: auto;
+}
+
 /* Narrow screens: panels become collapsible top/bottom sheets */
 
 @media (max-width: 900px) {

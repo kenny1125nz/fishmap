@@ -94,6 +94,19 @@
         </div>
         <canvas id="profile-canvas" class="profile-canvas" aria-label="Vertical profile at the selected point"></canvas>
         <p class="hint small">σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
+
+        <div id="detail-section" class="detail-section" hidden>
+          <div class="profile-head">
+            <h3>On-demand 16 m detail</h3>
+            <span id="detail-caption" class="muted small"></span>
+          </div>
+          <p class="hint small">At max zoom, run a 10 × 10 nested shallow-water simulation inside the selected 160 m cell, using parent currents as boundary forcing.</p>
+          <div class="detail-actions">
+            <button type="button" id="detail-run" class="detail-button">Run 16 m detail (10 × 10)</button>
+            <button type="button" id="detail-clear" class="detail-clear" hidden>Clear</button>
+          </div>
+          <div id="detail-status" class="detail-status" role="status"></div>
+        </div>
       </div>
     </div>
   </aside>

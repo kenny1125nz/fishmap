@@ -92,6 +92,29 @@ API endpoints:
 - `GET /api/runs/{run_id}/slice?variable=presence&species=kahawai&time_index=0&sigma_index=0&include_vectors=true`
 - `GET /api/runs/{run_id}/point?x=...&y=...&species=kahawai&time_index=0`
 - `GET /api/runs/{run_id}/profile?variable=presence&species=kahawai&x=...&y=...&time_index=0`
+- `POST /api/runs/{run_id}/detail` with JSON `{"i": 59, "j": 75, "time_index": 36}`
+
+### On-demand 16 m detail
+
+At the maximum map zoom (18), the point panel exposes a **Run 16 m detail
+(10 × 10)** button for the selected 160 m harbour cell. It posts to the local
+API, which runs a one-way nested 10 × 10 shallow-water box at 16 m resolution:
+
+- wet/dry geometry sampled from the LINZ Topographic hires coastline mask;
+- local depth sampled on demand from the GWRC Rule 202A depth raster at 16 m
+  cell centres (cached per cell under `data/cache/detail-depth/`, parent-depth
+  fallback when the raster is unavailable);
+- open-boundary elevation and boundary-face velocity forcing interpolated from
+  the parent harbour run, with a 30-minute local warm-up ending at the selected
+  time;
+- results cached per run/cell/time under `data/cache/detail/`.
+
+The static Cloudflare Pages viewer calls the same endpoint on
+`https://fishmap-api.lifejourney.today`, which is tunneled to the local API
+(`127.0.0.1:8787`). The local tunnel config is
+`~/.cloudflared/fishmap-api.yml`; backend CORS allows the Pages and local
+origins. This is a prototype for local relative patterns (tide only, fixed
+mask, no structures/waves) and does not feed back into the harbour model.
 
 ## Static site (Cloudflare Pages)
 

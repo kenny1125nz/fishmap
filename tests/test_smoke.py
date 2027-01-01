@@ -5,9 +5,14 @@ These are deliberately limited. See docs/architecture.md for the testing policy.
 
 from __future__ import annotations
 
+from datetime import datetime
+
+import numpy as np
 from fastapi.testclient import TestClient
 
 from fishmap.api.app import app
+from fishmap.contracts import GridSpec
+from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
 from fishmap.query.service import QueryService
 
 
@@ -114,3 +119,39 @@ def test_api_smoke():
     viewer = client.get("/")
     assert viewer.status_code == 200
     assert "Fishmap" in viewer.text
+
+
+def test_local_detail_solver_preserves_parent_flow():
+    grid = GridSpec(
+        site_id="test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=160,
+        dy=160,
+        nx=3,
+        ny=3,
+        n_sigma=2,
+    )
+    times = [datetime(2027, 1, 1, 0, 0), datetime(2027, 1, 1, 0, 15)]
+    parent_eta = np.full((2, 3, 3), 0.1)
+    parent_u = np.full((2, 3, 3), 0.05)
+    parent_v = np.zeros((2, 3, 3))
+    result = simulate_local_tide(
+        wet=np.ones((10, 10), dtype=bool),
+        depth=np.full((10, 10), 10.0),
+        params=LocalTideParameters(dx=16, dy=16, warmup_seconds=60),
+        parent_eta=parent_eta,
+        parent_u=parent_u,
+        parent_v=parent_v,
+        parent_times=times,
+        parent_grid=grid,
+        local_x0=160,
+        local_y0=160,
+        target_time_index=1,
+    )
+    assert result.speed.shape == (10, 10)
+    assert np.all(np.isfinite(result.speed))
+    assert 0.01 < float(result.speed.mean()) < 0.1
+    assert set(result.diagnostics) >= {"n_steps", "dt_seconds", "cfl_gravity_wave"}

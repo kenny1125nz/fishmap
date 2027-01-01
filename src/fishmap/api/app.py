@@ -10,11 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from fishmap.contracts import RunSummary
 from fishmap.query import InvalidQueryError, NotFoundError, QueryService
+from fishmap.query.detail import DetailService
 
 WEB_DIR = Path(__file__).resolve().parents[3] / "web"
 
@@ -23,7 +26,27 @@ app = FastAPI(
     version="0.1.0",
     description="Synthetic Step 0 demo API. Not real forecasts or fishing advice.",
 )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://fishmap.lifejourney.today",
+        "https://fishmap-6a2.pages.dev",
+    ],
+    allow_origin_regex=(
+        r"https://([a-z0-9-]+\.)?(lifejourney\.today|fishmap-6a2\.pages\.dev)"
+        r"|http://(localhost|127\.0\.0\.1)(:\d+)?"
+    ),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
 service = QueryService()
+detail_service = DetailService()
+
+
+class DetailRequest(BaseModel):
+    i: int
+    j: int
+    time_index: int = 0
 
 
 def _raise_http(exc: Exception) -> None:
@@ -124,6 +147,20 @@ def get_profile(
             y=y,
             species=species,
             time_index=time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.post("/api/runs/{run_id}/detail")
+def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
+    try:
+        return detail_service.run(
+            run_id,
+            i=request.i,
+            j=request.j,
+            time_index=request.time_index,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)

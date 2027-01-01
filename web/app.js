@@ -17,7 +17,17 @@ const state = {
   timeIndex: 0,
   timeMinutes: [],
   timeSpanMinutes: 1,
+  detail: null,
+  detailKey: null,
+  detailOverlay: null,
+  detailArrowLayer: null,
+  detailRunning: false,
+  detailToken: 0,
 };
+
+const API_BASE =
+  window.FISHMAP_API_BASE ??
+  (window.FISHMAP_DATA_MODE === "static" ? "https://fishmap-api.lifejourney.today" : "");
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
 const SPEED_SCALE_MAX = 0.5; // m/s; fixed reference for colour scale and arrow length
@@ -65,8 +75,8 @@ const $ = (id) => document.getElementById(id);
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LINZ_KEY_STORAGE = "fishmap.linz.standardKey.v1";
 
-async function fetchJSON(url) {
-  const response = await fetch(url);
+async function fetchJSON(url, options) {
+  const response = await fetch(url, options);
   if (!response.ok) {
     let detail = response.statusText;
     try {
@@ -78,6 +88,14 @@ async function fetchJSON(url) {
     throw new Error(detail || `Request failed (${response.status})`);
   }
   return response.json();
+}
+
+async function requestRunDetail({ runId, i, j, timeIndex }) {
+  return fetchJSON(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/detail`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ i, j, time_index: timeIndex }),
+  });
 }
 
 function createDataSource() {
@@ -111,6 +129,9 @@ function createApiSource() {
         time_index: String(timeIndex),
       });
       return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/point?${params.toString()}`);
+    },
+    async runDetail({ runId, i, j, timeIndex }) {
+      return requestRunDetail({ runId, i, j, timeIndex });
     },
   };
 }
@@ -302,6 +323,9 @@ function createStaticSource() {
         units,
         labels,
       };
+    },
+    async runDetail({ runId, i, j, timeIndex }) {
+      return requestRunDetail({ runId, i, j, timeIndex });
     },
   };
 }
@@ -524,6 +548,167 @@ function updateSelectedMarker() {
   state.selectedMarker.setLatLng(cellLatLng(frame, state.selected.i, state.selected.j));
 }
 
+function isMaxZoom() {
+  if (!state.map) return false;
+  return state.map.getZoom() >= state.map.getMaxZoom() - 0.01;
+}
+
+function detailGeoBounds(i, j) {
+  const bounds = gridGeoBounds();
+  const nw = L.CRS.EPSG3857.project(bounds.getNorthWest());
+  const se = L.CRS.EPSG3857.project(bounds.getSouthEast());
+  const gridNx = state.run.site.nx;
+  const gridNy = state.run.site.ny;
+  const xW = nw.x + (i / gridNx) * (se.x - nw.x);
+  const xE = nw.x + ((i + 1) / gridNx) * (se.x - nw.x);
+  const yNorth = se.y + ((j + 1) / gridNy) * (nw.y - se.y);
+  const ySouth = se.y + (j / gridNy) * (nw.y - se.y);
+  return L.latLngBounds(
+    L.CRS.EPSG3857.unproject(L.point(xW, ySouth)),
+    L.CRS.EPSG3857.unproject(L.point(xE, yNorth)),
+  );
+}
+
+function setDetailStatus(text, isError = false) {
+  const element = $("detail-status");
+  if (!element) return;
+  element.textContent = text;
+  element.classList.toggle("error", isError);
+}
+
+function updateDetailControls() {
+  const section = $("detail-section");
+  if (!section) return;
+  const visible = isMaxZoom();
+  section.hidden = !visible;
+  if (!visible) return;
+  const selected = state.selected;
+  $("detail-caption").textContent = selected
+    ? `cell i ${selected.i} · j ${selected.j} · 10 × 10 @ 16 m`
+    : "select a cell";
+  const button = $("detail-run");
+  button.disabled = Boolean(state.detailRunning) || !selected;
+  button.textContent = state.detailRunning
+    ? "Running 16 m simulation…"
+    : "Run 16 m detail (10 × 10)";
+  const clear = $("detail-clear");
+  clear.hidden = !state.detail;
+  clear.disabled = Boolean(state.detailRunning);
+}
+
+function clearDetail(message = "", isError = false) {
+  state.detailToken += 1;
+  state.detailRunning = false;
+  if (state.detailOverlay && state.map) {
+    state.map.removeLayer(state.detailOverlay);
+  }
+  state.detailOverlay = null;
+  state.detailArrowLayer?.setSlice(null);
+  state.detail = null;
+  state.detailKey = null;
+  setDetailStatus(message, isError);
+  updateDetailControls();
+}
+
+function showDetail(result, key) {
+  if (state.detailOverlay && state.map) {
+    state.map.removeLayer(state.detailOverlay);
+  }
+  const bounds = detailGeoBounds(result.parent_i, result.parent_j);
+  const detailSlice = {
+    run_id: result.run_id,
+    variable: "current_speed",
+    label: result.label,
+    unit: result.unit,
+    value_range: result.value_range,
+    nx: result.nx,
+    ny: result.ny,
+    x0: result.x0,
+    y0: result.y0,
+    dx: result.dx,
+    dy: result.dy,
+    values: result.values,
+    mask: result.mask,
+    vectors: result.vectors,
+    _geoBounds: bounds,
+  };
+  const url = buildFieldCanvas(detailSlice).toDataURL("image/png");
+  state.detailOverlay = L.imageOverlay(url, bounds, {
+    pane: "detailFieldPane",
+    opacity: 0.88,
+    interactive: false,
+    className: "field-overlay detail-overlay",
+  }).addTo(state.map);
+  state.detailArrowLayer?.setSlice(detailSlice);
+  state.detail = result;
+  state.detailKey = key;
+  const stats = result.stats || {};
+  const diag = result.diagnostics || {};
+  const range = `${formatNumber(stats.speed_min_cm_s, 2)}–${formatNumber(
+    stats.speed_max_cm_s,
+    2,
+  )} cm/s`;
+  const layerLabel = result.detail ? "16 m detail" : "detail";
+  setDetailStatus(
+    `${layerLabel}${result.cached ? " (cached)" : ""} · ${stats.wet_cells}/${
+      result.nx * result.ny
+    } wet · ${range} · mean ${formatNumber(
+      stats.speed_mean_cm_s,
+      2,
+    )} cm/s · parent ${formatNumber(stats.parent_speed_cm_s, 2)} cm/s · ${
+      diag.n_steps
+    } steps`,
+  );
+  updateDetailControls();
+}
+
+async function runDetail() {
+  if (!state.run || !state.source || !state.slice || !state.selected) return;
+  if (!isMaxZoom()) return;
+  const i = state.selected.i;
+  const j = state.selected.j;
+  const timeIndex = state.timeIndex;
+  const key = `${state.run.run_id}:${i}:${j}:${timeIndex}`;
+  if (state.detailOverlay && state.map) {
+    state.map.removeLayer(state.detailOverlay);
+  }
+  state.detailOverlay = null;
+  state.detailArrowLayer?.setSlice(null);
+  state.detail = null;
+  state.detailKey = null;
+  const token = ++state.detailToken;
+  state.detailRunning = true;
+  updateDetailControls();
+  setDetailStatus("Running 16 m local simulation (30 min warm-up)…");
+  try {
+    const result = await state.source.runDetail({
+      runId: state.run.run_id,
+      i,
+      j,
+      timeIndex,
+    });
+    if (token !== state.detailToken) return;
+    if (
+      !state.selected ||
+      state.selected.i !== i ||
+      state.selected.j !== j ||
+      state.timeIndex !== timeIndex ||
+      !isMaxZoom()
+    ) {
+      state.detailRunning = false;
+      updateDetailControls();
+      return;
+    }
+    state.detailRunning = false;
+    showDetail(result, key);
+  } catch (error) {
+    if (token !== state.detailToken) return;
+    state.detailRunning = false;
+    setDetailStatus(`Detail failed: ${error.message}`, true);
+    updateDetailControls();
+  }
+}
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ARROW_MIN_LENGTH = 10; // px, keeps very weak currents readable
 const ARROW_MAX_LENGTH = 36; // px at 0.50 m/s
@@ -531,6 +716,10 @@ const ARROW_MIN_SPEED = 0.002; // m/s, below this direction is noise
 
 const ArrowLayer = window.L
   ? L.Layer.extend({
+      options: { paneName: "arrowPane", minStride: 4 },
+      initialize(options) {
+        L.setOptions(this, options);
+      },
       onAdd(map) {
         this._map = map;
         this._svg = document.createElementNS(SVG_NS, "svg");
@@ -539,7 +728,8 @@ const ArrowLayer = window.L
         this._svg.style.position = "absolute";
         this._svg.style.overflow = "visible";
         this._svg.style.pointerEvents = "none";
-        const pane = map.getPane("arrowPane") || map.getPane("overlayPane");
+        const pane =
+          map.getPane(this.options.paneName) || map.getPane("overlayPane");
         pane.appendChild(this._svg);
         map.on("moveend resize viewreset", this.redraw, this);
         map.on("zoomstart", this.hide, this);
@@ -579,7 +769,7 @@ const ArrowLayer = window.L
         const slice = this._slice;
         if (!slice?.vectors || !$("vectors-toggle").checked) return;
         const { nx, ny, vectors } = slice;
-        const bounds = gridGeoBounds();
+        const bounds = slice._geoBounds || gridGeoBounds();
         const frame = gridProjectionFrame(slice, bounds);
         const cellPoint = (i, j) =>
           map.latLngToContainerPoint(cellLatLng(frame, i, j));
@@ -591,7 +781,10 @@ const ArrowLayer = window.L
           Math.hypot(p2.x - p0.x, p2.y - p0.y),
         );
         // Keep arrows about 44 px apart on screen regardless of zoom.
-        const stride = Math.max(4, Math.ceil(44 / Math.max(cellPx, 1)));
+        const stride = Math.max(
+          this.options.minStride,
+          Math.ceil(44 / Math.max(cellPx, 1)),
+        );
 
         const paths = [];
         for (let j = Math.floor(stride / 2); j < ny; j += stride) {
@@ -658,7 +851,12 @@ function setupMap() {
     preferCanvas: true,
   });
   L.control.zoom({ position: "bottomleft" }).addTo(map);
-  for (const [name, zIndex] of [["fieldPane", 420], ["arrowPane", 430]]) {
+  for (const [name, zIndex] of [
+    ["fieldPane", 420],
+    ["arrowPane", 430],
+    ["detailFieldPane", 440],
+    ["detailArrowPane", 450],
+  ]) {
     map.createPane(name);
     const pane = map.getPane(name);
     pane.style.zIndex = String(zIndex);
@@ -689,12 +887,17 @@ function setupMap() {
   );
 
   state.arrowLayer = new ArrowLayer().addTo(map);
+  state.detailArrowLayer = new ArrowLayer({
+    paneName: "detailArrowPane",
+    minStride: 1,
+  }).addTo(map);
   state.selectedMarker = L.marker(bounds.getCenter(), {
     interactive: false,
     keyboard: false,
     icon: L.divIcon({ className: "selected-cell-marker", iconSize: [18, 18] }),
   }).addTo(map);
   map.on("click", onMapClick);
+  map.on("zoomend", updateDetailControls);
 }
 
 function setStatus(text, isError = false) {
@@ -850,10 +1053,14 @@ function setTimeIndex(index, load = true) {
   const slider = $("time-slider");
   const count = state.run.times.length;
   const clamped = Math.max(0, Math.min(count - 1, index));
+  const changed = clamped !== state.timeIndex;
   state.timeIndex = clamped;
   slider.value = String(state.timeMinutes[clamped]);
   updateTimeUI();
-  if (load) loadSlice();
+  if (load) {
+    if (changed) clearDetail();
+    loadSlice();
+  }
 }
 
 function stopTimePlayback() {
@@ -927,13 +1134,21 @@ function bindEvents() {
     const changed = nearest !== state.timeIndex;
     state.timeIndex = nearest;
     updateTimeUI();
-    if (changed) loadSlice();
+    if (changed) {
+      clearDetail();
+      loadSlice();
+    }
   });
   $("time-slider").addEventListener("change", () => {
     setTimeIndex(state.timeIndex, false);
   });
   $("time-play").addEventListener("click", toggleTimePlayback);
-  $("vectors-toggle").addEventListener("change", () => state.arrowLayer?.redraw());
+  $("vectors-toggle").addEventListener("change", () => {
+    state.arrowLayer?.redraw();
+    state.detailArrowLayer?.redraw();
+  });
+  $("detail-run").addEventListener("click", runDetail);
+  $("detail-clear").addEventListener("click", () => clearDetail());
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopTimePlayback();
   });
@@ -962,6 +1177,7 @@ function initPanels() {
         requestAnimationFrame(() => {
           drawProfile();
           state.arrowLayer?.redraw();
+          state.detailArrowLayer?.redraw();
         });
       }
     });
@@ -986,6 +1202,7 @@ async function init() {
     initPanels();
     observeResize();
     await loadSlice();
+    updateDetailControls();
   } catch (error) {
     setStatus(`Error: ${error.message}`, true);
   }
@@ -1013,6 +1230,12 @@ async function loadSlice() {
     }
     state.selected.i = Math.min(slice.nx - 1, Math.max(0, state.selected.i));
     state.selected.j = Math.min(slice.ny - 1, Math.max(0, state.selected.j));
+    const detailKey = `${state.run.run_id}:${state.selected.i}:${state.selected.j}:${state.timeIndex}`;
+    if (state.detail && state.detailKey !== detailKey) {
+      clearDetail();
+    } else {
+      updateDetailControls();
+    }
 
     setStatus(
       `${slice.label} · ${formatTime(slice.time)} · ${slice.nx} × ${slice.ny} cells · click a cell`,
@@ -1060,8 +1283,15 @@ function onMapClick(event) {
   );
   if (i < 0 || i >= slice.nx || j < 0 || j >= slice.ny) return;
 
+  const changed =
+    !state.selected || state.selected.i !== i || state.selected.j !== j;
   state.selected = { i, j };
   updateSelectedMarker();
+  if (changed) {
+    clearDetail();
+  } else {
+    updateDetailControls();
+  }
   loadPoint();
 }
 
