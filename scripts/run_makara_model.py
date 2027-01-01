@@ -164,21 +164,15 @@ def main() -> None:
             raise RuntimeError(
                 f"Parent run {parent_run.run_id} does not cover child grid {grid.site_id}"
             )
-        from fishmap.hydro.local import LocalTideParameters, simulate_local_tide, taper_shallow_currents
+        from fishmap.hydro.projection import project_parent_flow
 
-        parent_params = LocalTideParameters(
-            dx=grid.dx,
-            dy=grid.dy,
-            warmup_seconds=1800.0,
-            drag_coefficient=0.0025,
-            horizontal_viscosity=2.0,
-            include_advection=True,
-            max_dt_seconds=max(0.5, min(60.0, grid.dx / 50.0)),
-            cfl_target=0.7,
-            relax_tau_seconds=600.0,
-            relax_eta_tau_seconds=30.0,
-            balance_parent=True,
-        )
+        parent_params = {
+            "method": "coast-aware depth-weighted divergence-free projection",
+            "depth_floor_m": 5.0,
+            "taper_zero_m": 1.0,
+            "taper_full_m": 5.0,
+            "pad_cells": 4,
+        }
         snapshot_service = Nest2DService()
         base_u = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
         base_v = np.zeros((n_times, grid.ny, grid.nx), dtype=np.float32)
@@ -186,26 +180,25 @@ def main() -> None:
         started = time.time()
         for t, target_time in enumerate(output_times):
             snapshot = snapshot_service._static_run_snapshot(parent_run, target_time)
-            sim = simulate_local_tide(
+            projection = project_parent_flow(
+                grid=grid,
                 wet=wet,
                 depth=depth,
-                params=parent_params,
-                parent_eta=snapshot.eta[None, :, :],
-                parent_u=snapshot.u[None, :, :],
-                parent_v=snapshot.v[None, :, :],
-                parent_times=[target_time],
                 parent_grid=snapshot.grid,
-                local_x0=grid.x0,
-                local_y0=grid.y0,
-                target_time_index=0,
+                parent_eta=snapshot.eta,
+                parent_u=snapshot.u,
+                parent_v=snapshot.v,
+                depth_floor_m=5.0,
+                taper_zero_m=1.0,
+                taper_full_m=5.0,
+                pad_cells=4,
             )
-            u_t, v_t = taper_shallow_currents(sim.u, sim.v, sim.depth, sim.wet)
-            base_u[t] = u_t.astype(np.float32)
-            base_v[t] = v_t.astype(np.float32)
-            eta[t] = sim.eta.astype(np.float32)
-            if (t + 1) % 24 == 0 or t == n_times - 1:
+            base_u[t] = np.where(wet, projection.u, 0.0).astype(np.float32)
+            base_v[t] = np.where(wet, projection.v, 0.0).astype(np.float32)
+            eta[t] = np.where(wet, projection.eta, 0.0).astype(np.float32)
+            if (t + 1) % 48 == 0 or t == n_times - 1:
                 print(
-                    f"  nested parent frame {t + 1}/{n_times} ({time.time() - started:.1f} s)",
+                    f"  projected parent frame {t + 1}/{n_times} ({time.time() - started:.1f} s)",
                     flush=True,
                 )
         simulation_times = output_times
@@ -225,7 +218,7 @@ def main() -> None:
         parent_meta = {
             "run_id": parent_run.run_id,
             "scenario_source": parent_run.scenario.source,
-            "method": "one-way nested 2D shallow-water with balanced parent transport",
+            "method": "coast-aware depth-weighted divergence-free projection",
         }
         print(
             f"Using parent run {parent_run.run_id} for nested 2D Makara forcing",
@@ -361,7 +354,7 @@ def main() -> None:
             "mode": "forecast",
             "run_time": start.isoformat(),
             "source": (
-                f"One-way nested 2D shallow-water with balanced parent transport, forced by parent run {args.parent_run}"
+                f"Coast-aware divergence-free 2D projection of parent run {args.parent_run}"
                 if args.parent_run
                 else (
                     "NZ macro background + Open-Meteo wave/wind (wind drift + deep-water Stokes-drift parameterization)"
@@ -379,7 +372,7 @@ def main() -> None:
         },
         "model": {
             "type": (
-                f"one-way nested 2D shallow-water child of {args.parent_run}"
+                f"coast-aware divergence-free projection child of {args.parent_run}"
                 if args.parent_run
                 else (
                     "NZ macro background + wind drift + wave Stokes-drift pilot"
@@ -388,12 +381,12 @@ def main() -> None:
                 )
             ),
             "params": (
-                parent_params.__dict__ if parent_params is not None else params.__dict__
+                parent_params if parent_params is not None else params.__dict__
             ),
             "parent_run": parent_meta,
             "limitations": [
                 (
-                    f"forced by parent run {args.parent_run} (500 m) with balanced parent transport; local 100 m dynamics remain approximate"
+                    f"depth-weighted divergence-free projection of parent run {args.parent_run} (500 m) onto the 100 m Makara mask/depth; local wave breaking/rip physics not yet resolved"
                     if args.parent_run
                     else (
                         "base currents/sea level come from 1-degree NZ surrounding-seas macro grid (Open-Meteo), not a local tide nest"
@@ -402,7 +395,7 @@ def main() -> None:
                     )
                 ),
                 "no nearshore wave breaking/refraction/radiation-stress/rip-current physics yet",
-                "currents are smoothly tapered to zero below 2 m depth and full strength by 12 m to suppress unresolved surf-zone artifacts",
+                "currents use a 5 m effective depth floor and a 1-5 m shallow taper to avoid unresolved surf-zone artifacts",
                 "wind drift is a depth-uniform 1.5% wind-speed approximation",
                 "Stokes drift is a deep-water approximation attenuated linearly in <10 m water",
                 "pilot grid; 10 m local detail still refines selected boxes",

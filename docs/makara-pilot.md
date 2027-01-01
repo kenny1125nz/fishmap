@@ -26,18 +26,17 @@ radiation-stress / rip-current physics is still the next step.
 - Model pilot (`scripts/run_makara_model.py`, run id `makara-wave-001`), now
   regenerated with `--parent-run wellington-coast-001`:
   - parent input: the immediate parent Wellington Coast 500 m simulation
-    (`wellington-coast-001`, itself rebuilt from the macro-driven dynamic 2D
-    nest chain) is sampled as parent elevation/velocity and drives a one-way
-    nested 2D depth-averaged shallow-water solve on the 100 m Makara grid;
-  - stability/correspondence: the solve uses balanced-parent continuity
-    (prescribed parent transport divergence treated as background source/sink)
-    plus parent restoring (600 s velocity, 30 s elevation). This keeps the
-    Makara field spatially structured around headlands/bays without the
-    blow-up caused by forcing raw uniform parent drift into continuity;
-  - shallow surf-zone taper: depth-averaged currents are smoothly tapered to
-    zero below 2 m and reach full strength by 12 m, suppressing the
-    unrealistic high-speed orange band that the prototype otherwise produced
-    in 1–5 m cells without wave-breaking/friction physics;
+    (`wellington-coast-001`, itself rebuilt from the NZ macro 2D flow by
+    coastline-aware projection) is sampled onto the 100 m Makara grid and
+    projected to be divergence-free with zero normal transport at the Makara
+    coastline (`hydro/projection.py`);
+  - coastline steering: a sparse elliptic potential correction adjusts the
+    parent flow around bays/headlands and along the shore; projected
+    direction is retained while a capped energy restoration keeps speed close
+    to the sampled parent field (max 1.6× local parent speed);
+  - shallow surf-zone treatment: 5 m effective depth floor plus a 1–5 m
+    smoothstep taper suppress unresolved surf-zone artifacts without giving
+    the coast a uniform straight-through offshore vector;
   - hourly outputs for 7 local days. Makara-local wave/wind arrays are still
     stored as auxiliary forecast context, but do not alter the parent-forced
     currents until nearshore wave physics is implemented;
@@ -77,30 +76,30 @@ Terawhiti, the south coast, Wellington Harbour entrance and east to Baring Head.
 - Depth fallback: GEBCO 2020 via OpenTopoData (`configs/sources/bathymetry-wellington-coast.yaml`).
 - Wave/wind: Open-Meteo Marine + weather at offshore Cook Strait point
   (-41.27, 174.72), cached as `data/raw/forecast/wellington-coast-open-meteo.json`.
-- Current model: rebuilt with `scripts/run_nested2d_model.py` from the same
-  macro-driven dynamic 2D shallow-water nest chain used by the viewer (instead
-  of a uniform macro point + wind/Stokes drift field); hourly 7-day outputs
-  with spatially varying currents around the coast. Still a pilot without SWAN
-  breaking/refraction/radiation stress/rip currents.
+- Current model: rebuilt with `scripts/run_nested2d_model.py` using the same
+  macro-forced, coastline-aware divergence-free projection used by the viewer
+  (instead of a uniform macro point + wind/Stokes drift field); hourly 7-day
+  outputs with spatially varying currents turning around the coast. Still a
+  pilot without SWAN breaking/refraction/radiation stress/rip currents.
 - Build/run:
   - `python3 scripts/fetch_wave_forecast.py --config configs/sources/wellington-coast-forecast.yaml`
   - `python3 scripts/build_coastal_mask.py --config configs/sources/linz-topo-wellington-coast.yaml`
   - `python3 scripts/build_gebco_depth.py --config configs/sources/bathymetry-wellington-coast.yaml`
   - `python3 scripts/run_nested2d_model.py --site-config configs/sites/wellington-coast.yaml --run-id wellington-coast-001 --interval-minutes 60`
 
-The regional run is now rebuilt from the dynamic nested 2D shallow-water
-chain. It is a 500 m pilot: 10 m local detail still works on demand inside
-selected boxes using the same detail + aerial/rock pipeline, but the parent
-bathymetry is coarse (GEBCO) and the macro forcing is still coarse; the next
-step is a Cook Strait regional nest between the NZ macro and these coast
-grids.
+The regional run is now rebuilt from the macro 2D flow using coastline-aware
+projection. It is a 500 m pilot: 10 m local detail still works on demand
+inside selected boxes using the same detail + aerial/rock pipeline, but the
+parent bathymetry is coarse (GEBCO) and the macro forcing is still coarse;
+the next step is a Cook Strait regional nest between the NZ macro and these
+coast grids.
 
 Makara parent-aligned rebuild command:
 
 `python3 scripts/run_makara_model.py --site-config configs/sites/makara-beach.yaml --forecast data/raw/forecast/makara-open-meteo.json --run-id makara-wave-001 --interval-minutes 60 --parent-run wellington-coast-001`
 
-The on-demand 2D viewport nests also run the same balanced nested solver when
-a fixed local run covers their grid (e.g. the 500 m / 250 m dynamic layers
-above Makara use `wellington-coast-001` as parent), so zooming across
-Wellington Coast → dynamic nest → Makara Beach remains consistent while still
-showing local spatial structure.
+The on-demand 2D viewport grids also run the same coastline-aware projection
+when a fixed local run covers their grid (e.g. the 500 m / 250 m dynamic
+layers above Makara use `wellington-coast-001` as parent), so zooming across
+Wellington Coast → dynamic grid → Makara Beach remains consistent while flow
+still turns around the local coastline.

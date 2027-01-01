@@ -60,10 +60,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   top-level viewer run (`nz-macro-001`) on a 24 × 36 cell / 50 km NZ grid;
   map zoom now goes down to 4 so the whole macro region fits on screen. The
   viewer has no area-selector button: zoom/pan automatically switches from
-  the NZ macro layer to on-demand nested 2D grids from zoom 8 down to 14
-  (10 km → 100 m cells, parent-forced by the previous level, cached per
-  grid/time), then to the fixed local runs where available (Coast 500 m,
-  Harbour 160 m, Makara Beach 100 m). The 10 m 3D detail solver is never
+  the NZ macro layer to on-demand 2D grids from zoom 8 down to 14
+  (10 km → 100 m cells, macro-forced or parented by a covering fixed local
+  run, coastline-aware divergence-free projection, cached per grid/time), then
+  to the fixed local runs where available (Coast 500 m, Harbour 160 m, Makara
+  Beach 100 m). The 10 m 3D detail solver is never
   auto-run; the user selects it explicitly with 🔍 at maximum zoom.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
@@ -71,13 +72,15 @@ Config: `configs/runs/wellington-tide.yaml`.
 - **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
   `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
   the harbour run and selected automatically by zoom/pan. `wellington-coast-001`
-  is rebuilt from the macro-driven dynamic nested 2D shallow-water chain
-  (`scripts/run_nested2d_model.py`), replacing the old uniform macro point +
-  wind/Stokes drift field. `makara-wave-001` is rebuilt with
-  `--parent-run wellington-coast-001` as a balanced nested 2D shallow-water
-  child forced by the parent run, so the Makara field corresponds to its
-  parent layer with spatially varied local response instead of copying a
-  uniform drift field. They are explicit pilots without SWAN
+  is rebuilt by `scripts/run_nested2d_model.py` using a **coast-aware
+  depth-weighted divergence-free projection** of the NZ macro 2D flow (no
+  normal flow through coastline cells, elliptic potential correction, depth
+  floor/taper, capped energy restoration), replacing the old uniform macro
+  point + wind/Stokes drift field. `makara-wave-001` is rebuilt with
+  `--parent-run wellington-coast-001` by projecting the parent 500 m field
+  onto the 100 m Makara mask/depth with the same coastline-aware solver, so
+  flow bends around bays/headlands and corresponds to its parent layer rather
+  than pointing straight into shore. They are explicit pilots without SWAN
   breaking/refraction/radiation-stress/rip-current physics yet and use coarse
   GEBCO bathymetry. Build/run steps and limitations are documented in
   `docs/makara-pilot.md`.

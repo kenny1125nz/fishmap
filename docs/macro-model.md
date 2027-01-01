@@ -56,28 +56,27 @@ dynamic 2D grids centred on the current view and caches each frame on disk:
   the map view. Small pans within the inner half of the active grid keep the
   same cached grid; crossing a zoom level or panning near an edge resolves a
   new one.
-- Forcing is one-way from the parent: Level 1 samples the NZ macro snapshot at
-  the target time; each finer level is driven by a parent dynamic box that
-  covers it with a two-parent-cell margin.
-- Each level runs the 2D depth-averaged shallow-water solver
-  (`hydro/local.py::simulate_local_tide`) with parent elevation/velocity on
-  open boundaries. Because global macro currents are not mass-balanced with
-  finer local bathymetry, the dynamic nest uses a parent restoring term
-  (600 s velocity, 30 s elevation) to keep the adjustment bounded and stable.
+- Forcing is one-way from the parent: a grid with no covering fixed local run
+  samples the NZ macro snapshot at the target time; when a fixed local run
+  covers at least 40% of the grid (e.g. the 500 m/250 m layers around Makara
+  over `wellington-coast-001`), that fixed run is used as parent instead.
+- Each grid then runs a **coast-aware, depth-weighted divergence-free
+  projection** (`hydro/projection.py`): parent velocity is sampled at child
+  faces, a sparse elliptic potential correction is solved so depth-integrated
+  transport is divergence-free with zero normal flow on coastline faces, and
+  the projected direction is kept while overall energy is restored toward the
+  sampled parent speed (accelerations capped at 1.6× local parent speed). This
+  bends flow around headlands and along bays rather than letting a uniform
+  offshore vector point straight through the coast. A 5 m effective depth
+  floor and 1–5 m shallow taper suppress unresolved surf-zone artifacts.
 - Geometry/depth are sampled from the finest static site source covering each
-  cell (Makara 100 m, Harbour 160 m, Coast 500 m, otherwise macro), falling
-  back to the parent nest. This is deliberately a bridge: arbitrary-region
-  shoreline/bathymetry ingestion is still coarse outside existing sites.
-- When a fixed local run covers at least 40% of a dynamic grid (e.g. the
-  500 m/250 m dynamic layers around Makara over `wellington-coast-001`), the
-  dynamic frame runs the nested shallow-water solver with that fixed run as
-  parent, using balanced-parent continuity + restoring plus a 2–12 m
-  shallow-water current taper (suppressing unresolved surf-zone artifacts) so
-  the child field stays structured and consistent with the parent instead of
-  copying a uniform drift field. `wellington-coast-001` itself is rebuilt from the
-  macro-driven dynamic nest chain (`scripts/run_nested2d_model.py`), and
-  `makara-wave-001` is built as its nested child (`run_makara_model.py
-  --parent-run wellington-coast-001`).
+  cell (Makara 100 m, Harbour 160 m, Coast 500 m, otherwise macro). This is
+  deliberately a bridge: arbitrary-region shoreline/bathymetry ingestion is
+  still coarse outside existing sites.
+- `wellington-coast-001` is rebuilt from the macro projection
+  (`scripts/run_nested2d_model.py`), and `makara-wave-001` is built by
+  projecting that parent run onto the 100 m Makara mask/depth
+  (`run_makara_model.py --parent-run wellington-coast-001`).
 - Times are 169 hourly frames (7 local days, `Pacific/Auckland`) matching the
   other forecast runs; each frame is solved on demand and cached under
   `data/cache/nest2d/` keyed by grid and target time. Switching time or
@@ -103,10 +102,10 @@ NIWA/NZROMS/BRAN/Cook Strait observations). It should add:
 Makara Beach, Wellington south coast, harbour entrance, east coast:
 50–500 m grids forced by the Level 1 regional field. The existing
 `makara-wave-001` / `wellington-coast-001` runs are provisional local pilots.
-`wellington-coast-001` is now rebuilt from the macro-driven dynamic 2D nest
-chain, and `makara-wave-001` is its balanced nested 2D shallow-water child
-(forced by the parent run, not an independent macro point + uniform drift), so
-the local layers correspond while retaining spatially varied currents.
+`wellington-coast-001` is rebuilt from the macro 2D flow via coastline-aware
+projection, and `makara-wave-001` is the projected child of that parent run
+(not an independent macro point + uniform drift), so local layers correspond
+while currents turn around coastline geometry.
 
 ## Level 3 — 10 m detail
 

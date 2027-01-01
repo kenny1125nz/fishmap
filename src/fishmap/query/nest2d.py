@@ -37,12 +37,12 @@ from fishmap.contracts import (
 from fishmap.contracts.grid import nztm2000_to_wgs84, wgs84_to_nztm2000
 from fishmap.features import derive_features
 from fishmap.fish.demo import demo_presence
-from fishmap.hydro.local import LocalTideParameters, simulate_local_tide, taper_shallow_currents
+from fishmap.hydro.projection import project_parent_flow
 from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 2
+NEST2D_VERSION = 6
 NEST_CELLS = 48
 NEST_TIMEZONE = "Pacific/Auckland"
 
@@ -638,108 +638,52 @@ class Nest2DService:
         if cached is not None:
             return cached
         with self._lock:
-            parent_grid, _parent_dx = self._parent_grid(grid)
+            macro = self._macro_run()
             static_parent = (
                 self._matching_static_parent(grid)
-                if (parent_grid is not None and allow_static_parent)
+                if allow_static_parent and grid.dx < macro.site.dx
                 else None
             )
-            if parent_grid is None:
-                parent_frame = self._macro_snapshot(target_time)
-            elif static_parent is not None:
+            if static_parent is not None:
                 parent_frame = self._static_run_snapshot(static_parent, target_time)
             else:
-                parent_frame = self._compute_frame(
-                    parent_grid,
-                    target_time,
-                    allow_static_parent=allow_static_parent,
-                )
+                parent_frame = self._macro_snapshot(target_time)
             wet, depth = self._geometry_from_parent(grid, parent_frame)
             started = time.perf_counter()
-            if not wet.any() or not (
-                wet[0, :].any()
-                or wet[-1, :].any()
-                or wet[:, 0].any()
-                or wet[:, -1].any()
-            ):
-                diagnostics = {
-                    "model": "nested 2D depth-averaged shallow-water (one-way)",
-                    "grid_cells": int(grid.nx * grid.ny),
-                    "wet_cells": int(wet.sum()),
-                    "note": "no open-boundary water in this grid; zero field returned",
-                    "runtime_seconds": round(time.perf_counter() - started, 3),
-                }
-                frame = self._zero_frame(grid, wet, depth, diagnostics)
-                self._store_frame(frame, target_time)
-                return frame
-
-            max_dt = max(0.5, min(60.0, grid.dx / 50.0))
-            params = LocalTideParameters(
-                dx=grid.dx,
-                dy=grid.dy,
-                warmup_seconds=1800.0,
-                drag_coefficient=0.0025,
-                horizontal_viscosity=10.0 if grid.dx >= 500.0 else 2.0,
-                min_depth_m=1.0,
-                include_advection=True,
-                max_dt_seconds=max_dt,
-                cfl_target=0.7,
-                relax_tau_seconds=600.0,
-                relax_eta_tau_seconds=30.0,
-                balance_parent=(static_parent is not None),
+            projection = project_parent_flow(
+                grid=grid,
+                wet=wet,
+                depth=depth,
+                parent_grid=parent_frame.grid,
+                parent_eta=parent_frame.eta,
+                parent_u=parent_frame.u,
+                parent_v=parent_frame.v,
+                depth_floor_m=5.0,
+                taper_zero_m=1.0,
+                taper_full_m=5.0,
+                pad_cells=4,
             )
-            parent_eta = parent_frame.eta[None, :, :]
-            parent_u = parent_frame.u[None, :, :]
-            parent_v = parent_frame.v[None, :, :]
-            try:
-                sim = simulate_local_tide(
-                    wet=wet,
-                    depth=depth,
-                    params=params,
-                    parent_eta=parent_eta,
-                    parent_u=parent_u,
-                    parent_v=parent_v,
-                    parent_times=[target_time],
-                    parent_grid=parent_frame.grid,
-                    local_x0=grid.x0,
-                    local_y0=grid.y0,
-                    target_time_index=0,
-                )
-                u_tapered, v_tapered = taper_shallow_currents(
-                    sim.u, sim.v, sim.depth, sim.wet
-                )
-                frame = NestFrame(
-                    grid=grid,
-                    eta=sim.eta,
-                    u=u_tapered,
-                    v=v_tapered,
-                    wet=sim.wet,
-                    depth=sim.depth,
-                    diagnostics={
-                        **sim.diagnostics,
-                        "model": (
-                            "one-way nested 2D shallow-water (parent transport balanced)"
-                        ),
-                        "parent_run_id": (
-                            static_parent.run_id if static_parent is not None else None
-                        ),
-                        "parent_dx": parent_frame.grid.dx,
-                        "parent_model": parent_frame.diagnostics.get("model", "nz-macro-001"),
-                        "target_time": target_time.isoformat(),
-                        "runtime_seconds": round(time.perf_counter() - started, 3),
-                        "cached": False,
-                    },
-                )
-            except ValueError as exc:
-                diagnostics = {
-                    "model": "nested 2D depth-averaged shallow-water (one-way)",
-                    "grid_cells": int(grid.nx * grid.ny),
-                    "wet_cells": int(wet.sum()),
-                    "note": f"solver fallback to zero field: {exc}",
+            frame = NestFrame(
+                grid=grid,
+                eta=projection.eta,
+                u=projection.u,
+                v=projection.v,
+                wet=wet,
+                depth=depth,
+                diagnostics={
+                    **projection.diagnostics,
+                    "parent_run_id": (
+                        static_parent.run_id if static_parent is not None else None
+                    ),
+                    "parent_dx": parent_frame.grid.dx,
+                    "parent_model": parent_frame.diagnostics.get(
+                        "model", "nz-macro-001"
+                    ),
+                    "target_time": target_time.isoformat(),
                     "runtime_seconds": round(time.perf_counter() - started, 3),
                     "cached": False,
-                }
-                frame = self._zero_frame(grid, wet, depth, diagnostics)
+                },
+            )
             self._store_frame(frame, target_time)
             return frame
 

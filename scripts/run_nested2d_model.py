@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build a fixed site 2D run from the on-demand nested shallow-water chain.
+"""Build a fixed site 2D run with coast-aware projection of the NZ macro flow.
 
 Used to rebuild a local/regional run (e.g. Wellington Coast) from the same
-macro-driven 2D nest chain that the viewer uses for progressive zoom, instead
-of an independent macro point + uniform wind/Stokes drift pilot.
+macro-forced, coastline-aware divergence-free projection that the viewer uses
+for on-demand 2D grids, replacing the old uniform macro point + wind/Stokes
+drift pilot.
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ def main() -> None:
         "scenario": {
             "mode": "forecast",
             "run_time": output_times[0].isoformat(),
-            "source": "Dynamic nested 2D shallow-water chain from NZ macro background",
+            "source": "Macro-forced coast-aware divergence-free 2D projection",
         },
         "anchor": {
             "mode": "local_today",
@@ -114,12 +115,20 @@ def main() -> None:
             "output_end": output_times[-1].isoformat(),
         },
         "model": {
-            "type": "one-way nested 2D depth-averaged shallow-water child chain from macro",
+            "type": "coast-aware depth-weighted divergence-free projection of macro 2D flow",
+            "method": {
+                "solver": "depth-weighted potential projection (no-normal coastline transport, open-boundary potential)",
+                "depth_floor_m": 5.0,
+                "taper_zero_m": 1.0,
+                "taper_full_m": 5.0,
+                "pad_cells": 4,
+                "energy_restore_cap_factor": 1.6,
+            },
             "limitations": [
-                "parent transport balanced continuity; not calibrated or validated against current measurements",
+                "not calibrated or validated against current measurements",
                 "macro forcing is coarse Open-Meteo global marine sampled grid; no nearshore wave breaking/radiation-stress/rip physics",
                 "pilot bathymetry uses GEBCO/Wellington coarse grids outside local site sources",
-                "currents are smoothly tapered to zero below 2 m depth and full strength by 12 m to suppress unresolved surf-zone artifacts",
+                "currents use a 5 m effective depth floor and a 1-5 m shallow taper to avoid unresolved surf-zone artifacts",
                 "not for navigation or fishing advice",
             ],
         },
