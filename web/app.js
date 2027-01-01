@@ -1,4 +1,5 @@
 const state = {
+  source: null,
   run: null,
   slice: null,
   selected: null, // { i, j }
@@ -48,6 +49,191 @@ async function fetchJSON(url) {
     throw new Error(detail || `Request failed (${response.status})`);
   }
   return response.json();
+}
+
+function createDataSource() {
+  // The static export flips this flag in its copy of index.html.
+  return window.FISHMAP_DATA_MODE === "static" ? createStaticSource() : createApiSource();
+}
+
+function createApiSource() {
+  return {
+    async listRuns() {
+      return fetchJSON("/api/runs");
+    },
+    async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
+      const params = new URLSearchParams({
+        variable,
+        time_index: String(timeIndex),
+        sigma_index: String(sigmaIndex),
+        include_vectors: "true",
+      });
+      if (species) params.set("species", species);
+      return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/slice?${params.toString()}`);
+    },
+    async getPoint({ runId, x, y, species, timeIndex }) {
+      const params = new URLSearchParams({
+        x: String(x),
+        y: String(y),
+        species,
+        time_index: String(timeIndex),
+      });
+      return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/point?${params.toString()}`);
+    },
+  };
+}
+
+function createStaticSource() {
+  const cache = new Map();
+  const cachedFetch = (key, url) => {
+    if (!cache.has(key)) {
+      cache.set(
+        key,
+        fetchJSON(url).catch((error) => {
+          cache.delete(key);
+          throw error;
+        }),
+      );
+    }
+    return cache.get(key);
+  };
+  const fetchRun = () => cachedFetch("run", "/data/run.json");
+  const fetchTime = (timeIndex) =>
+    cachedFetch(`time:${timeIndex}`, `/data/times/t${timeIndex}.json`);
+  const fetchSpecies = (timeIndex, species) =>
+    cachedFetch(
+      `species:${timeIndex}:${species}`,
+      `/data/times/t${timeIndex}-${species}.json`,
+    );
+
+  const findSpecies = (run, speciesId) => {
+    const species = run.species.find((item) => item.id === speciesId);
+    if (!species) throw new Error(`Unknown species: ${speciesId}`);
+    return species;
+  };
+
+  return {
+    async listRuns() {
+      return [await fetchRun()];
+    },
+
+    async getSlice({ variable, species, timeIndex, sigmaIndex }) {
+      const run = await fetchRun();
+      const meta = run.variables.find((item) => item.id === variable);
+      if (!meta) throw new Error(`Unknown variable: ${variable}`);
+      const site = run.site;
+      const hydro = await fetchTime(timeIndex);
+
+      let values;
+      let mask;
+      let selectedSpecies = null;
+      if (variable === "current_speed") {
+        const u = hydro.u[sigmaIndex];
+        const v = hydro.v[sigmaIndex];
+        values = u.map(
+          (component, index) => Math.round(Math.hypot(component, v[index]) * 1e4) / 1e4,
+        );
+        mask = new Array(values.length).fill(true);
+      } else if (variable === "presence" || variable === "confidence") {
+        if (!species) throw new Error(`species is required for variable '${variable}'`);
+        selectedSpecies = findSpecies(run, species);
+        const speciesBundle = await fetchSpecies(timeIndex, selectedSpecies.id);
+        const presence = speciesBundle.presence[sigmaIndex];
+        const confidence = speciesBundle.confidence[sigmaIndex];
+        mask = presence.map((value) => value !== null);
+        const source = variable === "presence" ? presence : confidence;
+        values = source.map((value, index) => (mask[index] ? value : null));
+      } else {
+        throw new Error(`Static demo does not expose variable '${variable}'`);
+      }
+
+      return {
+        run_id: run.run_id,
+        site_id: site.site_id,
+        mode: run.scenario.mode,
+        variable,
+        label: meta.label,
+        unit: meta.unit,
+        value_range: meta.value_range,
+        species: selectedSpecies,
+        time: run.times[timeIndex],
+        time_index: timeIndex,
+        sigma_index: sigmaIndex,
+        sigma: site.sigma_centers[sigmaIndex],
+        nx: site.nx,
+        ny: site.ny,
+        x0: site.x0,
+        y0: site.y0,
+        dx: site.dx,
+        dy: site.dy,
+        values,
+        mask,
+        vectors: { u: hydro.u[sigmaIndex], v: hydro.v[sigmaIndex] },
+      };
+    },
+
+    async getPoint({ x, y, species, timeIndex }) {
+      const run = await fetchRun();
+      const site = run.site;
+      const selectedSpecies = findSpecies(run, species);
+      const i = Math.floor((x - site.x0) / site.dx);
+      const j = Math.floor((y - site.y0) / site.dy);
+      if (i < 0 || i >= site.nx || j < 0 || j >= site.ny) {
+        throw new Error("Point is outside the site grid");
+      }
+
+      const [hydro, speciesBundle] = await Promise.all([
+        fetchTime(timeIndex),
+        fetchSpecies(timeIndex, selectedSpecies.id),
+      ]);
+      const index = j * site.nx + i;
+      const profiles = {
+        current_speed: [],
+        u: [],
+        v: [],
+        presence: [],
+        confidence: [],
+      };
+      site.sigma_centers.forEach((_, sigmaIndex) => {
+        const u = hydro.u[sigmaIndex][index];
+        const v = hydro.v[sigmaIndex][index];
+        const presence = speciesBundle.presence[sigmaIndex][index];
+        profiles.u.push(u);
+        profiles.v.push(v);
+        profiles.current_speed.push(Math.round(Math.hypot(u, v) * 1e4) / 1e4);
+        profiles.presence.push(presence);
+        profiles.confidence.push(
+          presence === null ? null : speciesBundle.confidence[sigmaIndex][index],
+        );
+      });
+
+      const labels = {};
+      const units = {};
+      for (const name of Object.keys(profiles)) {
+        const meta = run.variables.find((item) => item.id === name);
+        labels[name] = meta?.label ?? name;
+        units[name] = meta?.unit ?? "";
+      }
+
+      return {
+        run_id: run.run_id,
+        site_id: site.site_id,
+        mode: run.scenario.mode,
+        x: site.x0 + (i + 0.5) * site.dx,
+        y: site.y0 + (j + 0.5) * site.dy,
+        i,
+        j,
+        valid: profiles.presence.some((value) => value !== null),
+        time: run.times[timeIndex],
+        time_index: timeIndex,
+        species: selectedSpecies,
+        sigma_centers: site.sigma_centers,
+        profiles,
+        units,
+        labels,
+      };
+    },
+  };
 }
 
 function formatTime(iso) {
@@ -171,7 +357,8 @@ function bindEvents() {
 
 async function init() {
   try {
-    const runs = await fetchJSON("/api/runs");
+    state.source = createDataSource();
+    const runs = await state.source.listRuns();
     if (!Array.isArray(runs) || runs.length === 0) {
       throw new Error("No runs available");
     }
@@ -186,22 +373,18 @@ async function init() {
 }
 
 async function loadSlice() {
-  if (!state.run) return;
-  const params = new URLSearchParams({
-    variable: $("variable-select").value,
-    time_index: $("time-select").value,
-    sigma_index: $("sigma-select").value,
-    include_vectors: "true",
-  });
-  const species = $("species-select").value;
-  if (species) params.set("species", species);
-
+  if (!state.run || !state.source) return;
   const token = ++state.sliceToken;
+  state.pointToken += 1; // Ignore point responses from before this control change.
   setStatus("Loading…");
   try {
-    const slice = await fetchJSON(
-      `/api/runs/${encodeURIComponent(state.run.run_id)}/slice?${params.toString()}`,
-    );
+    const slice = await state.source.getSlice({
+      runId: state.run.run_id,
+      variable: $("variable-select").value,
+      species: $("species-select").value,
+      timeIndex: Number($("time-select").value),
+      sigmaIndex: Number($("sigma-select").value),
+    });
     if (token !== state.sliceToken) return;
 
     state.slice = slice;
@@ -391,22 +574,19 @@ function onMapClick(event) {
 async function loadPoint() {
   const slice = state.slice;
   const selected = state.selected;
-  if (!state.run || !slice || !selected) return;
+  if (!state.run || !state.source || !slice || !selected) return;
 
   const x = slice.x0 + (selected.i + 0.5) * slice.dx;
   const y = slice.y0 + (selected.j + 0.5) * slice.dy;
-  const params = new URLSearchParams({
-    x: String(x),
-    y: String(y),
-    species: $("species-select").value,
-    time_index: $("time-select").value,
-  });
-
   const token = ++state.pointToken;
   try {
-    const point = await fetchJSON(
-      `/api/runs/${encodeURIComponent(state.run.run_id)}/point?${params.toString()}`,
-    );
+    const point = await state.source.getPoint({
+      runId: state.run.run_id,
+      x,
+      y,
+      species: $("species-select").value,
+      timeIndex: Number($("time-select").value),
+    });
     if (token !== state.pointToken) return;
     state.point = point;
     renderPoint();

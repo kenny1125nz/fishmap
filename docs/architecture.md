@@ -129,6 +129,7 @@ fishmap/
 │   ├── evaluation/       # planned
 │   ├── constraints/      # safety/access gates (planned; required for Makara)
 │   ├── pipeline/
+│   ├── publish/          # static export for Pages hosting
 │   ├── query/
 │   └── api/
 ├── web/                  # minimal 2D viewer; future 3D lives here

@@ -43,6 +43,27 @@ API endpoints:
 - `GET /api/runs/{run_id}/point?x=...&y=...&species=kahawai&time_index=0`
 - `GET /api/runs/{run_id}/profile?variable=presence&species=kahawai&x=...&y=...&time_index=0`
 
+## Static site (Cloudflare Pages)
+
+The viewer can run without the Python backend by reading precomputed data.
+This follows the offline-compute / online-serving split in the architecture.
+
+```bash
+python scripts/export_static.py
+python -m http.server 8766 --directory dist   # preview at http://127.0.0.1:8766
+```
+
+Deploy the generated `dist/` directory to the `fishmap` Cloudflare Pages
+project:
+
+```bash
+wrangler pages deploy dist --project-name fishmap --branch main
+```
+
+The static export writes compact JSON bundles under `dist/data/` (time + species
+bundles are loaded lazily) and copies the same viewer files. `dist/` is
+gitignored.
+
 ## Tests
 
 The project deliberately keeps tests minimal; see the testing section in
@@ -60,6 +81,7 @@ pytest
 - `src/fishmap/features/` — derived physical features
 - `src/fishmap/fish/` — demo presence model
 - `src/fishmap/pipeline/` — demo run assembly
+- `src/fishmap/publish/` — static site export for hosting
 - `src/fishmap/query/` — slice/profile/point resolution
 - `src/fishmap/api/` — HTTP service
 - `configs/sites/` — site configuration

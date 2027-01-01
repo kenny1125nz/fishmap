@@ -15,3 +15,6 @@ data/*
 
 # Wrangler local caches
 .wrangler/
+
+# Static site export output
+dist/

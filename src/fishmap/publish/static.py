@@ -1,0 +1,108 @@
+"""Export the Step 0 demo run as static files for Cloudflare Pages.
+
+This follows the offline-compute / online-serving split: Python produces the
+artifacts, and the viewer reads precomputed data without needing a Python
+backend.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from fishmap.config import REPO_ROOT
+from fishmap.contracts import (
+    VARIABLES,
+    VARIABLE_ORDER,
+    RunSummary,
+)
+from fishmap.pipeline.demo import DemoRun, build_demo_run
+
+WEB_FILES = ("index.html", "styles.css", "app.js", "favicon.svg")
+DATA_MODE_MARKER = 'window.FISHMAP_DATA_MODE = "api";'
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+
+
+def _flat_rounded(array: np.ndarray, digits: int) -> list[float]:
+    return [round(float(value), digits) for value in np.asarray(array).reshape(-1)]
+
+
+def _flat_nullable(array: np.ndarray, digits: int) -> list[float | None]:
+    flat = np.asarray(array).reshape(-1)
+    return [
+        None if not np.isfinite(value) else round(float(value), digits)
+        for value in flat
+    ]
+
+
+def export_static_site(
+    out_dir: Path | str = REPO_ROOT / "dist",
+    *,
+    run: DemoRun | None = None,
+    web_dir: Path | str | None = None,
+) -> Path:
+    out = Path(out_dir)
+    web = Path(web_dir) if web_dir is not None else REPO_ROOT / "web"
+    run = run if run is not None else build_demo_run()
+
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    for name in WEB_FILES:
+        if name == "index.html":
+            html = (web / name).read_text(encoding="utf-8")
+            if DATA_MODE_MARKER not in html:
+                raise ValueError(f"Missing data-mode marker in {web / name}")
+            html = html.replace(DATA_MODE_MARKER, 'window.FISHMAP_DATA_MODE = "static";')
+            (out / name).write_text(html, encoding="utf-8")
+        else:
+            shutil.copy2(web / name, out / name)
+
+    data_dir = out / "data"
+    summary = RunSummary(
+        run_id=run.run_id,
+        site=run.site,
+        scenario=run.scenario,
+        times=run.times,
+        species=run.species,
+        variables=[VARIABLES[name] for name in VARIABLE_ORDER],
+        disclaimer=run.disclaimer,
+    )
+    _write_json(data_dir / "run.json", summary.model_dump(mode="json"))
+
+    times_dir = data_dir / "times"
+    for time_index, (time, hydro, presence_by_species) in enumerate(
+        zip(run.times, run.hydro, run.presence)
+    ):
+        _write_json(
+            times_dir / f"t{time_index}.json",
+            {
+                "run_id": run.run_id,
+                "time_index": time_index,
+                "time": time.isoformat(),
+                "u": [_flat_rounded(layer, 4) for layer in hydro.u],
+                "v": [_flat_rounded(layer, 4) for layer in hydro.v],
+            },
+        )
+        for species in run.species:
+            estimate = presence_by_species[species.id]
+            _write_json(
+                times_dir / f"t{time_index}-{species.id}.json",
+                {
+                    "run_id": run.run_id,
+                    "time_index": time_index,
+                    "time": time.isoformat(),
+                    "species_id": species.id,
+                    "presence": [_flat_nullable(layer, 3) for layer in estimate.probability],
+                    "confidence": [_flat_rounded(layer, 3) for layer in estimate.confidence],
+                },
+            )
+    return out
