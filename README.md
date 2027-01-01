@@ -65,7 +65,7 @@ Config: `configs/runs/wellington-tide.yaml`.
   domain with 60×90 / 80×120 / 120×180 grids, finer levels use 96 × 96
   view-centred grids clamped to the NZ domain; the current view is
   partitioned into the active grid and simulated/cached per grid/time,
-  macro-forced or parented by a covering fixed local run; each non-overview
+  macro-forced; fixed local runs are no longer runtime parents; each non-overview
   grid is solved on a domain expanded by up to 24 cells per side and cropped to
   the 96×96 visible grid so nearby structures outside the view influence the
   flow). At zoom 14+ every
@@ -73,10 +73,9 @@ Config: `configs/runs/wellington-tide.yaml`.
   at successive zoom levels) including a local tide-height curve and
   **aerial-derived local coastline masks** (validated around Wellington with
   `scripts/validate_wellington_coast_aerial_masks.py`: 12 coastal points ×
-  zoom 13–17, 60/60 aerial masks); configured fixed runs (Coast
-  500 m, Harbour 160 m, Makara Beach 100 m) are only auto-selected at
-  maximum zoom inside their sites so the user-selected 10 m 3D detail parent
-  is available. Each grid is
+  zoom 13–17, 60/60 aerial masks); configured fixed runs (Harbour 160 m,
+  Makara Beach 100 m) are only auto-selected at maximum zoom inside their
+  sites so the user-selected full 10 m 3D detail parent is available. Each grid is
   classified by coastline geometry into open ocean, sheltered harbour/inlet or
   open coast, and uses the corresponding projection/tide-filling model instead
   of a single generic field. 3D detail is never auto-run; the user selects it
@@ -87,19 +86,14 @@ Config: `configs/runs/wellington-tide.yaml`.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.
-- **Provisional coastal pilots:** `makara-wave-001` (5 km × 5 km, 100 m) and
-  `wellington-coast-001` (26 km × 25 km regional, 500 m) are exported alongside
-  the harbour run and selected automatically by zoom/pan. `wellington-coast-001`
-  is rebuilt by `scripts/run_nested2d_model.py` using a **coast-aware
-  depth-weighted divergence-free projection** of the NZ macro 2D flow (no
-  normal flow through coastline cells, elliptic potential correction, depth
-  floor/taper, capped energy restoration), replacing the old uniform macro
-  point + wind/Stokes drift field. `makara-wave-001` is rebuilt with
-  `--parent-run wellington-coast-001` by projecting the parent 500 m field
-  onto the 100 m Makara mask/depth with the same coastline-aware solver, so
-  flow bends around bays/headlands and corresponds to its parent layer rather
-  than pointing straight into shore. They are explicit pilots without SWAN
-  breaking/refraction/radiation-stress/rip-current physics yet and use coarse
+- **Makara Beach pilot:** `makara-wave-001` (5 km × 5 km, 100 m) is exported
+  alongside the harbour/macro runs. The former `wellington-coast-001` 500 m
+  regional pilot was removed (inaccurate from the start; using it as a runtime
+  parent also caused discontinuities between zoom levels). Dynamic 2D grids
+  are now macro-forced with no overlap-based fixed-parent switching. The
+  fixed `makara-wave-001` data is retained; its future re-generation parent
+  handling is deferred. It is an explicit pilot without SWAN
+  breaking/refraction/radiation-stress/rip-current physics yet and uses coarse
   GEBCO bathymetry. Build/run steps and limitations are documented in
   `docs/makara-pilot.md`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,

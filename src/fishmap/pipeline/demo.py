@@ -161,7 +161,6 @@ def get_available_runs() -> tuple[DemoRun, ...]:
     for relative in (
         "configs/sites/nz-macro.yaml",
         "configs/sites/makara-beach.yaml",
-        "configs/sites/wellington-coast.yaml",
     ):
         config_path = REPO_ROOT / relative
         if not config_path.exists():

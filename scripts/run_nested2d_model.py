@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build a fixed site 2D run with coast-aware projection of the NZ macro flow.
 
-Used to rebuild a local/regional run (e.g. Wellington Coast) from the same
-macro-forced, coastline-aware divergence-free projection that the viewer uses
-for on-demand 2D grids, replacing the old uniform macro point + wind/Stokes
-drift pilot.
+Generic builder for a fixed site run from the same macro-forced,
+coastline-aware divergence-free projection that the viewer uses for on-demand
+2D grids. The Wellington Coast regional pilot was removed; Makara Beach data
+is retained separately.
 """
 
 from __future__ import annotations

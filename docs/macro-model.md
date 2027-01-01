@@ -84,10 +84,11 @@ frame on disk:
   domain so NZTM/longitude bounds stay valid. Small pans within the inner half
   of the active grid keep the same cached grid; crossing a zoom level or
   panning near an edge resolves a new one.
-- Forcing is one-way from the parent: a grid with no covering fixed local run
-  samples the NZ macro snapshot at the target time; when a fixed local run
-  covers at least 40% of the grid (e.g. the 500 m/250 m layers around Makara
-  over `wellington-coast-001`), that fixed run is used as parent instead.
+- Forcing is one-way from the parent: dynamic 2D grids sample the NZ macro
+  snapshot at the target time. Fixed local runs (Makara Beach, Wellington Harbour) are not used
+  as runtime parents for dynamic grids — switching by overlap previously
+  caused direction/speed jumps between adjacent zoom levels; a unified
+  dynamic parent chain can be introduced later.
 - Local-scale dynamic grids (dx ≤ 250 m, zoom 13+) get a local tide-height
   curve by sampling the macro sea-level series at the grid centre (plus
   Wellington datum), and use the same on-demand caching/mask mechanism as the
@@ -127,7 +128,7 @@ frame on disk:
   floor and 1–5 m shallow taper suppress unresolved surf-zone artifacts.
 - Land/water masking uses the finest **high-resolution LINZ hires mask**
   covering each child cell footprint (majority water >= 50%), compositing the
-  Makara 100 m / Harbour 160 m / Coast 500 m hires rasters. Outside those
+  Makara 100 m / Harbour 160 m hires rasters. Outside those
   covered sites, the API fetches **LINZ Topographic coastline vector tiles on
   demand** at a tile zoom matched to the grid size (cached under
   `data/raw/linz/topographic/dynamic`, rasterized to a per-grid 1024 px NZTM
@@ -137,10 +138,10 @@ frame on disk:
   cell, falling back to the parent field / 20 m default. Each dynamic run also
   publishes a cached 1024 px coastline-clipped `water-mask-hires` PNG that the
   viewer uses to clip the field overlay exactly to the shoreline.
-- `wellington-coast-001` is rebuilt from the macro projection
-  (`scripts/run_nested2d_model.py`), and `makara-wave-001` is built by
-  projecting that parent run onto the 100 m Makara mask/depth
-  (`run_makara_model.py --parent-run wellington-coast-001`).
+- `wellington-coast-001` (former 500 m regional pilot) has been removed from
+  configs, runs, static export and runtime parent selection. The fixed
+  `makara-wave-001` dataset is retained; its future re-generation parent
+  handling is deferred.
 - Times are 169 hourly frames (7 local days, `Pacific/Auckland`) matching the
   other forecast runs; each frame is solved on demand and cached under
   `data/cache/nest2d/` keyed by grid and target time. Switching time or
@@ -166,12 +167,11 @@ NIWA/NZROMS/BRAN/Cook Strait observations). It should add:
 ## Level 2 — Coast / local nests
 
 Makara Beach, Wellington south coast, harbour entrance, east coast:
-50–500 m grids forced by the Level 1 regional field. The existing
-`makara-wave-001` / `wellington-coast-001` runs are provisional local pilots.
-`wellington-coast-001` is rebuilt from the macro 2D flow via coastline-aware
-projection, and `makara-wave-001` is the projected child of that parent run
-(not an independent macro point + uniform drift), so local layers correspond
-while currents turn around coastline geometry.
+50–500 m grids forced by a future Level 1 regional field. The fixed
+`makara-wave-001` local dataset is retained; dynamic local grids currently
+sample the NZ macro background directly (Makara parent handling will be
+specified separately). The former `wellington-coast-001` 500 m regional pilot
+was removed.
 
 ## Level 3 — user-selected 3D detail
 

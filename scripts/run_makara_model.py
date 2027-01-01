@@ -84,7 +84,7 @@ def main() -> None:
     parser.add_argument(
         "--parent-run",
         default=None,
-        help="Force this nested 2D local run from an existing parent run id (e.g. wellington-coast-001)",
+        help="Force this nested 2D local run from an existing parent run id",
     )
     args = parser.parse_args()
     site_config = load_site_config(args.site_config)

@@ -46,7 +46,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 18
+NEST2D_VERSION = 19
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
 SIM_BUFFER_CELLS = 24
@@ -1125,15 +1125,12 @@ class Nest2DService:
                 or oy != 0
             )
             mask_size = SIM_MASK_SIZE if buffered else 1024
-            static_parent = (
-                self._matching_static_parent(sim_grid)
-                if allow_static_parent and grid.dx < macro.site.dx
-                else None
-            )
-            if static_parent is not None:
-                parent_frame = self._static_run_snapshot(static_parent, target_time)
-            else:
-                parent_frame = self._macro_snapshot(target_time)
+            # Fixed local runs (Makara Beach) are kept for their own 3D detail
+            # path, but are not runtime parents for dynamic 2D grids: switching
+            # between macro and fixed-run parents by overlap caused direction
+            # and speed discontinuities between adjacent zoom levels.
+            static_parent = None
+            parent_frame = self._macro_snapshot(target_time)
             wet_sim, depth_sim = self._geometry_from_parent(
                 sim_grid, parent_frame, mask_size=mask_size
             )
