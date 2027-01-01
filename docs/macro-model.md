@@ -36,10 +36,14 @@ surrounding-ocean background first.
   grid (LINZ topo/hires coastline mask, local tide curve, cached frames); the
   configured Makara/Harbour/Coast fixed runs are **not** auto-selected as the
   default display there. At maximum zoom (>=17.5) inside a configured fixed
-  local site the viewer switches to its finest fixed run only so the
-  user-selected 10 m 3D detail parent remains available; outside configured
-  sites the dynamic 100 m grid continues. The 10 m 3D detail is never
-  auto-run: it only runs when the user selects a box with 🔍 at maximum zoom.
+  local site the viewer switches to its finest fixed run so the original full
+  10 m 3D detail path (rock detection, dense shoreline bed, illustration)
+  remains available; outside configured sites the dynamic local grid
+  continues. 3D detail is never auto-run; the user selects a box with 🔍 from
+  zoom 10+. From zoom 10–17.5 and on dynamic runs the detail uses **elastic
+  slicing**: the selected box (≤5 km) is discretised to at most 10 × 10 local
+  3D cells with adaptive cell size so compute/response time stays bounded,
+  driven by the active 2D parent grid and its high-resolution coastline mask.
 - Coastline-adaptive models: each grid is classified from its water fraction
   and open-boundary fraction into `open_ocean` (mostly water with wide open
   boundaries), `sheltered_harbour` (enclosed bay/harbour) or `open_coast`.
@@ -144,8 +148,10 @@ frame on disk:
 - API: `POST /api/nests/resolve` (`{lat, lon, zoom}`) returns a run summary
   with `dynamic: true` and `nest` metadata; `GET /api/nests/{run_id}/slice`,
   `/point`, and `/profile` serve the same query contract as static runs.
-- 3D 10 m detail stays explicit: it is only available at maximum zoom on a
-  fixed local run selected with 🔍. The viewer does not prefetch 3D detail.
+- 3D detail stays explicit and is available from zoom 10+ with 🔍: elastic
+  local slices on dynamic/most static runs (adaptive ≤10×10 cells), and full
+  fixed 10 m detail at maximum zoom inside configured sites. The viewer does
+  not prefetch 3D detail.
 
 ## Level 1 — Cook Strait / Wellington regional nest (next)
 
@@ -167,10 +173,13 @@ projection, and `makara-wave-001` is the projected child of that parent run
 (not an independent macro point + uniform drift), so local layers correspond
 while currents turn around coastline geometry.
 
-## Level 3 — 10 m detail
+## Level 3 — user-selected 3D detail
 
-On-demand local 3D sigma-layer detail + LINZ aerial rock/foam detection +
-3D structure view, using the Level 2 fields as parent forcing.
+On-demand local 3D sigma-layer detail + 3D structure view, using the active
+Level 2/2D grid as parent forcing. At zoom 10+ the 🔍 tool allows an adaptive
+elastic local slice (≤10 × 10 cells, ≤5 km box) on any static or dynamic run;
+at maximum zoom inside configured fixed sites the original full 10 m path adds
+LINZ aerial rock/foam detection, dense shoreline bed POC and illustration.
 
 ## Practical notes
 

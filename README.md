@@ -79,8 +79,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   is available. Each grid is
   classified by coastline geometry into open ocean, sheltered harbour/inlet or
   open coast, and uses the corresponding projection/tide-filling model instead
-  of a single generic field. The 10 m 3D detail solver is never auto-run; the
-  user selects it explicitly with 🔍 at maximum zoom.
+  of a single generic field. 3D detail is never auto-run; the user selects it
+  explicitly with 🔍 from zoom 10+: elastic local slices adapt cell size to
+  the chosen box (≤5 km, max 10 × 10 cells) on any dynamic/static run, while
+  full fixed 10 m detail + rock detection + illustration remains at maximum
+  zoom inside configured sites.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.
@@ -125,7 +128,7 @@ Config: `configs/runs/wellington-tide.yaml`.
   to zoom, and arrows are hidden during zoom animation and redrawn crisply
   afterward. The left toolbar includes an icon button that expands the
   vertical depth slider; the right side has an always-visible vertical map
-  zoom slider. At maximum zoom, a detail-simulation icon appears in the left
+  zoom slider. At local zoom (10+), a 3D detail-simulation icon appears in the left
   toolbar: click it, drag an area on the map, and the 10 m simulation runs
   directly.
 

@@ -63,6 +63,8 @@ const staticUrl = (path) =>
     : path;
 const DETAIL_CELL_SIZE_M = 10;
 const MAX_DETAIL_CELLS = 900;
+const DETAIL_MIN_ZOOM = 10;
+const ELASTIC_MAX_SELECTION_M = 5000;
 const FORECAST_TIMEZONE = "Pacific/Auckland";
 const NEST2D_PREFIX = "nest2d-";
 const DYNAMIC_NEST_MIN_ZOOM = 4;
@@ -194,6 +196,28 @@ async function requestNestPoint({ runId, x, y, species, timeIndex }) {
   );
 }
 
+async function requestElasticDetail({
+  runId,
+  gx0,
+  gy0,
+  gx1,
+  gy1,
+  timeIndex,
+}) {
+  return fetchJSON(`${API_BASE}/api/detail/elastic`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      run_id: runId,
+      gx0,
+      gy0,
+      gx1,
+      gy1,
+      time_index: timeIndex,
+    }),
+  });
+}
+
 async function requestIllustration({
   runId,
   gx0,
@@ -275,6 +299,9 @@ function createApiSource() {
     },
     async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
       return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    },
+    async runElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
+      return requestElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
     },
     async generateIllustration(params) {
       return requestIllustration(params);
@@ -500,6 +527,9 @@ function createStaticSource() {
     },
     async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
       return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    },
+    async runElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
+      return requestElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
     },
     async generateIllustration(params) {
       return requestIllustration(params);
@@ -919,6 +949,14 @@ function isMaxZoom() {
   return state.map.getZoom() >= state.map.getMaxZoom() - 0.01;
 }
 
+function detailSelectionAllowed() {
+  return Boolean(state.map && state.map.getZoom() >= DETAIL_MIN_ZOOM);
+}
+
+function detailElasticActive() {
+  return !(isMaxZoom() && !isDynamicNestRun(state.run));
+}
+
 function detailGridMetrics() {
   const site = state.run.site;
   const totalNx = Math.max(
@@ -979,12 +1017,28 @@ function defaultAreaSelectionForCell(i, j) {
   const metrics = detailGridMetrics();
   const cellsX = Math.max(1, Math.round(site.dx / DETAIL_CELL_SIZE_M));
   const cellsY = Math.max(1, Math.round(site.dy / DETAIL_CELL_SIZE_M));
-  const nx = Math.min(10, cellsX);
-  const ny = Math.min(10, cellsY);
-  let gx0 = i * cellsX + Math.floor((cellsX - nx) / 2);
-  let gy0 = j * cellsY + Math.floor((cellsY - ny) / 2);
-  gx0 = Math.max(0, Math.min(metrics.totalNx - nx, gx0));
-  gy0 = Math.max(0, Math.min(metrics.totalNy - ny, gy0));
+  const elastic = detailElasticActive();
+  const sideMeters = elastic
+    ? Math.min(1000, Math.max(100, site.dx))
+    : 100;
+  const cells = Math.max(1, Math.round(sideMeters / DETAIL_CELL_SIZE_M));
+  const nx = Math.min(cells, metrics.totalNx);
+  const ny = Math.min(cells, metrics.totalNy);
+  if (!elastic) {
+    const cx = i * cellsX + cellsX / 2;
+    const cy = j * cellsY + cellsY / 2;
+    let gx0 = Math.round(cx - nx / 2);
+    let gy0 = Math.round(cy - ny / 2);
+    gx0 = Math.max(0, Math.min(metrics.totalNx - nx, gx0));
+    gy0 = Math.max(0, Math.min(metrics.totalNy - ny, gy0));
+    return makeAreaSelection(gx0, gy0, gx0 + nx, gy0 + ny);
+  }
+  const cx = (i + 0.5) * cellsX;
+  const cy = (j + 0.5) * cellsY;
+  let gx0 = Math.max(0, Math.round(cx - nx / 2));
+  let gy0 = Math.max(0, Math.round(cy - ny / 2));
+  gx0 = Math.min(metrics.totalNx - nx, gx0);
+  gy0 = Math.min(metrics.totalNy - ny, gy0);
   return makeAreaSelection(gx0, gy0, gx0 + nx, gy0 + ny);
 }
 
@@ -1080,7 +1134,7 @@ function refreshAreaPreview() {
     showAreaPreview(L.latLngBounds(start, state.areaDragLastLatLng));
     return;
   }
-  if (!isMaxZoom() || state.detail || !state.areaSelection) {
+  if (!detailSelectionAllowed() || state.detail || !state.areaSelection) {
     hideAreaPreview();
     return;
   }
@@ -1088,7 +1142,7 @@ function refreshAreaPreview() {
 }
 
 function updateDetailControls() {
-  const visible = isMaxZoom() && !isDynamicNestRun(state.run);
+  const visible = detailSelectionAllowed();
   const section = $("detail-section");
   const detailOpen = $("detail-open");
   const selecting = Boolean(state.areaSelecting);
@@ -1100,10 +1154,10 @@ function updateDetailControls() {
     detailOpen.classList.toggle("busy", running);
     detailOpen.disabled = running;
     const label = running
-      ? "Running 10 m detail simulation"
+      ? "Running 3D detail simulation"
       : selecting
         ? "Cancel area selection"
-        : "Select 10 m detail area";
+        : "Select 3D detail area";
     detailOpen.title = label;
     detailOpen.setAttribute("aria-label", label);
   }
@@ -1262,8 +1316,14 @@ function renderDetailPoint(i, j) {
   state.detailPoint = { i, j };
   $("detail-section").hidden = false;
   $("detail-point").hidden = false;
+  const resX = Number(result.dx || 10);
+  const resY = Number(result.dy || result.dx || 10);
+  const resLabel =
+    result.elastic && Math.abs(resX - 10) > 0.05
+      ? `${resX.toFixed(resX < 10 ? 1 : 0)}×${resY.toFixed(resY < 10 ? 1 : 0)} m`
+      : "10 m";
   $("detail-point-caption").textContent =
-    `10 m detail cell · ${cellState}` +
+    `${resLabel} detail cell · ${cellState}` +
     (rockFraction > 0 ? ` · rock ${Math.round(rockFraction * 100)}%` : "");
   $("detail-point-cell").textContent = `i ${i} · j ${j}`;
   $("detail-point-xy").textContent =
@@ -1998,7 +2058,7 @@ function resetIllustration() {
 
 async function generateIllustration(regenerate = false) {
   const result = state.detail;
-  if (!result || !state.source || state.illustrationRunning) return;
+  if (!result || result.elastic || !state.source || state.illustrationRunning) return;
   const token = ++state.illustrationToken;
   const button = $("illustration-generate");
   const status = $("illustration-status");
@@ -2208,6 +2268,18 @@ function showDetail(result, key) {
   state.detailArrowLayer?.setSlice(detailSlice);
   state.detail = result;
   state.detailKey = key;
+  if (result.elastic) {
+    document.querySelectorAll(".illustration-button").forEach((button) => {
+      button.disabled = true;
+      button.textContent = "Illustration unavailable for elastic 3D slice";
+    });
+    const status = $("illustration-status");
+    if (status) {
+      status.textContent =
+        "Illustrative scene is disabled for elastic slices; use fixed 10 m detail on configured sites.";
+      status.classList.remove("error");
+    }
+  }
   if (result.bed_depth_image) prepareDenseStructure(result);
   refreshAreaPreview();
   updateDetailControls();
@@ -2216,28 +2288,51 @@ function showDetail(result, key) {
 
 async function runDetail() {
   if (!state.run || !state.source || !state.slice || !state.areaSelection) return;
-  if (!isMaxZoom() || state.areaSelecting) return;
+  if (!detailSelectionAllowed() || state.areaSelecting) return;
   const selection = state.areaSelection;
   const { gx0, gy0, gx1, gy1, nx, ny } = selection;
-  if (nx * ny > MAX_DETAIL_CELLS) return;
+  const elastic = detailElasticActive();
+  const widthM = (gx1 - gx0) * DETAIL_CELL_SIZE_M;
+  const heightM = (gy1 - gy0) * DETAIL_CELL_SIZE_M;
+  if (elastic) {
+    if (Math.max(widthM, heightM) > ELASTIC_MAX_SELECTION_M) {
+      setStatus("Area too large — choose a box under 5 km", true);
+      return;
+    }
+  } else if (nx * ny > MAX_DETAIL_CELLS) {
+    return;
+  }
   const timeIndex = state.timeIndex;
-  const key = `${state.run.run_id}:${gx0}-${gx1}:${gy0}-${gy1}:${timeIndex}`;
+  const key = `${state.run.run_id}:${elastic ? "e" : "f"}:${gx0}-${gx1}:${gy0}-${gy1}:${timeIndex}`;
   removeDetailLayers();
   state.detail = null;
   state.detailKey = null;
   const token = ++state.detailToken;
   state.detailRunning = true;
   updateDetailControls();
-  beginCompute("Computing 10 m detail simulation…");
+  beginCompute(
+    elastic
+      ? "Computing elastic 3D detail simulation…"
+      : "Computing 3D detail simulation…",
+  );
   try {
-    const result = await state.source.runDetail({
-      runId: state.run.run_id,
-      gx0,
-      gy0,
-      gx1,
-      gy1,
-      timeIndex,
-    });
+    const result = elastic
+      ? await state.source.runElasticDetail({
+          runId: state.run.run_id,
+          gx0,
+          gy0,
+          gx1,
+          gy1,
+          timeIndex,
+        })
+      : await state.source.runDetail({
+          runId: state.run.run_id,
+          gx0,
+          gy0,
+          gx1,
+          gy1,
+          timeIndex,
+        });
     if (token !== state.detailToken) return;
     const current = state.areaSelection;
     if (
@@ -2247,7 +2342,7 @@ async function runDetail() {
       current.gx1 !== gx1 ||
       current.gy1 !== gy1 ||
       state.timeIndex !== timeIndex ||
-      !isMaxZoom()
+      !detailSelectionAllowed()
     ) {
       state.detailRunning = false;
       updateDetailControls();
@@ -2258,7 +2353,7 @@ async function runDetail() {
   } catch (error) {
     if (token !== state.detailToken) return;
     state.detailRunning = false;
-    setStatus("Detail failed", true);
+    setStatus(`Detail failed: ${error.message}`, true);
     updateDetailControls();
   } finally {
     endCompute();
@@ -2287,8 +2382,17 @@ function finishAreaSelection(latlng) {
   state.areaDragLastLatLng = null;
   state.lastAreaSelectionTime = performance.now();
   const cells = selection.nx * selection.ny;
-  if (cells > MAX_DETAIL_CELLS) {
-    setStatus("Area too large", true);
+  const elastic = detailElasticActive();
+  const widthM = selection.nx * DETAIL_CELL_SIZE_M;
+  const heightM = selection.ny * DETAIL_CELL_SIZE_M;
+  if (
+    (elastic && Math.max(widthM, heightM) > ELASTIC_MAX_SELECTION_M) ||
+    (!elastic && cells > MAX_DETAIL_CELLS)
+  ) {
+    setStatus(
+      elastic ? "Area too large — choose a box under 5 km" : "Area too large",
+      true,
+    );
     refreshAreaPreview();
     updateDetailControls();
     return;
@@ -2362,7 +2466,7 @@ function onAreaTouchCancel(event) {
 function setAreaSelecting(active) {
   if (!state.map) return;
   if (active) {
-    if (state.detailRunning || !isMaxZoom()) return;
+    if (state.detailRunning || !detailSelectionAllowed()) return;
     clearDetail();
     state.areaSelecting = true;
     state.areaDragStart = null;
@@ -2382,7 +2486,7 @@ function setAreaSelecting(active) {
 }
 
 function toggleDetailSelection() {
-  if (!isMaxZoom() || state.detailRunning) return;
+  if (!detailSelectionAllowed() || state.detailRunning) return;
   setAreaSelecting(!state.areaSelecting);
 }
 

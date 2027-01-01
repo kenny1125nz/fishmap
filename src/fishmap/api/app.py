@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from fishmap.contracts import RunSummary
 from fishmap.query import InvalidQueryError, NotFoundError, QueryService
 from fishmap.query.detail import DetailService
+from fishmap.query.elastic_detail import ElasticDetailService
 from fishmap.query.nest2d import Nest2DService
 from fishmap.query.illustration import IllustrationService
 
@@ -44,6 +45,7 @@ app.add_middleware(
 service = QueryService()
 detail_service = DetailService()
 nest2d_service = Nest2DService()
+elastic_detail_service = ElasticDetailService(nest2d_service)
 illustration_service = IllustrationService()
 
 
@@ -59,6 +61,10 @@ class NestResolveRequest(BaseModel):
     lat: float
     lon: float
     zoom: float
+
+
+class ElasticDetailRequest(DetailRequest):
+    run_id: str
 
 
 class IllustrationRequest(DetailRequest):
@@ -271,6 +277,22 @@ def get_nest_profile(
             y=y,
             species=species,
             time_index=time_index,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.post("/api/detail/elastic")
+def post_elastic_detail(request: ElasticDetailRequest) -> dict[str, Any]:
+    try:
+        return elastic_detail_service.run(
+            request.run_id,
+            gx0=request.gx0,
+            gy0=request.gy0,
+            gx1=request.gx1,
+            gy1=request.gy1,
+            time_index=request.time_index,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
