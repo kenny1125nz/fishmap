@@ -132,11 +132,16 @@ def _solve_ocean(
     parent_eta: np.ndarray,
     parent_u: np.ndarray,
     parent_v: np.ndarray,
+    extra_u: np.ndarray | None = None,
+    extra_v: np.ndarray | None = None,
 ) -> ProjectionResult:
     if not bool((~wet).any()):
         eta, u, v = _sample_parent_centers(
             grid, parent_grid, parent_eta, parent_u, parent_v
         )
+        if extra_u is not None and extra_v is not None:
+            u = u + np.asarray(extra_u, dtype=np.float64)
+            v = v + np.asarray(extra_v, dtype=np.float64)
         return ProjectionResult(
             eta=np.where(wet, eta, 0.0),
             u=np.where(wet, u, 0.0),
@@ -147,6 +152,10 @@ def _solve_ocean(
                 "shelf_projection": False,
             },
         )
+    # As soon as any coast enters the local grid/context, apply the same full
+    # coastline-aware steering used by the open-coast regime.  A weaker shelf
+    # tweak used to leave a straight parent direction near headlands at
+    # intermediate levels while only slowing the flow down.
     result = project_parent_flow(
         grid=grid,
         wet=wet,
@@ -155,13 +164,16 @@ def _solve_ocean(
         parent_eta=parent_eta,
         parent_u=parent_u,
         parent_v=parent_v,
-        depth_floor_m=8.0,
-        taper_zero_m=2.0,
-        taper_full_m=8.0,
+        depth_floor_m=5.0,
+        taper_zero_m=1.0,
+        taper_full_m=5.0,
         pad_cells=4,
-        max_speed_factor=1.25,
+        max_speed_factor=1.6,
+        extra_u=extra_u,
+        extra_v=extra_v,
     )
     result.diagnostics["shelf_projection"] = True
+    result.diagnostics["coastline_steered"] = True
     return result
 
 
@@ -176,6 +188,8 @@ def solve_regime_flow(
     parent_v: np.ndarray,
     classification: RegimeClassification,
     tide_rate_m_per_s: float = 0.0,
+    extra_u: np.ndarray | None = None,
+    extra_v: np.ndarray | None = None,
 ) -> tuple[ProjectionResult, str, dict[str, Any]]:
     """Apply the generic regime chosen for this local grid."""
     regime = classification.dominant
@@ -184,6 +198,9 @@ def solve_regime_flow(
         eta_s, u_s, v_s = _sample_parent_centers(
             grid, parent_grid, parent_eta, parent_u, parent_v
         )
+        if extra_u is not None and extra_v is not None:
+            u_s = u_s + np.asarray(extra_u, dtype=np.float64)
+            v_s = v_s + np.asarray(extra_v, dtype=np.float64)
         ny, nx = wet.shape
         open_cells = np.zeros_like(wet, dtype=bool)
         open_cells[0, :] = wet[0, :]
@@ -235,6 +252,8 @@ def solve_regime_flow(
             parent_eta=parent_eta,
             parent_u=parent_u,
             parent_v=parent_v,
+            extra_u=extra_u,
+            extra_v=extra_v,
         )
         model_name = OCEAN_MODEL
     else:
@@ -251,6 +270,8 @@ def solve_regime_flow(
             taper_full_m=5.0,
             pad_cells=4,
             max_speed_factor=1.6,
+            extra_u=extra_u,
+            extra_v=extra_v,
         )
         model_name = COAST_MODEL
     return projection, model_name, extra

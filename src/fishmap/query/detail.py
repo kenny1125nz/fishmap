@@ -40,7 +40,7 @@ from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import estimate_shoreline_bed_poc
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 16
+DETAIL_VERSION = 17
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015

@@ -52,7 +52,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 21
+NEST2D_VERSION = 22
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
 SIM_BUFFER_CELLS = 24
@@ -1172,6 +1172,24 @@ class Nest2DService:
                 if coast_class == "sheltered_harbour"
                 else 0.0
             )
+            # The independent wind/wave layer is introduced once at the top
+            # dynamic grid of each parent chain (the grid whose parent is the
+            # macro field) and combined with the parent flow BEFORE coastline
+            # projection.  Every finer child then inherits the already-steered
+            # total flow and projects it again on its own coastline geometry,
+            # so direction steering applies at every hierarchy level without
+            # double-counting the drift.
+            if parent_type == "nz_macro":
+                drift_u, drift_v, forcing = self._windwave.sample(
+                    sim_grid, target_time, depth_sim, wet_sim
+                )
+                forcing["inherited_from_parent"] = False
+                forcing["applied_at_cell_m"] = float(sim_grid.dx)
+            else:
+                drift_u = None
+                drift_v = None
+                forcing = dict(parent_frame.diagnostics.get("wind_wave") or {})
+                forcing["inherited_from_parent"] = True
             projection, model_name, model_extra = solve_regime_flow(
                 grid=sim_grid,
                 wet=wet_sim,
@@ -1182,6 +1200,8 @@ class Nest2DService:
                 parent_v=parent_v,
                 classification=classification,
                 tide_rate_m_per_s=tide_rate,
+                extra_u=drift_u,
+                extra_v=drift_v,
             )
             sl = (slice(oy, oy + grid.ny), slice(ox, ox + grid.nx))
             base_u = projection.u[sl].astype(np.float64)
@@ -1189,14 +1209,8 @@ class Nest2DService:
             eta = projection.eta[sl].astype(np.float64)
             wet = wet_sim[sl]
             depth = depth_sim[sl]
-            # Independent generic wind/wave forcing layer is applied once to
-            # the displayed grid; parent frames expose base velocities to
-            # children so the drift is not double-counted down the chain.
-            drift_u, drift_v, forcing = self._windwave.sample(
-                grid, target_time, depth, wet
-            )
-            u = np.where(wet, base_u + drift_u, 0.0)
-            v = np.where(wet, base_v + drift_v, 0.0)
+            u = np.where(wet, base_u, 0.0)
+            v = np.where(wet, base_v, 0.0)
             frame = NestFrame(
                 grid=grid,
                 eta=np.where(wet, eta, 0.0),

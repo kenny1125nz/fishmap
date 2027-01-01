@@ -45,8 +45,10 @@ surrounding-ocean background first.
 - **Three generic coastline regimes (no per-site hydro model):** each local
   grid is classified from water fraction, open-boundary fraction, connected
   water components and enclosure into:
-  - `open_ocean` — mostly open water: inherits the parent current/eta field
-    directly (or applies only a weak shelf projection if a little land enters);
+  - `open_ocean` — mostly open water: pure open-water grids with no land in
+    the simulated domain inherit the parent current/eta field directly; as
+    soon as any coast enters the domain, the same full coastline-aware
+    steering used by `open_coast` is applied;
   - `open_coast` — the generic **Makara-style** regime: depth-weighted
     divergence-free coastline projection, zero normal flow at land faces,
     headland acceleration cap and 1–5 m shallow taper;
@@ -61,13 +63,15 @@ surrounding-ocean background first.
   as the viewport box grows or shrinks. The active regime and label are
   returned with each slice and shown in the viewer status line.
 - **Independent generic wind/wave forcing layer:** separate from the three
-  hydrodynamic regimes, the dynamic grid samples the NZ macro wave field and
-  a cached generic Open-Meteo point wind forecast at the grid centre, then
-  adds a 1.5% wind drift and shallow-attenuated deep-water Stokes drift.
-  Frames store the pre-drift base current separately; child grids sample the
-  parent base field, so surface drift is applied once at each local grid and
-  never double-counted down the nested parent chain. The layer reports wind,
-  wave and drift metadata with each slice.
+  hydrodynamic regimes, the top dynamic grid of each parent chain (the grid
+  forced directly by the macro field) samples the NZ macro wave field and a
+  cached generic Open-Meteo point wind forecast, then adds a 1.5% wind drift
+  and shallow-attenuated deep-water Stokes drift **before** the coastline
+  projection. Every finer child inherits the already-steered total flow and
+  projects it again on its own coastline geometry, so headland/bay direction
+  steering applies at every hierarchy level and the drift is not
+  double-counted down the chain. The layer reports wind, wave and drift
+  metadata with each slice.
 
 ## On-demand nested 2D grids (zoom 7+)
 
@@ -103,9 +107,11 @@ frame on disk:
   configured coarser dynamic parent grid at the same target time
   (7 km ← 12.5 km; 4 km ← 12.5 km; 2 km ← 7 km; 1 km ← 4 km; 500 m ← 2 km;
   250 m ← 1 km; 100 m ← 500 m; 50 m ← 250 m; 25 m ← 100 m; 10 m ← 50 m).
-  Parent frames are computed/cached recursively on demand. Fixed local runs
-  are never runtime parents; this replaces the old overlap-based fixed-parent
-  switching that caused direction/speed jumps between zoom levels.
+  Parent frames are computed/cached recursively on demand and every level
+  with coastline geometry applies the full coastline-aware projection before
+  passing flow to its children. Fixed local runs are never runtime parents;
+  this replaces the old overlap-based fixed-parent switching that caused
+  direction/speed jumps between zoom levels.
 - Local-scale dynamic grids (dx ≤ 250 m, zoom 13+) get a local tide-height
   curve by sampling the macro sea-level series at the grid centre (plus
   Wellington datum), and use the same on-demand caching/mask mechanism as the

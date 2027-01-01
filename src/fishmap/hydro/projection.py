@@ -62,6 +62,8 @@ def project_parent_flow(
     max_speed_factor: float = 1.6,
     divergence_target: np.ndarray | None = None,
     restore_energy: bool = True,
+    extra_u: np.ndarray | None = None,
+    extra_v: np.ndarray | None = None,
 ) -> ProjectionResult:
     """Project parent flow to child geometry.
 
@@ -79,6 +81,13 @@ def project_parent_flow(
         source_orig = np.asarray(divergence_target, dtype=np.float64)
         if source_orig.shape != wet_orig.shape:
             raise ValueError("divergence_target must match wet mask shape")
+    extra_u_orig = None
+    extra_v_orig = None
+    if extra_u is not None and extra_v is not None:
+        extra_u_orig = np.asarray(extra_u, dtype=np.float64)
+        extra_v_orig = np.asarray(extra_v, dtype=np.float64)
+        if extra_u_orig.shape != wet_orig.shape or extra_v_orig.shape != wet_orig.shape:
+            raise ValueError("extra_u/extra_v must match wet mask shape")
     pad = max(0, int(pad_cells))
     if pad > 0:
         wet = np.pad(wet_orig, pad, mode="edge")
@@ -86,6 +95,16 @@ def project_parent_flow(
         source = (
             np.pad(source_orig, pad, mode="edge")
             if source_orig is not None
+            else None
+        )
+        extra_u_pad = (
+            np.pad(extra_u_orig, pad, mode="edge")
+            if extra_u_orig is not None
+            else None
+        )
+        extra_v_pad = (
+            np.pad(extra_v_orig, pad, mode="edge")
+            if extra_v_orig is not None
             else None
         )
         solve_grid = grid.model_copy(
@@ -100,6 +119,8 @@ def project_parent_flow(
         wet = wet_orig
         depth = depth_orig
         source = source_orig
+        extra_u_pad = extra_u_orig
+        extra_v_pad = extra_v_orig
         solve_grid = grid
     ny, nx = wet.shape
     dx, dy = float(solve_grid.dx), float(solve_grid.dy)
@@ -117,6 +138,21 @@ def project_parent_flow(
     vx_grid, vy_grid = np.meshgrid(cx, solve_grid.y0 + np.arange(ny + 1) * dy)
     u_parent = _sample(parent_u, parent_grid, ux_grid, uy_grid)
     v_parent = _sample(parent_v, parent_grid, vx_grid, vy_grid)
+    if extra_u_pad is not None and extra_v_pad is not None:
+        # Include the independent wind/wave surface forcing before the
+        # coastline projection so headlands and bays steer it too.
+        u_parent_cell = u_parent_cell + extra_u_pad
+        v_parent_cell = v_parent_cell + extra_v_pad
+        u_extra_face = np.zeros((ny, nx + 1), dtype=np.float64)
+        u_extra_face[:, 0] = extra_u_pad[:, 0]
+        u_extra_face[:, nx] = extra_u_pad[:, -1]
+        u_extra_face[:, 1:nx] = 0.5 * (extra_u_pad[:, :-1] + extra_u_pad[:, 1:])
+        v_extra_face = np.zeros((ny + 1, nx), dtype=np.float64)
+        v_extra_face[0, :] = extra_v_pad[0, :]
+        v_extra_face[ny, :] = extra_v_pad[-1, :]
+        v_extra_face[1:ny, :] = 0.5 * (extra_v_pad[:-1, :] + extra_v_pad[1:, :])
+        u_parent = u_parent + u_extra_face
+        v_parent = v_parent + v_extra_face
 
     # Effective depth for transport: avoid singular huge velocities in cells
     # where the coarse pilot bathymetry is unrealistically shallow, while

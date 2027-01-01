@@ -29,7 +29,7 @@ from fishmap.pipeline.demo import DemoRun, get_available_runs
 from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import _encode_bed_depth_image
 
-ELASTIC_DETAIL_VERSION = 3
+ELASTIC_DETAIL_VERSION = 4
 ELASTIC_MAX_SIDE = 10
 ELASTIC_MAX_CELLS = ELASTIC_MAX_SIDE * ELASTIC_MAX_SIDE
 ELASTIC_MAX_SELECTION_M = 5000.0

@@ -79,16 +79,19 @@ Config: `configs/runs/wellington-tide.yaml`.
   runs remain legacy/reference datasets and are not auto-selected by the
   viewer. Each grid is classified by geometry into open ocean, open coast or
   sheltered harbour (local dx ≤ 500 m grids use a fixed 24 km terrain-context
-  window so the regime stays stable across zoom) and uses its generic regime (ocean inheritance,
-  Makara-style coastline projection, or volume-conserving harbour tidal
-  exchange). An **independent generic wind/wave forcing layer** (macro wave
-  field + cached Open-Meteo point wind) adds wind drift and shallow-attenuated
-  Stokes drift on top without double-counting along the parent chain. 3D
-  detail is never auto-run; the user selects it explicitly with 🔍 from zoom
-  10+: elastic local slices adapt cell size to the chosen box (≤5 km, max
-  10 × 10 cells) on any dynamic/static run below maximum zoom; at maximum
-  zoom the full fixed 10 m detail path (rock/aerial detection, dense shoreline
-  bed POC and illustration) runs directly on the active dynamic grid.
+  window so the regime stays stable across zoom) and uses its generic regime:
+  pure-ocean inheritance, Makara-style coastline projection at every level
+  where coast enters the domain, or volume-conserving harbour tidal exchange.
+  An **independent generic wind/wave forcing layer** (macro wave field +
+  cached Open-Meteo point wind) is introduced once at the top dynamic level of
+  each parent chain before coastline projection; finer levels inherit and
+  re-project the steered total flow, so direction steering applies at every
+  hierarchy level without double-counting the drift. 3D detail is never
+  auto-run; the user selects it explicitly with 🔍 from zoom 10+: elastic
+  local slices adapt cell size to the chosen box (≤5 km, max 10 × 10 cells) on
+  any dynamic/static run below maximum zoom; at maximum zoom the full fixed
+  10 m detail path (rock/aerial detection, dense shoreline bed POC and
+  illustration) runs directly on the active dynamic grid.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.
