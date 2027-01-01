@@ -1781,6 +1781,22 @@ function closeMediaModal() {
   if (caption) caption.textContent = "";
 }
 
+function openInfoModal() {
+  const modal = $("info-modal");
+  if (!modal || !modal.hidden) return;
+  modal.hidden = false;
+  $("info-open").setAttribute("aria-expanded", "true");
+  $("info-modal-close").focus();
+}
+
+function closeInfoModal() {
+  const modal = $("info-modal");
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  $("info-open").setAttribute("aria-expanded", "false");
+  $("info-open").focus();
+}
+
 function drawDetailStructure() {
   const canvas = $("structure-canvas");
   const glCanvas = $("structure-gl-canvas");
@@ -2818,6 +2834,17 @@ function bindEvents() {
   $("structure-expand").addEventListener("click", openStructureModal);
   $("illustration-expand").addEventListener("click", openIllustrationModal);
   $("illustration-image").addEventListener("click", openIllustrationModal);
+  $("info-open").addEventListener("click", openInfoModal);
+  $("info-modal-close").addEventListener("click", closeInfoModal);
+  $("info-modal").addEventListener("click", (event) => {
+    if (
+      event.target === $("info-modal") ||
+      event.target.classList?.contains("media-modal-backdrop") ||
+      event.target.hasAttribute?.("data-close-info")
+    ) {
+      closeInfoModal();
+    }
+  });
   $("media-modal-close").addEventListener("click", closeMediaModal);
   $("media-modal").addEventListener("click", (event) => {
     if (
@@ -2828,7 +2855,9 @@ function bindEvents() {
     }
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.mediaModal) closeMediaModal();
+    if (event.key !== "Escape") return;
+    if (!$("info-modal").hidden) closeInfoModal();
+    else if (state.mediaModal) closeMediaModal();
   });
   window.addEventListener("resize", () => {
     if (state.mediaModal === "structure") drawModalStructureIfOpen();

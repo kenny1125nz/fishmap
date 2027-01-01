@@ -15,7 +15,10 @@
     <section class="panel controls-panel" aria-labelledby="controls-heading">
       <div class="panel-head">
         <h2 id="controls-heading">Display</h2>
-        <button type="button" class="panel-toggle" data-target="controls-body" aria-expanded="true" aria-label="Collapse display controls">−</button>
+        <div class="panel-head-actions">
+          <button type="button" id="info-open" class="panel-expand" title="Details & help" aria-label="Details and help" aria-haspopup="dialog" aria-expanded="false" aria-controls="info-modal">ℹ️</button>
+          <button type="button" class="panel-toggle" data-target="controls-body" aria-expanded="true" aria-label="Collapse display controls">−</button>
+        </div>
       </div>
       <div id="controls-body" class="panel-body">
         <div class="controls">
@@ -33,31 +36,9 @@
             Current arrows
           </label>
         </div>
-
-        <div class="legend" aria-label="Color legend">
-          <div class="legend-title">
-            <span id="legend-label">—</span>
-            <span id="legend-unit" class="muted"></span>
-          </div>
-          <div class="legend-bar-row">
-            <span id="legend-min">0</span>
-            <div id="legend-bar" class="legend-bar"></div>
-            <span id="legend-max">1</span>
-          </div>
-          <div class="legend-nodata"><span class="swatch nodata"></span> No data</div>
-        </div>
-
-        <p class="hint">Click any cell to inspect it. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
-        <div class="map-notes">
-          <div id="run-meta" class="run-meta"></div>
-          <p id="footer-source" class="attribution" role="note"></p>
-          <p class="attribution imagery-credit">
-            Aerial imagery:
-            <a href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener">© LINZ CC BY 4.0</a>
-            ·
-            <a href="https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data" target="_blank" rel="noopener">Imagery Basemap contributors</a>
-          </p>
-        </div>
+        <p class="map-credit-mini">
+          <a href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener">Aerial imagery © LINZ CC BY 4.0</a>
+        </p>
       </div>
     </section>
 
@@ -75,11 +56,6 @@
           <canvas id="structure-canvas" class="structure-canvas structure-overlay-canvas" aria-label="Oblique 3D view of local bed, rocks, water surface and vertical current profile"></canvas>
         </div>
         <div id="structure-caption" class="structure-caption muted small"></div>
-        <div class="structure-legend">
-          <span><i class="swatch bed"></i>bed depth</span>
-          <span><i class="swatch rock"></i>rocks</span>
-          <span><i class="swatch water"></i>water surface</span>
-        </div>
         <div class="illustration-block">
           <div class="illustration-head">
             <h3>Illustrative underwater structure</h3>
@@ -128,14 +104,12 @@
           <span id="profile-caption" class="muted small"></span>
         </div>
         <canvas id="profile-canvas" class="profile-canvas" aria-label="Vertical profile at the selected point"></canvas>
-        <p class="hint small">σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
 
         <div id="detail-section" class="detail-section" hidden>
           <div class="profile-head">
             <h3>On-demand 10 m detail</h3>
             <span id="detail-caption" class="muted small"></span>
           </div>
-          <p class="hint small">At max zoom, select an area and run a 10 m nested 3D sigma-layer shallow-water simulation inside it. Likely rocks visible in LINZ aerial imagery are detected at pixel level (magenta overlay), and the shoreline bed POC predicts depth per LINZ aerial pixel with a dense neural U-Net (blended with chart depth near shore). The 3D structure box renders the pixel-level bed/rocks; current simulation stays 10 m × 10 m × 8 layers. Click any 10 m cell for its bed confidence/source and vertical current profile.</p>
           <div class="detail-actions">
             <button type="button" id="detail-select" class="detail-select" aria-pressed="false">Select area</button>
             <button type="button" id="detail-run" class="detail-button">Run 10 m detail</button>
@@ -172,6 +146,59 @@
       <input id="time-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Forecast time">
       <div id="time-ticks" class="time-ticks" aria-hidden="true"></div>
       <div id="time-days" class="time-days" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <div id="info-modal" class="media-modal info-modal" hidden role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+    <div class="media-modal-backdrop" data-close-info></div>
+    <div class="media-modal-dialog">
+      <div class="media-modal-head">
+        <h3 id="info-modal-title">Details &amp; help</h3>
+        <button type="button" id="info-modal-close" class="media-modal-close" aria-label="Close details and help">×</button>
+      </div>
+      <div class="media-modal-body info-body">
+        <section class="info-section">
+          <h4>Color legend</h4>
+          <div class="legend" aria-label="Color legend">
+            <div class="legend-title">
+              <span id="legend-label">—</span>
+              <span id="legend-unit" class="muted"></span>
+            </div>
+            <div class="legend-bar-row">
+              <span id="legend-min">0</span>
+              <div id="legend-bar" class="legend-bar"></div>
+              <span id="legend-max">1</span>
+            </div>
+            <div class="legend-nodata"><span class="swatch nodata"></span> No data</div>
+          </div>
+        </section>
+        <section class="info-section">
+          <h4>How to use</h4>
+          <p class="hint">Click any map cell to inspect it in the Point inspection panel. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
+          <p class="hint">Vertical profiles: σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
+          <p class="hint">On-demand detail: at maximum zoom, click Select area to drag a new box on the map, then Run 10 m detail. Click any 10 m detail cell for bed confidence/source and its vertical current profile.</p>
+        </section>
+        <section class="info-section">
+          <h4>3D structure &amp; illustration</h4>
+          <div class="structure-legend">
+            <span><i class="swatch bed"></i>bed depth</span>
+            <span><i class="swatch rock"></i>rocks</span>
+            <span><i class="swatch water"></i>water surface</span>
+          </div>
+          <p class="hint small">The dense 3D structure box renders per-aerial-pixel POC bed depth and pixel-level rocks; the current simulation remains 10 m × 10 m × 8 sigma layers. The optional illustrative scene is AI-generated/local-diffusion output, not survey or navigation data; expand either with ⤢ for a larger view.</p>
+        </section>
+        <section class="info-section">
+          <h4>Model &amp; data</h4>
+          <div id="run-meta" class="run-meta"></div>
+          <p id="footer-source" class="attribution" role="note"></p>
+          <p class="attribution imagery-credit">
+            Aerial imagery:
+            <a href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener">© LINZ CC BY 4.0</a>
+            ·
+            <a href="https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data" target="_blank" rel="noopener">Imagery Basemap contributors</a>
+          </p>
+        </section>
+      </div>
     </div>
   </div>
 

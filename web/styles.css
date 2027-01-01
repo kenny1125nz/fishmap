@@ -163,19 +163,17 @@ body {
   font-size: 11px;
 }
 
-.map-notes {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+.map-credit-mini {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.35;
 }
 
-.map-notes .run-meta {
-  padding: 3px 6px;
-  font-size: 10px;
-}
-
-.map-notes .attribution {
-  font-size: 10px;
+.map-credit-mini a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .attribution {
@@ -1115,6 +1113,74 @@ h3 {
   margin-top: 8px;
   color: #cbd5e1;
   font-size: 12px;
+}
+
+/* Details & help modal */
+
+.info-modal {
+  z-index: 1010;
+}
+
+.info-modal .media-modal-dialog {
+  width: min(94vw, 640px);
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.18);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.35);
+  color: var(--ink);
+}
+
+.info-modal .media-modal-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.info-modal .media-modal-close {
+  border-color: var(--line);
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.info-modal .media-modal-close:hover {
+  background: #e8f3f0;
+  border-color: #b7e0d8;
+}
+
+.info-body {
+  padding-right: 2px;
+}
+
+.info-section + .info-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.info-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.info-section .legend {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.info-section .hint {
+  margin-top: 6px;
+}
+
+.info-section .structure-legend {
+  margin-top: 0;
+  margin-bottom: 8px;
+}
+
+.info-section .run-meta {
+  display: block;
+  width: fit-content;
 }
 
 .modal-illustration {
