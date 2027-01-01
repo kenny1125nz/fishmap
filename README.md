@@ -144,8 +144,10 @@ API endpoints:
   regular run, and `GET /api/nests/{run_id}/water-mask-hires` returns the
   high-resolution coastline-clipped overlay mask. Results cache frame-by-frame
   under `data/cache/nest2d/`. Coastline masking uses LINZ Topographic hires
-  masks inside configured sites and a Natural Earth 1:10m NZ land fallback
-  (`scripts/fetch_nz_coastline.py`, public domain) elsewhere.
+  masks inside configured sites, on-demand LINZ Topographic coastline vector
+  tiles (cached under `data/raw/linz/topographic/dynamic`) for arbitrary
+  viewports, and Natural Earth 1:10m NZ land
+  (`scripts/fetch_nz_coastline.py`, public domain) as an offline fallback.
 
 ### On-demand 10 m detail
 

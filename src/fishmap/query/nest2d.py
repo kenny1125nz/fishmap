@@ -41,6 +41,7 @@ from fishmap.fish.demo import demo_presence
 from fishmap.hydro.projection import project_parent_flow
 from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
+from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
 NEST2D_VERSION = 9
@@ -109,6 +110,7 @@ class Nest2DService:
         self._species: list[SpeciesSpec] | None = None
         self._ne_polygons: list[Any] | None = None
         self._geometry_cache: OrderedDict[str, tuple[np.ndarray, np.ndarray]] = OrderedDict()
+        self._grid_mask_cache: OrderedDict[str, tuple[np.ndarray, np.ndarray, str]] = OrderedDict()
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -647,6 +649,72 @@ class Nest2DService:
         )
 
     # ---------------------------------------------------------- geometry/solve
+    @staticmethod
+    def _fraction_from_integral(
+        integral: np.ndarray,
+        grid: GridSpec,
+        x0: float,
+        x1: float,
+        y0: float,
+        y1: float,
+    ) -> float:
+        height, width = integral.shape[0] - 1, integral.shape[1] - 1
+        gx0, gy0, gx1, gy1 = grid.bounds
+        c0 = (x0 - gx0) / max(gx1 - gx0, 1e-9) * width
+        c1 = (x1 - gx0) / max(gx1 - gx0, 1e-9) * width
+        # integral/image is north-up: y=gy1 -> row 0.
+        r0 = (gy1 - y1) / max(gy1 - gy0, 1e-9) * height
+        r1 = (gy1 - y0) / max(gy1 - gy0, 1e-9) * height
+        ia0 = max(0, min(width, int(math.floor(c0 + 1e-9))))
+        ia1 = max(ia0 + 1, min(width, int(math.ceil(c1 - 1e-9))))
+        ja0 = max(0, min(height, int(math.floor(r0 + 1e-9))))
+        ja1 = max(ja0 + 1, min(height, int(math.ceil(r1 - 1e-9))))
+        total = (ia1 - ia0) * (ja1 - ja0)
+        if total <= 0:
+            return 0.0
+        s = (
+            int(integral[ja1, ia1])
+            - int(integral[ja0, ia1])
+            - int(integral[ja1, ia0])
+            + int(integral[ja0, ia0])
+        )
+        return s / total
+
+    def _grid_coastline_mask(
+        self, grid: GridSpec
+    ) -> tuple[np.ndarray, np.ndarray, str]:
+        key = self._grid_key(grid)
+        with self._lock:
+            cached = self._grid_mask_cache.get(key)
+            if cached is not None:
+                self._grid_mask_cache.move_to_end(key)
+                return cached
+        land = None
+        source = "natural_earth_10m"
+        try:
+            land = rasterize_grid_land(
+                grid, size=1024, cache_version=f"v{NEST2D_VERSION}"
+            )
+            if land is not None:
+                source = "linz_topo_ondemand"
+        except Exception:
+            land = None
+        if land is None:
+            land = self._render_global_land(grid, 1024, 1024)
+        water = ~land
+        integral = np.pad(
+            water.astype(np.int64).cumsum(axis=0).cumsum(axis=1),
+            ((1, 0), (1, 0)),
+            mode="constant",
+        )
+        result = (water, integral, source)
+        with self._lock:
+            self._grid_mask_cache[key] = result
+            self._grid_mask_cache.move_to_end(key)
+            while len(self._grid_mask_cache) > 32:
+                self._grid_mask_cache.popitem(last=False)
+        return result
+
     def _geometry_from_parent(
         self,
         grid: GridSpec,
@@ -661,7 +729,7 @@ class Nest2DService:
         wet = np.zeros((grid.ny, grid.nx), dtype=bool)
         depth = np.full((grid.ny, grid.nx), np.nan, dtype=np.float64)
         sources = self._static_sources()
-        global_wet = self._global_wet_mask(grid)
+        _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(grid)
         parent_grid = parent_frame.grid if parent_frame is not None else None
         for j in range(grid.ny):
             y0 = grid.y0 + j * grid.dy
@@ -705,9 +773,12 @@ class Nest2DService:
                         if cell_wet and source["depth"] is not None:
                             cell_depth = float(source["depth"][sj, si])
                         break
-                # 3) Global Natural Earth NZ coastline fallback.
+                # 3) Grid-level LINZ topo coastline (Natural Earth fallback).
                 if cell_wet is None:
-                    cell_wet = bool(global_wet[j, i])
+                    frac = self._fraction_from_integral(
+                        grid_integral, grid, x0, x1, y0, y1
+                    )
+                    cell_wet = frac >= 0.5
                 if cell_wet:
                     if not (np.isfinite(cell_depth) and cell_depth > 0.0):
                         # Try any finer static depth source covering the centre.
@@ -896,8 +967,7 @@ class Nest2DService:
         if path.exists():
             return path
         size = 1024
-        land = self._render_global_land(grid, size, size)
-        water = ~land
+        water, _integral, _source = self._grid_coastline_mask(grid)
         x_min, y_min, x_max, y_max = grid.bounds
         cols_x = x_min + (np.arange(size) + 0.5) / size * (x_max - x_min)
         rows_y = y_max - (np.arange(size) + 0.5) / size * (y_max - y_min)

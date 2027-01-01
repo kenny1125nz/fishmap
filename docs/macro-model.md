@@ -74,14 +74,15 @@ frame on disk:
 - Land/water masking uses the finest **high-resolution LINZ hires mask**
   covering each child cell footprint (majority water >= 50%), compositing the
   Makara 100 m / Harbour 160 m / Coast 500 m hires rasters. Outside those
-  covered sites it falls back to Natural Earth 1:10m NZ land polygons
-  (`data/raw/coastline/ne_10m_land_nz.geojson`, fetched by
-  `scripts/fetch_nz_coastline.py`) instead of the old 50 km macro water mask,
-  so coarse marine tiles can no longer mark land as water. Depth is sampled
-  from the finest static depth grid covering the cell, falling back to the
-  parent field / 20 m default. Each dynamic run also publishes a cached 1024 px
-  coastline-clipped `water-mask-hires` PNG that the viewer uses to clip the
-  field overlay exactly to the shoreline.
+  covered sites, the API fetches **LINZ Topographic coastline vector tiles on
+  demand** at a tile zoom matched to the grid size (cached under
+  `data/raw/linz/topographic/dynamic`, rasterized to a per-grid 1024 px NZTM
+  land mask under `data/cache/nest2d/{version}/land-masks`). Natural Earth
+  1:10m NZ land (`scripts/fetch_nz_coastline.py`) remains the offline last
+  fallback. Depth is sampled from the finest static depth grid covering the
+  cell, falling back to the parent field / 20 m default. Each dynamic run also
+  publishes a cached 1024 px coastline-clipped `water-mask-hires` PNG that the
+  viewer uses to clip the field overlay exactly to the shoreline.
 - `wellington-coast-001` is rebuilt from the macro projection
   (`scripts/run_nested2d_model.py`), and `makara-wave-001` is built by
   projecting that parent run onto the 100 m Makara mask/depth
