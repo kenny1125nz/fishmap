@@ -17,7 +17,7 @@ def test_demo_slice_and_point_contract():
     grid = run.site
     run_id = run.run_id
 
-    assert run.scenario.mode == "synthetic"
+    assert run.scenario.mode in {"synthetic", "forecast", "replay"}
     assert len(grid.sigma_centers) == grid.n_sigma
     assert {"north", "south", "east", "west"} <= set(grid.wgs84_bounds)
 
@@ -88,7 +88,7 @@ def test_api_smoke():
     )
     assert slice_response.status_code == 200
     payload = slice_response.json()
-    assert payload["mode"] == "synthetic"
+    assert payload["mode"] in {"synthetic", "forecast", "replay"}
     assert len(payload["values"]) == grid["nx"] * grid["ny"]
     assert set(payload["vectors"]) == {"u", "v"}
 

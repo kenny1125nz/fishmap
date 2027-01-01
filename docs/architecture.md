@@ -150,18 +150,20 @@ the component path without real data or a hydrodynamic solver:
 configs/sites/wellington-harbour-demo.yaml
         │
         ▼
- hydro/synthetic.py ──▶ features/derive.py ──▶ fish/demo.py
-   (synthetic u,v)        (speed, vorticity)     (presence + confidence/mask)
+ hydro/ (tide model)  ──▶ features/derive.py ──▶ fish/demo.py
+   (barotropic u,v)       (speed, vorticity)     (presence + confidence/mask)
         │
         ▼
  pipeline/demo.py ──▶ query/service.py ──▶ api/app.py ──▶ web/ (Leaflet viewer)
 ```
 
-Current, feature and fish-presence fields are synthetic demo data. The viewer
-also uses real map context and static layers: LINZ Aerial basemap, a water mask
-from LINZ Topographic vector coastline / Chart NZ 4633, and an interpolated
-depth grid from GWRC/LINZ bathymetry. Not for navigation, forecasts, or fishing
-advice.
+Currents come from a 2D depth-averaged barotropic tide model (`hydro/barotropic.py`
++ `hydro/tides.py`), forced by official LINZ Wellington tide predictions on the
+interpolated depth grid; the synthetic field remains as a fallback. Fish
+presence/foraging rules are still synthetic demo data. The viewer also uses
+real map context and static layers: LINZ Aerial basemap, a water mask from LINZ
+Topographic vector coastline / Chart NZ 4633, and an interpolated depth grid
+from GWRC/LINZ bathymetry. Not for navigation, forecasts, or fishing advice.
 
 ## Data contracts (v0)
 

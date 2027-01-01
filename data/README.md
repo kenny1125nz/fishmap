@@ -98,3 +98,20 @@ Primary source is the GWRC Rule 202A Harbour depth raster (ArcGIS MapServer laye
 111) sampled at water-cell centres; gaps use linearly interpolated LINZ/GWRC
 depth contours. Depth is positive metres below chart datum; non-water cells are
 NaN. Not for navigation. Verify terms before redistribution.
+
+## Tide current model
+
+Official LINZ Wellington daily tide prediction tables (2026–2027) are cached
+under `data/raw/tides/`. Running `python scripts/run_tide_model.py` produces:
+
+```text
+data/processed/hydro/
+├── wellington-tide-001.npz          # times, eta, u, v, speed (nt, ny, nx)
+├── wellington-tide-001.json         # scenario, model params, diagnostics, limitations
+└── wellington-tide-001-max-speed.png
+```
+
+The site config `hydro_run` points at the JSON metadata; the pipeline loads the
+companion `.npz` and uses the modelled barotropic currents instead of the
+synthetic field. Fields are 2D depth-averaged and broadcast to all sigma layers.
+Tide predictions: © LINZ CC BY 4.0. Not for navigation.

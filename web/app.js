@@ -698,7 +698,7 @@ function populateControls() {
 
   $("run-meta").textContent = `${run.scenario.mode.toUpperCase()} · ${run.scenario.source}`;
   $("run-meta").title = `Run time: ${formatTime(run.scenario.run_time)}`;
-  $("footer-source").textContent = `${run.disclaimer} Source: ${run.scenario.source}.`;
+  $("footer-source").textContent = run.disclaimer;
 }
 
 function observeResize() {

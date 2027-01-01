@@ -19,6 +19,7 @@ class SiteConfigFile(BaseModel):
     water_mask: str | None = None
     water_mask_hires: str | None = None
     depth_grid: str | None = None
+    hydro_run: str | None = None
 
 
 def load_site_config(path: Path | str = DEFAULT_SITE_CONFIG) -> SiteConfigFile:

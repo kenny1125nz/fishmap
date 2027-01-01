@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -21,6 +22,53 @@ DEMO_DISCLAIMER = (
     "Aerial, chart and topographic data © LINZ CC BY 4.0. Depth is interpolated "
     "from GWRC/LINZ bathymetry. Not for navigation or fishing advice."
 )
+TIDE_DISCLAIMER = (
+    "2D barotropic tide model (tide only, no wind/waves). Fish presence is "
+    "synthetic and uncalibrated. Not for navigation or fishing advice."
+)
+
+
+def load_tide_hydro(
+    hydro_run: str | None, grid: GridSpec
+) -> tuple[str, ScenarioRef, list[datetime], tuple[HydroState, ...], str] | None:
+    """Load a modelled barotropic tide run when configured and present.
+
+    The 2D depth-averaged fields are broadcast to every sigma layer so the
+    existing vertical query/plot contract keeps working. Returns None when the
+    run is absent, allowing the synthetic fallback.
+    """
+    meta_path = resolve_data_path(hydro_run)
+    if meta_path is None:
+        return None
+    npz_path = meta_path.with_suffix(".npz")
+    if not npz_path.exists():
+        return None
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    with np.load(npz_path) as data:
+        times = [datetime.fromisoformat(str(value)) for value in data["times"]]
+        u = data["u"].astype(np.float64)
+        v = data["v"].astype(np.float64)
+        eta = data["eta"].astype(np.float64)
+    if u.shape[1:] != (grid.ny, grid.nx) or v.shape != u.shape or eta.shape != u.shape:
+        raise ValueError(
+            f"Tide run grid {u.shape[1:]} does not match site grid {(grid.ny, grid.nx)}"
+        )
+    if len(times) != u.shape[0]:
+        raise ValueError("Tide run times do not match field arrays")
+
+    hydro_states = []
+    for index in range(len(times)):
+        u_layers = np.repeat(u[index][None, :, :], grid.n_sigma, axis=0)
+        v_layers = np.repeat(v[index][None, :, :], grid.n_sigma, axis=0)
+        hydro_states.append(HydroState(u=u_layers, v=v_layers, zeta=eta[index]))
+    scenario = ScenarioRef.model_validate(metadata["scenario"])
+    return (
+        str(metadata["run_id"]),
+        scenario,
+        times,
+        tuple(hydro_states),
+        TIDE_DISCLAIMER,
+    )
 
 
 @dataclass(frozen=True)
@@ -42,26 +90,35 @@ class DemoRun:
 def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
     config = load_site_config(Path(config_path))
     grid = config.site
-    n_times = len(config.times_hours)
-    if n_times == 0:
-        raise ValueError("Site config must contain at least one time offset")
 
-    hydro = tuple(synthetic_hydro(grid, index, n_times) for index in range(n_times))
+    modeled = load_tide_hydro(config.hydro_run, grid)
+    if modeled is not None:
+        run_id, scenario, times, hydro, disclaimer = modeled
+    else:
+        n_times = len(config.times_hours)
+        if n_times == 0:
+            raise ValueError("Site config must contain at least one time offset")
+        hydro = tuple(synthetic_hydro(grid, index, n_times) for index in range(n_times))
+        times = [
+            config.scenario.run_time + timedelta(hours=hours)
+            for hours in config.times_hours
+        ]
+        run_id = "demo-synthetic-001"
+        scenario = config.scenario
+        disclaimer = DEMO_DISCLAIMER
+
     features = tuple(derive_features(state, grid) for state in hydro)
     presence = tuple(
         {species.id: demo_presence(grid, species.id, feature_state) for species in config.species}
         for feature_state in features
     )
-    times = [
-        config.scenario.run_time + timedelta(hours=hours) for hours in config.times_hours
-    ]
     water_mask = load_water_mask(config.water_mask, grid)
     water_mask_hires_path = resolve_data_path(config.water_mask_hires)
     depth = load_depth_grid(config.depth_grid, grid)
     return DemoRun(
-        run_id="demo-synthetic-001",
+        run_id=run_id,
         site=grid,
-        scenario=config.scenario,
+        scenario=scenario,
         times=times,
         species=config.species,
         hydro=hydro,
@@ -70,6 +127,7 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
         water_mask=water_mask,
         water_mask_hires_path=water_mask_hires_path,
         depth=depth,
+        disclaimer=disclaimer,
     )
 
 

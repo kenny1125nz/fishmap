@@ -14,16 +14,49 @@ boundaries, and [idea.md](idea.md) for the concept and modelling plan.
 
 ## Status
 
-Early Step 0 prototype.
+Early prototype.
 
-- Synthetic current field → derived speed/vorticity → demo presence likelihood.
+- Tide-driven 2D depth-averaged (barotropic) shallow-water current model forced
+  by official LINZ Wellington tide predictions, on the interpolated harbour
+  depth grid. True 2D currents replace the earlier synthetic field.
+- Derived speed/vorticity → demo presence likelihood (fish response still
+  synthetic/uncalibrated).
 - Real map context: LINZ Aerial basemap loaded directly in the browser; water
   mask from LINZ Topographic vector coastline / Chart NZ 4633; interpolated
   depth from GWRC/LINZ bathymetry.
 - Thin FastAPI query layer and a Leaflet viewer.
-- Current, feature and fish-presence fields are still synthetic; no real
-  weather, tides, or hydrodynamic solver yet.
 - Not for navigation, forecasts, or fishing advice.
+
+## Tide current model
+
+```bash
+python scripts/run_tide_model.py
+```
+
+Config: `configs/runs/wellington-tide.yaml`.
+
+- **Model:** depth-averaged barotropic shallow water on the 100 × 100 grid
+  (160 m cells). Arakawa C-grid, forward-backward stepping, first-order upwind
+  advection, quadratic bottom friction, small horizontal viscosity, and a
+  nudging sponge near the open boundary.
+- **Forcing:** open-boundary wet cells (south/west ocean edge) have sea level
+  forced by official LINZ Wellington tide predictions (daily high/low CSV,
+  cosine-interpolated, anomaly relative to mean sea level; Z0 = 1.1559 m).
+- **Choke:** the real coastline and bathymetry resolve the ~2.4 km harbour
+  entrance; tidal flow accelerates there and reverses between flood and ebb.
+- **Outputs:** six times across 2027-01-01 (06:00–21:00 NZDT). The model runs
+  from 2026-12-30 00:00 (54 h spin-up) to 2027-01-01 22:00, 63,000 steps at
+  dt = 4 s (~47 s locally). Max speed over outputs: 0.455 m/s; tidal elevation
+  range about ±0.54 m.
+- **Stored run:** `data/processed/hydro/wellington-tide-001.{npz,json}` and
+  `wellington-tide-001-max-speed.png`.
+- **Limitations:** barotropic (no vertical shear/stratification), no wind,
+  waves, rainfall or Coriolis, fixed wet/dry mask, 160 m grid, bathymetry is
+  interpolated, tide curve from high/low tables, not calibrated against
+  current observations.
+- When the modelled run is present, the site config's `hydro_run` makes the
+  pipeline use it for currents; otherwise the synthetic field is used as a
+  fallback.
 
 ## Run the demo
 

@@ -1,0 +1,36 @@
+run_id: wellington-tide-001
+site_config: configs/sites/wellington-harbour-demo.yaml
+
+tide:
+  port: Wellington
+  csv_urls:
+    - https://static.charts.linz.govt.nz/tide-tables/maj-ports/csv/Wellington%202026.csv
+    - https://static.charts.linz.govt.nz/tide-tables/maj-ports/csv/Wellington%202027.csv
+  raw_dir: data/raw/tides
+  # LINZ harmonic constituents for Wellington (071): Z0 = 115.5935 cm above chart datum.
+  mean_sea_level_m: 1.1559
+  timezone: Pacific/Auckland
+  attribution: "Tide predictions: Toitū Te Whenua Land Information New Zealand (LINZ), CC BY 4.0"
+
+simulation:
+  # 54 h spin-up, then six outputs across flood, high water, ebb and the next slack.
+  start: "2026-12-30T00:00:00+13:00"
+  end: "2027-01-01T22:00:00+13:00"
+  output_times:
+    - "2027-01-01T06:00:00+13:00"
+    - "2027-01-01T09:00:00+13:00"
+    - "2027-01-01T12:00:00+13:00"
+    - "2027-01-01T15:00:00+13:00"
+    - "2027-01-01T18:00:00+13:00"
+    - "2027-01-01T21:00:00+13:00"
+  dt_seconds: 4.0
+  gravity: 9.81
+  drag_coefficient: 0.0025
+  horizontal_viscosity: 10.0
+  min_depth_m: 1.0
+  sponge_cells: 8
+  sponge_tau_seconds: 1800.0
+  include_advection: true
+
+output_dir: data/processed/hydro
+output_name: wellington-tide-001
