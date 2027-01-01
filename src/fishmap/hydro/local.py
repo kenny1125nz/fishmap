@@ -100,6 +100,30 @@ def _local_parent_snapshot(
     return eta, u_cell, v_cell, u_face, v_face
 
 
+def taper_shallow_currents(
+    u: np.ndarray,
+    v: np.ndarray,
+    depth: np.ndarray,
+    wet: np.ndarray | None = None,
+    *,
+    zero_depth_m: float = 2.0,
+    full_depth_m: float = 12.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Smoothly damp depth-averaged currents in unresolved very shallow water.
+
+    Without wave breaking/runup physics the shallow-water prototype can
+    generate unrealistically strong currents in 1-5 m surf-zone cells. Taper
+    currents from zero depth to full depth with a smoothstep so deeper flows
+    and shelf patterns remain unchanged.
+    """
+    h = np.asarray(depth, dtype=np.float64)
+    t = np.clip((h - zero_depth_m) / max(full_depth_m - zero_depth_m, 1e-6), 0.0, 1.0)
+    factor = t * t * (3.0 - 2.0 * t)
+    if wet is not None:
+        factor = np.where(np.asarray(wet, dtype=bool), factor, 0.0)
+    return np.asarray(u) * factor, np.asarray(v) * factor
+
+
 def simulate_local_tide(
     *,
     wet: np.ndarray,

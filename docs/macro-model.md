@@ -71,9 +71,10 @@ dynamic 2D grids centred on the current view and caches each frame on disk:
 - When a fixed local run covers at least 40% of a dynamic grid (e.g. the
   500 m/250 m dynamic layers around Makara over `wellington-coast-001`), the
   dynamic frame runs the nested shallow-water solver with that fixed run as
-  parent, using balanced-parent continuity + restoring so the child field
-  stays spatially structured and consistent with the parent instead of copying
-  a uniform drift field. `wellington-coast-001` itself is rebuilt from the
+  parent, using balanced-parent continuity + restoring plus a 2–12 m
+  shallow-water current taper (suppressing unresolved surf-zone artifacts) so
+  the child field stays structured and consistent with the parent instead of
+  copying a uniform drift field. `wellington-coast-001` itself is rebuilt from the
   macro-driven dynamic nest chain (`scripts/run_nested2d_model.py`), and
   `makara-wave-001` is built as its nested child (`run_makara_model.py
   --parent-run wellington-coast-001`).

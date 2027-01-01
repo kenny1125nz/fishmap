@@ -164,7 +164,7 @@ def main() -> None:
             raise RuntimeError(
                 f"Parent run {parent_run.run_id} does not cover child grid {grid.site_id}"
             )
-        from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
+        from fishmap.hydro.local import LocalTideParameters, simulate_local_tide, taper_shallow_currents
 
         parent_params = LocalTideParameters(
             dx=grid.dx,
@@ -199,8 +199,9 @@ def main() -> None:
                 local_y0=grid.y0,
                 target_time_index=0,
             )
-            base_u[t] = sim.u.astype(np.float32)
-            base_v[t] = sim.v.astype(np.float32)
+            u_t, v_t = taper_shallow_currents(sim.u, sim.v, sim.depth, sim.wet)
+            base_u[t] = u_t.astype(np.float32)
+            base_v[t] = v_t.astype(np.float32)
             eta[t] = sim.eta.astype(np.float32)
             if (t + 1) % 24 == 0 or t == n_times - 1:
                 print(
@@ -401,6 +402,7 @@ def main() -> None:
                     )
                 ),
                 "no nearshore wave breaking/refraction/radiation-stress/rip-current physics yet",
+                "currents are smoothly tapered to zero below 2 m depth and full strength by 12 m to suppress unresolved surf-zone artifacts",
                 "wind drift is a depth-uniform 1.5% wind-speed approximation",
                 "Stokes drift is a deep-water approximation attenuated linearly in <10 m water",
                 "pilot grid; 10 m local detail still refines selected boxes",

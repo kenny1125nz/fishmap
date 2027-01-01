@@ -37,7 +37,7 @@ from fishmap.contracts import (
 from fishmap.contracts.grid import nztm2000_to_wgs84, wgs84_to_nztm2000
 from fishmap.features import derive_features
 from fishmap.fish.demo import demo_presence
-from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
+from fishmap.hydro.local import LocalTideParameters, simulate_local_tide, taper_shallow_currents
 from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
@@ -705,11 +705,14 @@ class Nest2DService:
                     local_y0=grid.y0,
                     target_time_index=0,
                 )
+                u_tapered, v_tapered = taper_shallow_currents(
+                    sim.u, sim.v, sim.depth, sim.wet
+                )
                 frame = NestFrame(
                     grid=grid,
                     eta=sim.eta,
-                    u=sim.u,
-                    v=sim.v,
+                    u=u_tapered,
+                    v=v_tapered,
                     wet=sim.wet,
                     depth=sim.depth,
                     diagnostics={

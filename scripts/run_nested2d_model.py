@@ -119,6 +119,7 @@ def main() -> None:
                 "parent transport balanced continuity; not calibrated or validated against current measurements",
                 "macro forcing is coarse Open-Meteo global marine sampled grid; no nearshore wave breaking/radiation-stress/rip physics",
                 "pilot bathymetry uses GEBCO/Wellington coarse grids outside local site sources",
+                "currents are smoothly tapered to zero below 2 m depth and full strength by 12 m to suppress unresolved surf-zone artifacts",
                 "not for navigation or fishing advice",
             ],
         },

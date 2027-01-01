@@ -34,6 +34,10 @@ radiation-stress / rip-current physics is still the next step.
     plus parent restoring (600 s velocity, 30 s elevation). This keeps the
     Makara field spatially structured around headlands/bays without the
     blow-up caused by forcing raw uniform parent drift into continuity;
+  - shallow surf-zone taper: depth-averaged currents are smoothly tapered to
+    zero below 2 m and reach full strength by 12 m, suppressing the
+    unrealistic high-speed orange band that the prototype otherwise produced
+    in 1–5 m cells without wave-breaking/friction physics;
   - hourly outputs for 7 local days. Makara-local wave/wind arrays are still
     stored as auxiliary forecast context, but do not alter the parent-forced
     currents until nearshore wave physics is implemented;
