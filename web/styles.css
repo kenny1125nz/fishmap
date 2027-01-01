@@ -853,6 +853,11 @@ h3 {
   image-rendering: auto;
 }
 
+.leaflet-image-layer.detail-rock-overlay {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 .leaflet-container.detail-selecting {
   cursor: crosshair !important;
   user-select: none;

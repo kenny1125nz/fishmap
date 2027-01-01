@@ -923,39 +923,6 @@ function renderDetailPoint(i, j) {
   $("detail-point").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
-function buildRockCanvas(result) {
-  const rocks = result.rock_fraction;
-  if (!Array.isArray(rocks)) return null;
-  const nx = result.nx;
-  const ny = result.ny;
-  const canvas = document.createElement("canvas");
-  canvas.width = nx;
-  canvas.height = ny;
-  const ctx = canvas.getContext("2d");
-  const image = ctx.createImageData(nx, ny);
-  let any = false;
-  for (let j = 0; j < ny; j++) {
-    const imageRow = ny - 1 - j;
-    for (let i = 0; i < nx; i++) {
-      const index = j * nx + i;
-      const fraction = Number(rocks[index] || 0);
-      if (fraction <= 0.005) continue;
-      any = true;
-      const p = (imageRow * nx + i) * 4;
-      const blocked = Boolean(result.rock_blocked?.[index]);
-      image.data[p] = 219;
-      image.data[p + 1] = 39;
-      image.data[p + 2] = 119;
-      image.data[p + 3] = Math.round(
-        blocked ? 225 : Math.min(195, 55 + fraction * 320),
-      );
-    }
-  }
-  if (!any) return null;
-  ctx.putImageData(image, 0, 0);
-  return canvas;
-}
-
 function showDetail(result, key) {
   removeDetailLayers();
   const bounds = selectionGeoBounds(result);
@@ -984,18 +951,13 @@ function showDetail(result, key) {
     interactive: false,
     className: "field-overlay detail-overlay",
   }).addTo(state.map);
-  const rockCanvas = buildRockCanvas(result);
-  if (rockCanvas) {
-    state.detailRockOverlay = L.imageOverlay(
-      rockCanvas.toDataURL("image/png"),
-      bounds,
-      {
-        pane: "detailRockPane",
-        opacity: 0.82,
-        interactive: false,
-        className: "field-overlay detail-rock-overlay",
-      },
-    ).addTo(state.map);
+  if (result.rock_image) {
+    state.detailRockOverlay = L.imageOverlay(result.rock_image, bounds, {
+      pane: "detailRockPane",
+      opacity: 0.9,
+      interactive: false,
+      className: "field-overlay detail-rock-overlay",
+    }).addTo(state.map);
   }
   state.detailOutline = L.layerGroup([
     L.rectangle(bounds, {

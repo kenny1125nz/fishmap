@@ -10,6 +10,7 @@ foam, kelp, boats, shadows and shallow sediment, so results are advisory.
 
 from __future__ import annotations
 
+import base64
 import math
 import secrets
 import time
@@ -200,12 +201,15 @@ def detect_rocks(
     gy1: int,
     hires_water: np.ndarray | None,
     enable_fetch: bool = True,
-) -> tuple[np.ndarray, dict[str, Any]]:
+) -> tuple[np.ndarray, str | None, dict[str, Any]]:
     nx = gx1 - gx0
     ny = gy1 - gy0
     empty = np.zeros((ny, nx), dtype=np.float32)
     if hires_water is None:
-        return empty, {"source": "unavailable", "reason": "no high-resolution chart mask"}
+        return empty, None, {
+            "source": "unavailable",
+            "reason": "no high-resolution chart mask",
+        }
 
     site = run.site
     lat_center = 0.5 * (site.wgs84_bounds["north"] + site.wgs84_bounds["south"])
@@ -243,7 +247,10 @@ def detect_rocks(
             }
             break
     if chosen is None:
-        return empty, {"source": "unavailable", "reason": "no aerial tiles available"}
+        return empty, None, {
+            "source": "unavailable",
+            "reason": "no aerial tiles available",
+        }
 
     zoom = int(chosen["zoom"])
     arr = chosen["arr"]
@@ -286,6 +293,26 @@ def detect_rocks(
         filtered = candidate
         kept_components = 0
 
+    # Pixel-level mask cropped to the selected box for crisp display on the map.
+    mask_x0 = max(0, int(math.floor(bx0)) - crop_x0)
+    mask_x1 = min(width, int(math.ceil(bx1)) - crop_x0)
+    mask_y0 = max(0, int(math.floor(by0)) - crop_y0)
+    mask_y1 = min(height, int(math.ceil(by1)) - crop_y0)
+    box_pixels = filtered[mask_y0:mask_y1, mask_x0:mask_x1]
+    mask_height, mask_width = box_pixels.shape
+    rock_image: str | None = None
+    if box_pixels.any():
+        rgba = np.zeros((mask_height, mask_width, 4), dtype=np.uint8)
+        rgba[box_pixels] = [219, 39, 119, 210]
+        buffer = BytesIO()
+        Image.fromarray(rgba, mode="RGBA").save(
+            buffer, format="PNG", optimize=True
+        )
+        rock_image = (
+            "data:image/png;base64,"
+            + base64.b64encode(buffer.getvalue()).decode("ascii")
+        )
+
     rock_fraction = np.zeros((ny, nx), dtype=np.float32)
     span_x = bx1 - bx0
     span_y = by1 - by0
@@ -318,12 +345,18 @@ def detect_rocks(
         "min_component_area_m2": MIN_COMPONENT_AREA_M2,
         "min_component_pixels": min_pixels,
         "candidate_pixels": int(filtered.sum()),
+        "box_detected_pixels": int(box_pixels.sum()),
+        "box_detected_area_m2": round(
+            float(box_pixels.sum()) * (chosen["pixel_size_m"] ** 2), 2
+        ),
+        "pixel_mask_width": mask_width,
+        "pixel_mask_height": mask_height,
         "kept_components": kept_components,
         "method": (
             "Within the chart water mask, flag brown/grey/bright aerial pixels "
             "(redness > threshold and brightness > threshold), remove isolated "
-            "specks by connected-component area, then aggregate anomaly coverage "
-            "per 10 m simulation cell."
+            "specks by connected-component area, return the pixel-level mask "
+            "for display, and aggregate coverage per 10 m simulation cell."
         ),
         "limitations": [
             "colour heuristic, not a trained rock classifier",
@@ -332,4 +365,4 @@ def detect_rocks(
             "not a survey-grade navigation hazard layer",
         ],
     }
-    return rock_fraction, diagnostics
+    return rock_fraction, rock_image, diagnostics

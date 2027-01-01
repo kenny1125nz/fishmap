@@ -110,11 +110,13 @@ The local API runs a one-way nested shallow-water box at 10 m cell size:
 - **aerial rock detection:** for the selected area, LINZ aerial imagery at zoom
   19 is fetched on demand and cached under `data/cache/detail-aerial/`
   (offline fallback: local zoom 17 cache). Inside the chart water mask, a
-  colour heuristic flags brown/grey/bright pixels, filters isolated specks by
-  connected-component area, and aggregates anomaly coverage per 10 m cell.
-  Detected rock cells with >=25% coverage become dry obstacles; partial
-  coverage increases local bottom drag. This can catch rocks/reef missing from
-  charts, but may confuse foam, kelp, boats, shadows or shallow sediment;
+  colour heuristic flags brown/grey/bright pixels and filters isolated specks
+  by connected-component area. The detector returns a **pixel-level PNG mask**
+  (shown in the viewer at aerial zoom-19 resolution, ~0.22 m/px) and also
+  aggregates coverage per 10 m cell for the simulation. Detected rock cells
+  with >=25% coverage become dry obstacles; partial coverage increases local
+  bottom drag. This can catch rocks/reef missing from charts, but may confuse
+  foam, kelp, boats, shadows or shallow sediment;
 - local depth sampled on demand from the GWRC Rule 202A depth raster at 10 m
   cell centres (cached globally under `data/cache/detail-depth/`, parent-depth
   fallback when the raster is unavailable);
@@ -124,7 +126,8 @@ The local API runs a one-way nested shallow-water box at 10 m cell size:
 - results cached per run/area/time under `data/cache/detail/`.
 
 The result is drawn inside the selected area with a high-contrast double border
-(dark casing + amber line); detected rock cover is shown as a magenta overlay.
+(dark casing + amber line); the pixel-level detected rock mask is shown as a
+crisp magenta overlay.
 Clicking any small 10 m cell after the run selects it for local point inspection
 (speed, depth, eastward/northward current, rock cover and cell state) and
 highlights that cell on the map. The static Cloudflare Pages viewer calls

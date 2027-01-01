@@ -37,7 +37,7 @@ from fishmap.query.rocks import detect_rocks
 from fishmap.query.service import InvalidQueryError, NotFoundError
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 4
+DETAIL_VERSION = 5
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -529,7 +529,7 @@ class DetailService:
             depth0, depth_meta = self._local_depth(
                 run, gx0, gy0, nx, ny, wet0
             )
-            rock_fraction, rock_meta = detect_rocks(
+            rock_fraction, rock_image, rock_meta = detect_rocks(
                 run,
                 gx0=gx0,
                 gy0=gy0,
@@ -651,6 +651,7 @@ class DetailService:
                 "rock_fraction": rock_values,
                 "rock_blocked": rock_blocked_values,
                 "rock_rough": rock_rough_values,
+                "rock_image": rock_image,
                 "stats": {
                     "grid_cells": cell_count,
                     "wet_cells": int(wet.sum()),
