@@ -29,18 +29,21 @@ surrounding-ocean background first.
   regional scale the timeline uses a neutral track/marker because one tide
   curve is not representative across a large region.
 - Zoom/pan auto-selection: below zoom 7 the NZ macro run is active. From
-  zoom 7 down to zoom 14 the viewer resolves an **on-demand 2D grid**
+  zoom 7 down to zoom 17.5 the viewer resolves an **on-demand 2D grid**
   centred on the current view (see "On-demand nested 2D grids" below). At
-  zoom 14+ inside a configured local site it switches to the finest fixed
-  local run that covers the view (Wellington Coast 500 m, Wellington Harbour
-  160 m, Makara Beach 100 m); outside those sites the dynamic 100 m 2D level
-  continues. The 10 m 3D detail simulation is never auto-run: it only runs
-  when the user selects a box with 🔍 at maximum zoom on a fixed local run.
+  zoom 14+ every coast uses the same on-demand local 100 m grid (96 × 96
+  cells, LINZ topo/hires coastline mask, local tide curve, cached frames) —
+  the configured Makara/Harbour/Coast fixed runs are **not** auto-selected as
+  the default display there. At maximum zoom (>=17.5) inside a configured
+  fixed local site the viewer switches to its finest fixed run only so the
+  user-selected 10 m 3D detail parent remains available; outside configured
+  sites the dynamic 100 m grid continues. The 10 m 3D detail is never
+  auto-run: it only runs when the user selects a box with 🔍 at maximum zoom.
 
 ## On-demand nested 2D grids (zoom 7+)
 
 To downscale from the macro layer as the user zooms, the API now builds
-dynamic 2D grids (64 × 64 cells) centred on the current view and caches each
+dynamic 2D grids (96 × 96 cells) centred on the current view and caches each
 frame on disk:
 
 | Level | Cell size | Viewer zoom |
@@ -62,6 +65,10 @@ frame on disk:
   samples the NZ macro snapshot at the target time; when a fixed local run
   covers at least 40% of the grid (e.g. the 500 m/250 m layers around Makara
   over `wellington-coast-001`), that fixed run is used as parent instead.
+- Local-scale dynamic grids (dx ≤ 250 m) get a local tide-height curve by
+  sampling the macro sea-level series at the grid centre (plus Wellington
+  datum), and use the same on-demand caching/mask/cohort mechanism as the
+  Makara pilot across all coastlines.
 - Each grid then runs a **coast-aware, depth-weighted divergence-free
   projection** (`hydro/projection.py`): parent velocity is sampled at child
   faces, a sparse elliptic potential correction is solved so depth-integrated

@@ -62,7 +62,7 @@ const MAX_DETAIL_CELLS = 900;
 const FORECAST_TIMEZONE = "Pacific/Auckland";
 const NEST2D_PREFIX = "nest2d-";
 const DYNAMIC_NEST_MIN_ZOOM = 7;
-const STATIC_LOCAL_MIN_ZOOM = 14;
+const STATIC_LOCAL_MIN_ZOOM = 17.5;
 
 const UI_VARIABLES = ["current_speed", "presence", "depth"];
 const SPECIES_EMOJI = { kahawai: "🐟", snapper: "🐠" };
@@ -2983,8 +2983,13 @@ function drawTideWave() {
   }
 
   const siteId = state.run?.site?.site_id;
+  const dynamicLocal =
+    isDynamicNestRun(state.run) &&
+    (state.run.nest?.cell_size_m ?? Infinity) <= 250;
   const localTideCurve =
-    siteId === "wellington-harbour-demo" || siteId === "makara-beach";
+    siteId === "wellington-harbour-demo" ||
+    siteId === "makara-beach" ||
+    dynamicLocal;
   if (!localTideCurve) {
     // A single tide-height curve is not representative at NZ/regional scale.
     // Keep the timeline usable with a neutral track and active-time marker.

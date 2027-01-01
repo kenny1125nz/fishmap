@@ -42,10 +42,11 @@ from fishmap.hydro.projection import project_parent_flow
 from fishmap.hydro.synthetic import HydroState
 from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.providers.coastline import rasterize_grid_land
+from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 10
-NEST_CELLS = 64
+NEST2D_VERSION = 11
+NEST_CELLS = 96
 NEST_TIMEZONE = "Pacific/Auckland"
 
 # Cell sizes are doubled (or 2.5x) as we step down the hierarchy. The viewer
@@ -111,6 +112,8 @@ class Nest2DService:
         self._ne_polygons: list[Any] | None = None
         self._geometry_cache: OrderedDict[str, tuple[np.ndarray, np.ndarray]] = OrderedDict()
         self._grid_mask_cache: OrderedDict[str, tuple[np.ndarray, np.ndarray, str]] = OrderedDict()
+        self._tide_cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._macro_product: dict[str, Any] | None = None
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -999,6 +1002,45 @@ class Nest2DService:
         tmp.replace(path)
         return path
 
+    def _tide_heights_m(self, grid: GridSpec) -> list[float]:
+        key = self._grid_key(grid)
+        with self._lock:
+            cached = self._tide_cache.get(key)
+            if cached is not None:
+                self._tide_cache.move_to_end(key)
+                return cached
+        heights: list[float] = []
+        try:
+            if self._macro_product is None:
+                self._macro_product = load_macro_grid()
+            center_x = grid.x0 + 0.5 * grid.nx * grid.dx
+            center_y = grid.y0 + 0.5 * grid.ny * grid.dy
+            lat, lon = nztm2000_to_wgs84(center_x, center_y)
+            times = self._times_list()
+            series = sample_macro_series(
+                self._macro_product,
+                lat=lat,
+                lon=lon,
+                target_times=times,
+                variables=("sea_level_m",),
+            )
+            values = series.get("sea_level_m")
+            if values is not None:
+                heights = [
+                    round(1.1559 + float(value), 3)
+                    if np.isfinite(value)
+                    else 0.0
+                    for value in values
+                ]
+        except Exception:
+            heights = []
+        with self._lock:
+            self._tide_cache[key] = heights
+            self._tide_cache.move_to_end(key)
+            while len(self._tide_cache) > 32:
+                self._tide_cache.popitem(last=False)
+        return heights
+
     # ------------------------------------------------------------- run summary
     def _summary(
         self,
@@ -1025,7 +1067,7 @@ class Nest2DService:
                 item.model_dump(mode="json") for item in variables_for_run(True)
             ],
             "disclaimer": NEST_DISCLAIMER,
-            "tide_heights_m": [],
+            "tide_heights_m": self._tide_heights_m(grid),
             "dynamic": True,
             "nest": {
                 "version": NEST2D_VERSION,

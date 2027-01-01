@@ -43,11 +43,14 @@ radiation-stress / rip-current physics is still the next step.
   - limitation: this is a 2D nested reformulation of the parent field, not
     calibrated 100 m hydrodynamics; local reef-scale dynamics remain in the
     user-selected 10 m 3D detail model.
-- Viewer: there is no area-selector button anymore. The active dataset follows
-  map zoom and pan: NZ macro at low zoom, Wellington Coast from zoom 8 inside
-  its bounds, Wellington Harbour from zoom 10, and Makara Beach from zoom 11
-  where it is the finer grid. Static export writes `/data/runs.json`, the
-  harbour run under `/data`, and pilot runs under `/data/runs/<run_id>/`.
+- Viewer: there is no area-selector button anymore. Below zoom 7 the NZ macro
+  run is active; from zoom 7 to 17.5 the active dataset is the on-demand 2D
+  grid for the current view. At zoom 14+ all coasts use the same on-demand
+  100 m local grid (96 × 96, local tide curve, cached frames) as the Makara
+  pilot mechanism. The fixed Makara/Harbour/Coast runs are only auto-selected
+  at maximum zoom (>=17.5) inside their bounds to provide the parent run for
+  the user-selected 10 m 3D detail. Static export writes `/data/runs.json`,
+  the harbour run under `/data`, and pilot runs under `/data/runs/<run_id>/`.
 
 ## Not yet implemented
 
