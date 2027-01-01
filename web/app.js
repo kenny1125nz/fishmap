@@ -2681,7 +2681,7 @@ function updateDepthControl() {
   slider.setAttribute("aria-valuetext", label);
   slider.title = label;
   const readout = $("depth-readout");
-  readout.textContent = `${index + 1}/${count}`;
+  readout.textContent = label;
   readout.title = label;
 }
 
