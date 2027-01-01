@@ -108,3 +108,63 @@ run (222 s).
   `Sheltered harbour` (no model flit-flop across zoom for these samples).
 - Aerial-mask rendering and arrows work across all 10 regions; arrows now are
   drawn for weak harbour fields too, making the near-stagnant basins visible.
+
+## 2027-01-02 09:00 Pacific/Auckland — published site Playwright review
+
+Run artifacts: `data/review/playwright-review/time9-20270102/`
+(50 full-page screenshots, 50 crops, `regions/*.png`,
+`sheets/sheet_1.png`, `sheets/sheet_2.png`, `review.md`, `index.html`,
+`summary.json`). Command:
+
+```bash
+python3 scripts/playwright_review_regions.py \
+  --base-url https://fishmap.lifejourney.today --time-index 9
+```
+
+Published site opened with `?review=1` (review hook
+`window.__fishmapReview`), Chromium via Playwright, viewport 1280×860,
+browser timezone `Pacific/Auckland`, 10 regions × integer website zooms
+7/9/11/13/14. Runtime 134.8 s. No console errors, no page errors, no failed
+requests; every screenshot had loaded field overlay and all LINZ tiles
+(24–30 per view) complete.
+
+### Playwright findings (visual on real map)
+
+1. **Harbour 100 m slices are visually stagnant and arrows disappear**
+   - Automated `stagnant_view` warnings at z14: `Wellington Harbour inner`
+     mean 0.0046 m/s, `Petone / harbour north` 0.0012 m/s, `Lowry Bay`
+     0.0016 m/s, `Ngauranga channel` 0.0014 m/s.
+   - `screens/lowry_bay-z14-100m.png`: aerial coastline and mask clipping
+     align correctly, but the water overlay is almost flat pale blue; only a
+     handful of arrows appear in the bottom-left corner where speed exceeds
+     the viewer's `ARROW_MIN_SPEED = 0.002 m/s`. The bay/estuary direction is
+     effectively unreadable on the live map.
+   - Same pattern at Wellington Harbour inner, Petone and Ngauranga z14; z13
+     still shows weak arrows (mean 0.01–0.06 m/s) then activity nearly
+     vanishes at z14 (100 m).
+2. **Makara z14 still shows speed drop without clear nearshore turning**
+   - `screens/makara_west_coast-z14-100m.png`: strong orange offshore field
+     with white arrows uniformly southwest; a thin blue/white low-speed band
+     hugs the coast and many nearshore arrows are absent below the arrow
+     threshold or remain nearly parallel to offshore. Coastline and overlay
+     clipping look correctly aligned to the LINZ aerial basemap.
+   - This matches the algorithm review's `slow_without_turning` flags
+     (`Makara 100m: near/off 0.18, turn 1.6°`; `Ohariu 100m: 0.11, 9.3°`;
+     `Cape Terawhiti 100m: 0.13, 4.0°`).
+3. **Regime transition across levels in harbour**
+   - z7 `Open ocean`, z9/z11 `Open coast` with strong orange fields over the
+     Wellington Harbour area, then z13/z14 `Sheltered harbour` with near-zero
+     pale fields. This abrupt z11 → z13 model switch is visible on the
+     published map and is separate from the earlier point-direction jumps
+     (`Sinclair 250→100 m`, `Baring 4→1 km`).
+4. **Map/coast rendering positive checks**
+   - LINZ aerial tiles all loaded; field overlay respects the coastline mask
+     without obvious land leakage; `?review=1` hook works on the published
+     domain; no browser/network errors.
+   - Minor: on very pale low-speed overlays (Lowry z14), subtle square seam
+     shading from the underlying LINZ aerial tiles is visible through the
+     overlay; not a simulation-mask error.
+
+These visual findings directly corroborate the solver-level review above:
+the two biggest live issues are (a) near-zero 100 m harbour flow and
+(b) coastal deceleration not paired with visible direction reorientation.
