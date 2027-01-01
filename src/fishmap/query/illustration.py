@@ -22,21 +22,22 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from fishmap.config import REPO_ROOT
+from fishmap.pipeline.demo import get_demo_run
+from fishmap.query import rocks
 
 HF_HOME = REPO_ROOT / "data" / "cache" / "huggingface"
 os.environ.setdefault("HF_HOME", str(HF_HOME))
 
 MODEL_ID = "stabilityai/sdxl-turbo"
-ILLUSTRATION_VERSION = 2
+ILLUSTRATION_VERSION = 3
 IMAGE_SIZE = 512
 CACHE_DIR = REPO_ROOT / "data" / "cache" / "illustrations"
 
 _PROMPT_BASE = (
-    "Fishing-focused scientific 3D cutaway of shallow rocky seabed under "
-    "choppy foamy water, transparent turquoise water column, rugged rock "
-    "outcrops, reef edges, tidal current streamlines and eddies, whitewater "
-    "over rocks, kahawai near surface, snapper near seabed, kelp, detailed "
-    "marine visualisation, no text"
+    "Fishing-focused underwater reef illustration in shallow turquoise water, "
+    "rocky outcrops, sandy seabed, kelp, kahawai near surface, snapper near "
+    "seabed, baitfish, tidal current ripples and eddies, whitewater around "
+    "rocks, detailed marine visualisation, no text"
 )
 
 _PIPELINE = None
@@ -51,11 +52,11 @@ def _get_pipeline():
         if _PIPELINE is not None:
             return _PIPELINE
         import torch
-        from diffusers import AutoPipelineForText2Image
+        from diffusers import AutoPipelineForImage2Image
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        pipe = AutoPipelineForText2Image.from_pretrained(
+        pipe = AutoPipelineForImage2Image.from_pretrained(
             MODEL_ID,
             torch_dtype=torch.float16,
             variant="fp16",
@@ -65,6 +66,41 @@ def _get_pipeline():
         pipe.set_progress_bar_config(disable=True)
         _PIPELINE = pipe
         return pipe
+
+
+def _build_init_image(
+    run_id: str,
+    detail: dict[str, Any],
+    *,
+    cell_i: int | None = None,
+    cell_j: int | None = None,
+) -> tuple[Image.Image, str]:
+    """Build the img2img conditioning image from the actual selected aerial crop."""
+    try:
+        run = get_demo_run()
+        if run.run_id == run_id:
+            chosen = rocks.load_box_aerial(
+                run,
+                gx0=int(detail["gx0"]),
+                gy0=int(detail["gy0"]),
+                gx1=int(detail["gx1"]),
+                gy1=int(detail["gy1"]),
+                enable_fetch=True,
+            )
+            if chosen is not None:
+                mx0, my0, mx1, my1 = rocks.box_pixel_bounds(chosen)
+                crop = chosen["arr"][my0:my1, mx0:mx1, :]
+                if crop.size:
+                    image = Image.fromarray(
+                        np.clip(crop, 0, 255).astype(np.uint8)
+                    ).convert("RGB")
+                    image = image.resize(
+                        (IMAGE_SIZE, IMAGE_SIZE), Image.Resampling.LANCZOS
+                    )
+                    return image, "aerial_img2img"
+    except Exception:
+        pass
+    return _build_schematic(detail, cell_i=cell_i, cell_j=cell_j), "schematic_img2img"
 
 
 def _build_schematic(
@@ -324,10 +360,10 @@ class IllustrationService:
                         pass
             else:
                 directory.mkdir(parents=True, exist_ok=True)
-                schematic = _build_schematic(
-                    detail, cell_i=cell_i, cell_j=cell_j
+                init_image, conditioning = _build_init_image(
+                    run_id, detail, cell_i=cell_i, cell_j=cell_j
                 )
-                image = schematic
+                image = init_image
                 try:
                     import torch
 
@@ -339,25 +375,25 @@ class IllustrationService:
                     )
                     prompt = (
                         f"{_PROMPT_BASE}; {depth_note}, rock cover "
-                        f"{summary.get('rock_cover_pct')} percent, current "
-                        f"{summary.get('current_direction')}"
+                        f"{summary.get('rock_cover_pct')} percent"
                     )
                     generator = torch.Generator(
                         device="cuda" if torch.cuda.is_available() else "cpu"
                     ).manual_seed(int(seed))
                     image = pipe(
                         prompt=prompt,
-                        num_inference_steps=2,
+                        image=init_image,
+                        strength=0.62,
+                        num_inference_steps=4,
                         guidance_scale=0.0,
-                        width=IMAGE_SIZE,
-                        height=IMAGE_SIZE,
                         generator=generator,
                     ).images[0]
-                    model_used = "sdxl-turbo"
+                    model_used = "sdxl-turbo-img2img"
                 except Exception:
-                    image = schematic
+                    image = init_image
                     model_used = "schematic_only"
                     prompt = "deterministic schematic fallback"
+                    conditioning = "fallback"
                 buffer = io.BytesIO()
                 image.save(buffer, format="PNG")
                 data = buffer.getvalue()
@@ -369,8 +405,11 @@ class IllustrationService:
                     json.dumps(
                         {
                             "model": model_used,
+                            "conditioning": conditioning,
                             "seed": int(seed),
-                            "prompt": prompt if model_used == "sdxl-turbo" else None,
+                            "prompt": prompt
+                            if model_used == "sdxl-turbo-img2img"
+                            else None,
                             "summary": summary,
                         },
                         indent=2,
@@ -384,6 +423,9 @@ class IllustrationService:
             "width": IMAGE_SIZE,
             "height": IMAGE_SIZE,
             "model": model_used,
+            "conditioning": "aerial_img2img"
+            if model_used == "sdxl-turbo-img2img"
+            else "schematic_only",
             "seed": int(seed),
             "cached": cached,
             "illustrative": True,

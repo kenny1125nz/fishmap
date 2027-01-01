@@ -19,16 +19,22 @@ numeric data is overlaid deterministically by the viewer.
 
 ## Model and runtime
 
-- Model: **SDXL-Turbo** (`stabilityai/sdxl-turbo`) via `diffusers` text-to-image.
+- Model: **SDXL-Turbo** (`stabilityai/sdxl-turbo`) via `diffusers`
+  **image-to-image**, conditioned on the actual selected-area LINZ aerial crop
+  (512 × 512 resized init image), with prompt statistics added for fishing
+  context. The output therefore follows the real coastline/rock layout much
+  better than the earlier text-only version.
 - GPU: RTX 3060 12 GB.
-- Generation: 2 steps, 512 × 512, guidance 0.0; ~0.75 s after model load.
+- Generation: 4 steps, strength 0.62, 512 × 512, guidance 0.0; ~1 s after
+  model load.
 - First request after API start also pays pipeline load (~several seconds).
 - Model cache: `data/cache/huggingface/` (gitignored).
 - Python extras: `pip install -e ".[ml]"` (torch, diffusers, transformers,
   accelerate, safetensors).
 - Generated PNG cache: `data/cache/illustrations/{run_id}/` (gitignored).
-- If torch / diffusers / the model is unavailable, the service falls back to a
-  deterministic schematic image.
+- If the selected aerial crop is unavailable, the init image falls back to a
+  deterministic cross-section schematic; if torch/diffusers/model are
+  unavailable, the service returns that schematic-only image.
 
 ## Prompt template
 
@@ -36,11 +42,11 @@ The prompt is tuned toward recreational fishing around rocky structure while
 staying under the CLIP token limit:
 
 ```text
-Fishing-focused scientific 3D cutaway of shallow rocky seabed under choppy
-foamy water, transparent turquoise water column, rugged rock outcrops, reef
-edges, tidal current streamlines and eddies, whitewater over rocks, kahawai
-near surface, snapper near seabed, kelp, detailed marine visualisation, no
-text; approximately <depth> metres deep, rock cover <pct> percent, current <dir>
+Fishing-focused underwater reef illustration in shallow turquoise water, rocky
+outcrops, sandy seabed, kelp, kahawai near surface, snapper near seabed,
+baitfish, tidal current ripples and eddies, whitewater around rocks, detailed
+marine visualisation, no text; approximately <depth> metres deep, rock cover
+<pct> percent
 ```
 
 Text labels are deliberately **not** requested from the diffusion model
