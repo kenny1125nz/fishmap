@@ -1623,7 +1623,7 @@ function illustrationOverlayText(result) {
     `${formatTime(result.time)} · ${depthText} · rock cover ${rockPct}% · ` +
     `mean current ${direction} ${formatCmS(meanSpeed)} · ` +
     `surface ${formatCmS(surfaceSpeed)} / bed ${formatCmS(bottomSpeed)} · ` +
-    `fishing cues: look for rock edges, current seams, foam lines and sheltered lee pockets.`
+    `context only — interpretation left to the user.`
   );
 }
 
@@ -1645,7 +1645,7 @@ function resetIllustration() {
   const button = $("illustration-generate");
   if (button) {
     button.disabled = false;
-    button.textContent = "Generate illustrative reef scene";
+    button.textContent = "Generate illustrative underwater scene";
   }
   const expand = $("illustration-expand");
   if (expand) expand.hidden = true;
@@ -1710,14 +1710,14 @@ async function generateIllustration(regenerate = false) {
         `${modelLabel} · ${data.width}×${data.height} · illustrative only${data.cached ? " · cached" : ""}`;
     }
     button.disabled = false;
-    button.textContent = "Regenerate illustrative reef scene";
+    button.textContent = "Regenerate illustrative underwater scene";
   } catch (error) {
     if (token !== state.illustrationToken) return;
     state.illustrationRunning = false;
     button.disabled = false;
     button.textContent = state.illustrationShown
-      ? "Regenerate illustrative reef scene"
-      : "Generate illustrative reef scene";
+      ? "Regenerate illustrative underwater scene"
+      : "Generate illustrative underwater scene";
     if (status) {
       status.textContent = `Illustration failed: ${error.message}`;
       status.classList.add("error");
@@ -1760,7 +1760,7 @@ function openIllustrationModal() {
   if (!state.detail || !state.illustrationShown || !image?.src) return;
   state.mediaModal = "illustration";
   $("media-modal-title").textContent =
-    "Illustrative fishing scene (expanded · AI-generated)";
+    "Illustrative underwater structure (expanded · AI-generated)";
   $("modal-structure").hidden = true;
   $("modal-illustration").hidden = false;
   $("modal-illustration-image").src = image.src;

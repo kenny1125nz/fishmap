@@ -29,15 +29,17 @@ HF_HOME = REPO_ROOT / "data" / "cache" / "huggingface"
 os.environ.setdefault("HF_HOME", str(HF_HOME))
 
 MODEL_ID = "stabilityai/sdxl-turbo"
-ILLUSTRATION_VERSION = 3
+ILLUSTRATION_VERSION = 4
 IMAGE_SIZE = 512
 CACHE_DIR = REPO_ROOT / "data" / "cache" / "illustrations"
 
 _PROMPT_BASE = (
-    "Fishing-focused underwater reef illustration in shallow turquoise water, "
-    "rocky outcrops, sandy seabed, kelp, kahawai near surface, snapper near "
-    "seabed, baitfish, tidal current ripples and eddies, whitewater around "
-    "rocks, detailed marine visualisation, no text"
+    "Scientifically styled underwater structure visualisation of a shallow "
+    "rocky seabed, transparent turquoise water column, rugged rock outcrops "
+    "and reef margins, irregular rocky and sandy seabed, tidal current "
+    "streamlines and eddies, whitewater around exposed rocks, neutral "
+    "documentary marine survey style, realistic underwater textures, detailed, "
+    "no fish, no boats, no people, no text, no labels"
 )
 
 _PIPELINE = None
@@ -375,7 +377,8 @@ class IllustrationService:
                     )
                     prompt = (
                         f"{_PROMPT_BASE}; {depth_note}, rock cover "
-                        f"{summary.get('rock_cover_pct')} percent"
+                        f"{summary.get('rock_cover_pct')} percent, current "
+                        f"{summary.get('current_direction')}"
                     )
                     generator = torch.Generator(
                         device="cuda" if torch.cuda.is_available() else "cpu"

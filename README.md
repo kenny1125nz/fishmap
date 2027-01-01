@@ -151,18 +151,20 @@ as a dense WebGL heightfield (depth-coloured bed, raised magenta rock pixels),
 with the selected 10 m cell’s layer-by-layer current arrows drawn on top. Only
 the flow simulation remains 10 m × 10 m × 8 sigma layers.
 
-Below the dense view, an optional **Illustrative fishing scene** button uses a
-local **SDXL-Turbo** diffusion model (RTX 3060 / `diffusers`) in img2img mode,
-conditioned on the **actual selected-area LINZ aerial crop** (so the scene
-follows the real shore/rock layout) plus fishing-focused prompt statistics.
-Real depth range, rock cover, current direction/speed (surface and bed) and
-fishing cues are overlaid deterministically; the image is explicitly labelled
-AI-generated/not to scale and is not fed back into the simulation. Both the
-dense 3D structure view and the illustration have ⤢ expand buttons that open
-large modal views (click illustration / Escape / backdrop closes). See
-`docs/illustration.md`; install the optional `ml` extra and cache the model
-locally (`data/cache/huggingface/`). Falls back to a deterministic schematic if
-the aerial crop or torch/diffusers/model are unavailable.
+Below the dense view, an optional **Illustrative underwater structure** button
+uses a local **SDXL-Turbo** diffusion model (RTX 3060 / `diffusers`) in img2img
+mode, conditioned on the **actual selected-area LINZ aerial crop** (so the
+scene follows the real shore/rock layout) with a neutral scientific
+underwater-structure prompt (no fish/fishing prompt terms). Real depth range,
+rock cover and current direction/speed (surface and bed) are overlaid
+deterministically; the user interprets the image and context. The image is
+explicitly labelled AI-generated/not to scale and is not fed back into the
+simulation. Both the dense 3D structure view and the illustration have ⤢
+expand buttons that open large modal views (click illustration / Escape /
+backdrop closes). See `docs/illustration.md`; install the optional `ml` extra
+and cache the model locally (`data/cache/huggingface/`). Falls back to a
+deterministic schematic if the aerial crop or torch/diffusers/model are
+unavailable.
 Clicking any small 10 m cell selects it for local point inspection
 (depth-avg speed, POC water depth, rock cover, cell state, bed confidence/
 source) plus a real vertical current-speed profile from the 8 sigma layers. The static Cloudflare Pages
