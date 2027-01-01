@@ -1,0 +1,16 @@
+area_id: makara-beach
+site_config: configs/sites/makara-beach.yaml
+
+# GEBCO 2020 15-arc-second subset via the public OpenTopoData API.
+# Coarse fallback for pilot areas outside the GWRC harbour depth raster.
+dataset: gebco2020
+endpoint: https://api.opentopodata.org/v1/gebco2020
+batch_size: 100
+requests_per_second: 1.0
+min_depth_m: 1.0
+raw_dir: data/raw/bathymetry
+raw_name: makara-gebco2020.json
+output_dir: data/processed/depth
+output_name: makara-beach-depth
+attribution: "GEBCO Compilation Group (2020) GEBCO 2020 Grid; subset via OpenTopoData"
+source_url: https://www.gebco.net/

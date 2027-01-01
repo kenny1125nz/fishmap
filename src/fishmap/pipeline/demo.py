@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from fishmap.config import DEFAULT_SITE_CONFIG, load_site_config
+from fishmap.config import DEFAULT_SITE_CONFIG, REPO_ROOT, load_site_config
 from fishmap.contracts import GridSpec, ScenarioRef, SpeciesSpec
 from fishmap.features import FeatureState, derive_features
 from fishmap.fish.demo import PresenceEstimate, demo_presence
@@ -152,3 +152,19 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
 @lru_cache(maxsize=1)
 def get_demo_run() -> DemoRun:
     return build_demo_run()
+
+
+@lru_cache(maxsize=1)
+def get_available_runs() -> tuple[DemoRun, ...]:
+    """Return the default harbour run plus optional pilot runs when present."""
+    runs = [get_demo_run()]
+    makara_config = REPO_ROOT / "configs" / "sites" / "makara-beach.yaml"
+    if makara_config.exists():
+        try:
+            makara = build_demo_run(makara_config)
+            if makara.tide_heights_m:
+                runs.append(makara)
+        except Exception:
+            # Optional pilot data may not be generated in a fresh clone.
+            pass
+    return tuple(runs)

@@ -1,0 +1,32 @@
+site:
+  site_id: makara-beach
+  display_name: Makara Beach (pilot)
+  crs: EPSG:2193
+  datum: NZTM2000
+  vertical_datum: Chart Datum (pilot estimate)
+  # 5 km × 5 km around Makara Beach / Ohariu Bay at 100 m pilot cells.
+  x0: 1739000
+  y0: 5431500
+  dx: 100
+  dy: 100
+  nx: 50
+  ny: 50
+  n_sigma: 8
+
+scenario:
+  mode: forecast
+  run_time: "2027-01-02T00:00:00+13:00"
+  source: "Makara pilot: Open-Meteo wave/wind + tide-driven barotropic pilot"
+
+times_hours: [0, 3, 6]
+
+species:
+  - id: kahawai
+    label: Kahawai (demo)
+  - id: snapper
+    label: Snapper (demo)
+
+water_mask: data/processed/masks/makara-beach-water-mask.npz
+water_mask_hires: data/processed/masks/makara-beach-water-mask-hires.png
+depth_grid: data/processed/depth/makara-beach-depth.npz
+hydro_run: data/processed/hydro/makara-wave-001.json

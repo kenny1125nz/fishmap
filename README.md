@@ -51,6 +51,13 @@ Config: `configs/runs/wellington-tide.yaml`.
   Stats/diagnostics are stored in the run JSON.
 - **Stored run:** `data/processed/hydro/wellington-tide-001.{npz,json}` and
   `wellington-tide-001-max-speed.png`.
+- **Makara Beach pilot:** a second `makara-wave-001` run is exported alongside
+  the harbour run and selectable with the 🗺️ area button in the viewer.
+  It combines the barotropic tide solver (LINZ Wellington tide proxy), Open-Meteo
+  hourly wave/wind forecast data, a 1.5% wind-drift vector and a deep-water
+  Stokes-drift approximation; it is an explicit pilot without SWAN
+  breaking/refraction/radiation-stress/rip-current physics yet. Build/run steps
+  and limitations are documented in `docs/makara-pilot.md`.
 - **Limitations:** barotropic (no vertical shear/stratification), no wind,
   waves, rainfall or Coriolis, fixed wet/dry mask, 160 m grid, bathymetry is
   interpolated, tide curve from high/low tables, not calibrated against

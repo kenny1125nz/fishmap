@@ -55,51 +55,8 @@ def _flat_nullable(
     return values
 
 
-def export_static_site(
-    out_dir: Path | str = REPO_ROOT / "dist",
-    *,
-    run: DemoRun | None = None,
-    web_dir: Path | str | None = None,
-) -> Path:
-    out = Path(out_dir)
-    web = Path(web_dir) if web_dir is not None else REPO_ROOT / "web"
-    run = run if run is not None else build_demo_run()
-
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    styles_bytes = (web / "styles.css").read_bytes()
-    app_bytes = (web / "app.js").read_bytes()
-    styles_hash = hashlib.sha256(styles_bytes).hexdigest()[:10]
-    app_hash = hashlib.sha256(app_bytes).hexdigest()[:10]
-    styles_name = f"styles.{styles_hash}.css"
-    app_name = f"app.{app_hash}.js"
-    asset_version = f"{app_hash}-{styles_hash}"
-    for name in WEB_FILES:
-        if name == "index.html":
-            html = (web / name).read_text(encoding="utf-8")
-            if DATA_MODE_MARKER not in html:
-                raise ValueError(f"Missing data-mode marker in {web / name}")
-            html = html.replace(
-                DATA_MODE_MARKER,
-                f'window.FISHMAP_DATA_MODE = "static";\n  window.FISHMAP_ASSET_VERSION = "{asset_version}";',
-            )
-            html = html.replace('href="/styles.css"', f'href="/{styles_name}"')
-            html = html.replace('src="/app.js"', f'src="/{app_name}"')
-            (out / name).write_text(html, encoding="utf-8")
-        else:
-            shutil.copy2(web / name, out / name)
-    (out / styles_name).write_bytes(styles_bytes)
-    (out / app_name).write_bytes(app_bytes)
-    # Compatibility copies for clients still holding an older HTML document.
-    (out / "styles.css").write_bytes(styles_bytes)
-    (out / "app.js").write_bytes(app_bytes)
-    vendor_dir = web / "vendor"
-    if vendor_dir.is_dir():
-        shutil.copytree(vendor_dir, out / "vendor", dirs_exist_ok=True)
-
-    data_dir = out / "data"
-    summary = RunSummary(
+def _run_summary(run) -> RunSummary:
+    return RunSummary(
         run_id=run.run_id,
         site=run.site,
         scenario=run.scenario,
@@ -109,12 +66,16 @@ def export_static_site(
         disclaimer=run.disclaimer,
         tide_heights_m=list(run.tide_heights_m),
     )
+
+
+def _export_run_data(run, data_dir: Path) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    summary = _run_summary(run)
     _write_json(data_dir / "run.json", summary.model_dump(mode="json"))
     if run.water_mask_hires_path is not None and run.water_mask_hires_path.exists():
         (data_dir / "water-mask-hires.png").write_bytes(
             run.water_mask_hires_path.read_bytes()
         )
-
     water_mask = run.water_mask
     times_dir = data_dir / "times"
     def hydro_layer(layer: np.ndarray, digits: int) -> list[float | None]:
@@ -179,4 +140,68 @@ def export_static_site(
                     "confidence": confidence_payload,
                 },
             )
+
+
+def export_static_site(
+    out_dir: Path | str = REPO_ROOT / "dist",
+    *,
+    run: DemoRun | None = None,
+    web_dir: Path | str | None = None,
+) -> Path:
+    out = Path(out_dir)
+    web = Path(web_dir) if web_dir is not None else REPO_ROOT / "web"
+    run = run if run is not None else build_demo_run()
+
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    styles_bytes = (web / "styles.css").read_bytes()
+    app_bytes = (web / "app.js").read_bytes()
+    styles_hash = hashlib.sha256(styles_bytes).hexdigest()[:10]
+    app_hash = hashlib.sha256(app_bytes).hexdigest()[:10]
+    styles_name = f"styles.{styles_hash}.css"
+    app_name = f"app.{app_hash}.js"
+    asset_version = f"{app_hash}-{styles_hash}"
+    for name in WEB_FILES:
+        if name == "index.html":
+            html = (web / name).read_text(encoding="utf-8")
+            if DATA_MODE_MARKER not in html:
+                raise ValueError(f"Missing data-mode marker in {web / name}")
+            html = html.replace(
+                DATA_MODE_MARKER,
+                f'window.FISHMAP_DATA_MODE = "static";\n  window.FISHMAP_ASSET_VERSION = "{asset_version}";',
+            )
+            html = html.replace('href="/styles.css"', f'href="/{styles_name}"')
+            html = html.replace('src="/app.js"', f'src="/{app_name}"')
+            (out / name).write_text(html, encoding="utf-8")
+        else:
+            shutil.copy2(web / name, out / name)
+    (out / styles_name).write_bytes(styles_bytes)
+    (out / app_name).write_bytes(app_bytes)
+    # Compatibility copies for clients still holding an older HTML document.
+    (out / "styles.css").write_bytes(styles_bytes)
+    (out / "app.js").write_bytes(app_bytes)
+    vendor_dir = web / "vendor"
+    if vendor_dir.is_dir():
+        shutil.copytree(vendor_dir, out / "vendor", dirs_exist_ok=True)
+
+    data_dir = out / "data"
+    _export_run_data(run, data_dir)
+    manifest = [{**_run_summary(run).model_dump(mode="json"), "data_path": "/data"}]
+    try:
+        from fishmap.pipeline.demo import get_available_runs
+
+        extras = [item for item in get_available_runs() if item.run_id != run.run_id]
+    except Exception:
+        extras = []
+    for extra in extras:
+        extra_dir = data_dir / "runs" / extra.run_id
+        _export_run_data(extra, extra_dir)
+        manifest.append(
+            {
+                **_run_summary(extra).model_dump(mode="json"),
+                "data_path": f"/data/runs/{extra.run_id}",
+            }
+        )
+    _write_json(data_dir / "runs.json", manifest)
     return out

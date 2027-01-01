@@ -20,7 +20,7 @@ from fishmap.contracts import (
     SpeciesSpec,
     variables_for_run,
 )
-from fishmap.pipeline.demo import DemoRun, get_demo_run
+from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 
 
 class QueryError(Exception):
@@ -40,11 +40,16 @@ class QueryService:
         self._run = run
 
     # ------------------------------------------------------------------ runs
+    def _runs(self) -> tuple[DemoRun, ...]:
+        if self._run is not None:
+            return (self._run,)
+        return get_available_runs()
+
     def _get_run(self, run_id: str) -> DemoRun:
-        run = self._run if self._run is not None else get_demo_run()
-        if run.run_id != run_id:
-            raise NotFoundError(f"Unknown run: {run_id}")
-        return run
+        for run in self._runs():
+            if run.run_id == run_id:
+                return run
+        raise NotFoundError(f"Unknown run: {run_id}")
 
     def _summary(self, run: DemoRun) -> RunSummary:
         return RunSummary(
@@ -59,8 +64,7 @@ class QueryService:
         )
 
     def list_runs(self) -> list[RunSummary]:
-        run = self._run if self._run is not None else get_demo_run()
-        return [self._summary(run)]
+        return [self._summary(run) for run in self._runs()]
 
     def get_run(self, run_id: str) -> RunSummary:
         return self._summary(self._get_run(run_id))

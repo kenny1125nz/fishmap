@@ -1,0 +1,30 @@
+area_id: makara-beach
+description: Makara Beach and Ohariu Bay pilot, Web Mercator XYZ tiles
+
+source:
+  name: LINZ Basemaps
+  tileset: aerial
+  tile_matrix: WebMercatorQuad
+  format: webp
+  base_url: https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad
+  license: CC BY 4.0
+  attribution: "© LINZ CC BY 4.0; Imagery Basemap contributors"
+  attribution_urls:
+    - https://www.linz.govt.nz/linz-copyright
+    - https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data
+
+bounds:
+  north: -41.190
+  south: -41.270
+  west: 174.640
+  east: 174.740
+
+zooms: [10, 11, 12, 13, 14, 15, 16, 17]
+
+output_dir: data/raw/linz/aerial-makara
+
+download:
+  requests_per_second: 10
+  concurrency: 8
+  timeout_seconds: 30
+  max_attempts: 5

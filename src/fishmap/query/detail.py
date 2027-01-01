@@ -33,7 +33,7 @@ from scipy import ndimage
 from fishmap.config import REPO_ROOT
 from fishmap.hydro.local import LocalTideParameters
 from fishmap.hydro.local3d import simulate_local_tide_3d
-from fishmap.pipeline.demo import DemoRun, get_demo_run
+from fishmap.pipeline.demo import DemoRun, get_available_runs, get_demo_run
 from fishmap.query.rocks import detect_rocks
 from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import estimate_shoreline_bed_poc
@@ -100,10 +100,11 @@ class DetailService:
             return None
 
     def _get_run(self, run_id: str) -> DemoRun:
-        run = self._run if self._run is not None else get_demo_run()
-        if run.run_id != run_id:
-            raise NotFoundError(f"Unknown run: {run_id}")
-        return run
+        runs = (self._run,) if self._run is not None else get_available_runs()
+        for run in runs:
+            if run.run_id == run_id:
+                return run
+        raise NotFoundError(f"Unknown run: {run_id}")
 
     @staticmethod
     def _detail_grid_shape(run: DemoRun) -> tuple[int, int]:

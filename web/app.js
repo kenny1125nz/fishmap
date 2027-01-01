@@ -1,5 +1,6 @@
 const state = {
   source: null,
+  runs: [],
   run: null,
   slice: null,
   selected: null, // { i, j }
@@ -172,6 +173,7 @@ function createDataSource() {
 
 function createApiSource() {
   return {
+    selectRun() {},
     async listRuns() {
       return fetchJSON("/api/runs");
     },
@@ -208,6 +210,7 @@ function createApiSource() {
 
 function createStaticSource() {
   const cache = new Map();
+  let activePath = "/data";
   const cachedFetch = (key, url) => {
     if (!cache.has(key)) {
       cache.set(
@@ -220,16 +223,17 @@ function createStaticSource() {
     }
     return cache.get(key);
   };
-  const fetchRun = () => cachedFetch("run", staticUrl("/data/run.json"));
+  const fetchRun = () =>
+    cachedFetch(`run:${activePath}`, staticUrl(`${activePath}/run.json`));
   const fetchTime = (timeIndex) =>
     cachedFetch(
-      `time:${timeIndex}`,
-      staticUrl(`/data/times/t${timeIndex}.json`),
+      `time:${activePath}:${timeIndex}`,
+      staticUrl(`${activePath}/times/t${timeIndex}.json`),
     );
   const fetchSpecies = (timeIndex, species) =>
     cachedFetch(
-      `species:${timeIndex}:${species}`,
-      staticUrl(`/data/times/t${timeIndex}-${species}.json`),
+      `species:${activePath}:${timeIndex}:${species}`,
+      staticUrl(`${activePath}/times/t${timeIndex}-${species}.json`),
     );
 
   const findSpecies = (run, speciesId) => {
@@ -251,11 +255,15 @@ function createStaticSource() {
   };
 
   return {
+    selectRun(run) {
+      activePath = run?.data_path || "/data";
+    },
     async listRuns() {
-      return [await fetchRun()];
+      const runs = await fetchJSON(staticUrl("/data/runs.json"));
+      return Array.isArray(runs) && runs.length ? runs : [await fetchRun()];
     },
     getHiresMaskUrl() {
-      return staticUrl("/data/water-mask-hires.png");
+      return staticUrl(`${activePath}/water-mask-hires.png`);
     },
 
     async getSlice({ variable, species, timeIndex, sigmaIndex }) {
@@ -2374,17 +2382,49 @@ function setChoiceBarOpen(kind, open) {
   toggle.setAttribute("aria-expanded", String(open));
   if (open) {
     closeDepthControl();
-    const other = kind === "species" ? "variable" : "species";
-    const otherBar = $(`${other}-bar`);
-    const otherToggle = $(`${other}-toggle`);
-    if (otherBar) otherBar.hidden = true;
-    if (otherToggle) otherToggle.setAttribute("aria-expanded", "false");
+    for (const other of ["species", "variable", "run"]) {
+      if (other === kind) continue;
+      const otherBar = $(`${other}-bar`);
+      const otherToggle = $(`${other}-toggle`);
+      if (otherBar) otherBar.hidden = true;
+      if (otherToggle) otherToggle.setAttribute("aria-expanded", "false");
+    }
   }
 }
 
 function closeChoiceBars() {
   setChoiceBarOpen("species", false);
   setChoiceBarOpen("variable", false);
+  setChoiceBarOpen("run", false);
+}
+
+function buildRunBar() {
+  const button = $("run-toggle");
+  const bar = $("run-bar");
+  if (!button || !bar) return;
+  const runs = state.runs ?? [];
+  if (runs.length < 2) {
+    button.hidden = true;
+    bar.hidden = true;
+    return;
+  }
+  button.hidden = false;
+  buildChoiceBar(
+    bar,
+    runs.map((run) => ({
+      value: run.run_id,
+      label: String(run.site?.display_name ?? run.run_id).replace(/\s*\([^)]*\)\s*$/, ""),
+      title: `Area: ${run.site?.display_name ?? run.run_id}`,
+      emoji: run.site?.site_id === "makara-beach" ? "🌊" : "🏙️",
+    })),
+    (value) => {
+      if (value === state.run?.run_id) return;
+      const url = new URL(window.location.href);
+      url.searchParams.set("run", value);
+      window.location.assign(url.toString());
+    },
+  );
+  markChoiceBar("run-bar", state.run?.run_id ?? "");
 }
 
 function updateSpeciesControl() {
@@ -2947,6 +2987,7 @@ function toggleTimePlayback() {
 
 function populateControls() {
   const run = state.run;
+  buildRunBar();
   $("species-select").value = run.species[0]?.id ?? "";
   buildChoiceBar(
     $("species-bar"),
@@ -3028,6 +3069,9 @@ function bindEvents() {
   $("variable-toggle").addEventListener("click", () => {
     setChoiceBarOpen("variable", $("variable-bar").hidden);
   });
+  $("run-toggle").addEventListener("click", () => {
+    setChoiceBarOpen("run", $("run-bar").hidden);
+  });
   $("sigma-select").addEventListener("input", updateDepthControl);
   $("sigma-select").addEventListener("change", () => loadSlice());
   $("sigma-select").addEventListener("keydown", (event) => {
@@ -3102,6 +3146,7 @@ function bindEvents() {
     else if (
       !$("species-bar").hidden ||
       !$("variable-bar").hidden ||
+      !$("run-bar").hidden ||
       !$("depth-control").hidden
     ) {
       closeChoiceBars();
@@ -3177,7 +3222,10 @@ async function init() {
     if (!Array.isArray(runs) || runs.length === 0) {
       throw new Error("No runs available");
     }
-    state.run = runs[0];
+    state.runs = runs;
+    const requestedRun = new URLSearchParams(window.location.search).get("run");
+    state.run = runs.find((run) => run.run_id === requestedRun) ?? runs[0];
+    state.source.selectRun?.(state.run);
     populateControls();
     setupMap();
     state.hiresMask = await loadHiresMask(state.source, state.run.run_id);
