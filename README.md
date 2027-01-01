@@ -98,6 +98,35 @@ It uses LINZ Basemaps Standard Access and stores tiles under
 `data/raw/linz/aerial/`. See `configs/sources/linz-aerial-wellington-harbour.yaml`
 and `data/README.md`. Imagery dates vary by tile; not for navigation.
 
+## Depth grid
+
+A first-pass depth layer is built on the same 100 × 100 site grid:
+
+```bash
+python scripts/build_depth_grid.py
+```
+
+- **Primary:** GWRC **Rule 202A Harbour depth** raster (ArcGIS MapServer layer
+  111, ~10 m bathymetry model), sampled at water-cell centres via identify
+  (2,810 cells).
+- **Gap fill:** depth contour polylines (0–100 m, from the GWRC-hosted LINZ
+  contours) densified and linearly interpolated, nearest outside the hull
+  (1,168 water cells, including the southern entrance/ocean outside the raster
+  extent and 197 raster NoData cells).
+- Depth is positive metres below chart datum; non-water cells are `NaN`.
+  Current range is 0–40 m, mean ~15.6 m.
+
+Outputs in `data/processed/depth/`:
+
+- `wellington-harbour-depth.npz` — `depth`, `depth_source`, `water`, grid metadata
+- `wellington-harbour-depth.png` / `-preview.jpg` — north-up preview
+- `wellington-harbour-depth.json` — sources, attribution, counts, statistics
+
+Raw contour and identify-sample caches are kept under `data/raw/bathymetry/`.
+Contour data: Greater Wellington Regional Council / LINZ Data Service. Depth
+raster: Greater Wellington Regional Council. This is not a navigation product;
+not for navigation.
+
 ## Water mask
 
 The current and fish-presence overlays are limited to water using a refined mask

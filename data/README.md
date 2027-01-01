@@ -72,3 +72,29 @@ python scripts/build_water_mask.py
 
 Chart attribution: © LINZ CC BY 4.0. Chart data does not replace official
 nautical charts and must not be used for navigation.
+
+## Depth grid
+
+First-pass depth on the 100 × 100 site grid:
+
+```text
+data/raw/bathymetry/wellington-harbour-depth-contours.json
+data/raw/bathymetry/gwrc-harbour-depth-identify-samples.json
+
+data/processed/depth/
+├── wellington-harbour-depth.npz      # depth (m, positive down), depth_source, water, grid metadata
+├── wellington-harbour-depth.png      # north-up colour preview
+├── wellington-harbour-depth-preview.jpg
+└── wellington-harbour-depth.json     # sources, attribution, counts, statistics
+```
+
+Build or rebuild:
+
+```bash
+python scripts/build_depth_grid.py
+```
+
+Primary source is the GWRC Rule 202A Harbour depth raster (ArcGIS MapServer layer
+111) sampled at water-cell centres; gaps use linearly interpolated LINZ/GWRC
+depth contours. Depth is positive metres below chart datum; non-water cells are
+NaN. Not for navigation. Verify terms before redistribution.

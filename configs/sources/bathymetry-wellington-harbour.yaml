@@ -1,0 +1,36 @@
+area_id: wellington-harbour
+site_config: configs/sites/wellington-harbour-demo.yaml
+
+depth_raster:
+  name: Rule 202A Harbour depth (GWRC ArcGIS MapServer, layer 111)
+  mapserver_url: https://mapping.gw.govt.nz/arcgis/rest/services/GW/NRPMap_P_operative/MapServer
+  layer_id: 111
+  identify_url: https://mapping.gw.govt.nz/arcgis/rest/services/GW/NRPMap_P_operative/MapServer/identify
+  # Full raster extent in NZTM2000, used for identify mapDisplay/mapExtent.
+  extent:
+    xmin: 1747992.0023901607
+    ymin: 5422495.589937873
+    xmax: 1761307.0023901607
+    ymax: 5435570.589937871
+  image_display: 1332,1308,96
+  attribution: "Greater Wellington Regional Council — Rule 202A Harbour depth (harbour bathymetry model; verify terms before redistribution)"
+  source_url: https://mapping.gw.govt.nz/arcgis/rest/services/GW/NRPMap_P_operative/MapServer/111
+
+depth_contours:
+  name: Wellington Harbour and Coast depth contours (GWRC hosted, data from LINZ Data Service)
+  layer_id: 0
+  query_url: https://services2.arcgis.com/RS7BXJAO6ksvblJm/arcgis/rest/services/Wellington_Bathymetry_WFL1/FeatureServer/0/query
+  attribution: "Greater Wellington Regional Council / LINZ Data Service — depth contours (CC BY 4.0 for LINZ data)"
+  source_url: https://www.arcgis.com/home/item.html?id=300f9020a90e461792cd7397115f44c6
+  margin_m: 5000
+  sample_spacing_m: 50
+
+raw_dir: data/raw/bathymetry
+output_dir: data/processed/depth
+output_name: wellington-harbour-depth
+
+sampling:
+  requests_per_second: 10
+  concurrency: 6
+  timeout_seconds: 30
+  max_attempts: 4
