@@ -62,12 +62,14 @@ def load_tide_hydro(
         v_layers = np.repeat(v[index][None, :, :], grid.n_sigma, axis=0)
         hydro_states.append(HydroState(u=u_layers, v=v_layers, zeta=eta[index]))
     scenario = ScenarioRef.model_validate(metadata["scenario"])
+    tide_datum_m = float(metadata.get("tide", {}).get("mean_sea_level_m", 0.0))
     return (
         str(metadata["run_id"]),
         scenario,
         times,
         tuple(hydro_states),
         TIDE_DISCLAIMER,
+        tide_datum_m,
     )
 
 
@@ -85,15 +87,26 @@ class DemoRun:
     water_mask_hires_path: Path | None = None
     depth: np.ndarray | None = None
     disclaimer: str = DEMO_DISCLAIMER
+    tide_heights_m: tuple[float, ...] = ()
+
+
+def _mean_water_level_m(zeta: np.ndarray, water_mask: np.ndarray | None) -> float:
+    values = np.asarray(zeta, dtype=np.float64)
+    if water_mask is not None and water_mask.shape == values.shape and bool(water_mask.any()):
+        values = values[water_mask]
+    else:
+        values = values[np.isfinite(values)]
+    return float(values.mean()) if values.size else 0.0
 
 
 def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
     config = load_site_config(Path(config_path))
     grid = config.site
 
+    tide_datum_m = 0.0
     modeled = load_tide_hydro(config.hydro_run, grid)
     if modeled is not None:
-        run_id, scenario, times, hydro, disclaimer = modeled
+        run_id, scenario, times, hydro, disclaimer, tide_datum_m = modeled
     else:
         n_times = len(config.times_hours)
         if n_times == 0:
@@ -115,6 +128,10 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
     water_mask = load_water_mask(config.water_mask, grid)
     water_mask_hires_path = resolve_data_path(config.water_mask_hires)
     depth = load_depth_grid(config.depth_grid, grid)
+    tide_heights_m = tuple(
+        round(_mean_water_level_m(state.zeta, water_mask) + tide_datum_m, 3)
+        for state in hydro
+    )
     return DemoRun(
         run_id=run_id,
         site=grid,
@@ -128,6 +145,7 @@ def build_demo_run(config_path: Path | str = DEFAULT_SITE_CONFIG) -> DemoRun:
         water_mask_hires_path=water_mask_hires_path,
         depth=depth,
         disclaimer=disclaimer,
+        tide_heights_m=tide_heights_m,
     )
 
 

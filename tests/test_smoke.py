@@ -26,6 +26,7 @@ def test_demo_slice_and_point_contract():
     assert run.scenario.mode in {"synthetic", "forecast", "replay"}
     assert len(grid.sigma_centers) == grid.n_sigma
     assert {"north", "south", "east", "west"} <= set(grid.wgs84_bounds)
+    assert len(run.tide_heights_m) == len(run.times)
 
     presence = service.slice(
         run_id,

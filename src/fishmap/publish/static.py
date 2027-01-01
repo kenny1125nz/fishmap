@@ -89,6 +89,7 @@ def export_static_site(
         species=run.species,
         variables=variables_for_run(run.depth is not None),
         disclaimer=run.disclaimer,
+        tide_heights_m=list(run.tide_heights_m),
     )
     _write_json(data_dir / "run.json", summary.model_dump(mode="json"))
     if run.water_mask_hires_path is not None and run.water_mask_hires_path.exists():

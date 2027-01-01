@@ -59,9 +59,11 @@ Config: `configs/runs/wellington-tide.yaml`.
   pipeline use it for currents; otherwise the synthetic field is used as a
   fallback.
 - Viewer note: forecast time is a large floating, time-proportional slider at
-  the bottom of the page covering the full week. Today's region has 15-minute
-  tick marks; other days use 3-hourly steps. Day labels are clickable, and the
-  play/pause button advances every 0.5 s for the long timeline. Current speed
+  the bottom of the page covering the full week, with the modelled tide height
+  drawn as a wave behind the slider and the short `HH:MM` time below the
+  play/pause button. Today's region has 15-minute tick marks; other days use
+  3-hourly steps. Day labels are clickable, and the play/pause button advances
+  every 0.5 s for the long timeline. Current speed
   uses a smooth square-root colour scale from 0 to 0.50 m/s (labelled
   `√ scale`), so weak basin currents and strong choke currents share one
   continuous gradient without clipping. The viewer displays current speeds in

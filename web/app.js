@@ -2797,6 +2797,98 @@ function nearestTimeIndex(minutes) {
   return nearest;
 }
 
+function drawTideWave() {
+  const canvas = $("tide-wave");
+  const slider = $("time-slider");
+  const heights = state.run?.tide_heights_m;
+  const minutes = state.timeMinutes;
+  if (
+    !canvas ||
+    !slider ||
+    !Array.isArray(heights) ||
+    heights.length < 2 ||
+    heights.length !== minutes.length
+  ) {
+    return;
+  }
+  const wrap = canvas.parentElement;
+  const width = wrap?.clientWidth ?? 0;
+  const height = wrap?.clientHeight ?? 0;
+  if (!width || !height) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  const finite = heights.filter((value) => Number.isFinite(value));
+  if (finite.length < 2) return;
+  const low = Math.min(...finite);
+  const high = Math.max(...finite);
+  const span = high - low || 1;
+  const total = Math.max(1, state.timeSpanMinutes);
+  const padY = 8;
+  const yFor = (value) =>
+    padY + (1 - (value - low) / span) * (height - padY * 2);
+  const points = heights.map((value, index) => ({
+    x: (minutes[index] / total) * width,
+    y: yFor(value),
+  }));
+
+  const traceWave = () => {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let index = 1; index < points.length - 1; index += 1) {
+      const midX = (points[index].x + points[index + 1].x) / 2;
+      const midY = (points[index].y + points[index + 1].y) / 2;
+      ctx.quadraticCurveTo(points[index].x, points[index].y, midX, midY);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last.x, last.y);
+  };
+
+  traceWave();
+  ctx.lineTo(width, height);
+  ctx.lineTo(0, height);
+  ctx.closePath();
+  const fill = ctx.createLinearGradient(0, 0, 0, height);
+  fill.addColorStop(0, "rgba(56, 189, 248, 0.24)");
+  fill.addColorStop(1, "rgba(37, 99, 235, 0.1)");
+  ctx.fillStyle = fill;
+  ctx.fill();
+
+  traceWave();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(37, 99, 235, 0.68)";
+  ctx.stroke();
+
+  const currentMinutes = Math.max(0, Math.min(total, Number(slider.value) || 0));
+  const currentX = (currentMinutes / total) * width;
+  let markerIndex = 0;
+  while (
+    markerIndex < points.length - 2 &&
+    points[markerIndex + 1].x < currentX
+  ) {
+    markerIndex += 1;
+  }
+  const p0 = points[markerIndex];
+  const p1 = points[Math.min(points.length - 1, markerIndex + 1)];
+  const dx = p1.x - p0.x || 1;
+  const fraction = Math.max(0, Math.min(1, (currentX - p0.x) / dx));
+  const currentY = p0.y + (p1.y - p0.y) * fraction;
+  ctx.beginPath();
+  ctx.arc(currentX, currentY, 4, 0, Math.PI * 2);
+  ctx.fillStyle = "#1d4ed8";
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+}
+
 function updateTimeUI() {
   const slider = $("time-slider");
   const times = state.run?.times ?? [];
@@ -2804,8 +2896,15 @@ function updateTimeUI() {
   const index = state.timeIndex;
   const iso = times[index];
   const key = dateKey(iso);
-  $("time-readout").textContent = formatTime(iso);
-  slider.setAttribute("aria-valuetext", formatTime(iso));
+  $("time-readout").textContent = shortTime(iso);
+  const tideHeight = state.run?.tide_heights_m?.[index];
+  const tideText = Number.isFinite(tideHeight)
+    ? `, tide height ${tideHeight.toFixed(2)} metres`
+    : "";
+  slider.setAttribute("aria-valuetext", `${formatTime(iso)}${tideText}`);
+  if (Number.isFinite(tideHeight)) {
+    slider.title = `Tide height ${tideHeight.toFixed(2)} m`;
+  }
   const rawProgress =
     state.timeSpanMinutes > 0 ? (Number(slider.value) / state.timeSpanMinutes) * 100 : 0;
   const progress = Math.max(0, Math.min(100, rawProgress));
@@ -2816,6 +2915,7 @@ function updateTimeUI() {
   document.querySelectorAll(".time-day").forEach((day) => {
     day.classList.toggle("active", day.dataset.day === key);
   });
+  drawTideWave();
 }
 
 function setTimeIndex(index, load = true) {
@@ -2911,11 +3011,14 @@ function observeResize() {
     drawProfile();
     drawDetailProfile();
     drawDetailStructure();
+    drawTideWave();
   });
   observer.observe($("profile-canvas"));
   observer.observe($("detail-profile-canvas"));
   observer.observe($("structure-canvas"));
   observer.observe($("structure-gl-canvas"));
+  const tideWave = $("tide-wave");
+  if (tideWave?.parentElement) observer.observe(tideWave.parentElement);
 }
 
 function bindEvents() {
@@ -3143,7 +3246,7 @@ async function loadSlice() {
     }
 
     setStatus(
-      `${slice.label} · ${formatTime(slice.time)} · ${slice.nx} × ${slice.ny} cells · click a cell`,
+      `${slice.label} · ${slice.nx} × ${slice.ny} cells · click a cell`,
     );
     updateFieldOverlay(slice);
     state.arrowLayer?.setSlice(slice);

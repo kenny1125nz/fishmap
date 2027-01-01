@@ -55,6 +55,7 @@ class QueryService:
             species=run.species,
             variables=variables_for_run(run.depth is not None),
             disclaimer=run.disclaimer,
+            tide_heights_m=list(run.tide_heights_m),
         )
 
     def list_runs(self) -> list[RunSummary]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fishmap.contracts.fields import VariableMeta
 from fishmap.contracts.grid import GridSpec
@@ -28,3 +28,4 @@ class RunSummary(BaseModel):
     species: list[SpeciesSpec]
     variables: list[VariableMeta]
     disclaimer: str
+    tide_heights_m: list[float] = Field(default_factory=list)

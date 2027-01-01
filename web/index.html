@@ -148,16 +148,18 @@
   </aside>
 
   <div class="panel timeline-panel" role="group" aria-label="Forecast time">
-    <button type="button" id="time-play" class="time-play" aria-label="Play time steps" title="Play through forecast times">▶</button>
+    <div class="time-play-group">
+      <button type="button" id="time-play" class="time-play" aria-label="Play time steps" title="Play through forecast times">▶</button>
+      <span id="time-readout" class="time-readout">—</span>
+    </div>
     <div class="timeline-main">
-      <div class="timeline-head">
-        <span class="timeline-label">Forecast time</span>
-        <span id="time-readout" class="time-readout">—</span>
-        <span id="map-status" class="timeline-status" role="status">Loading…</span>
+      <div class="time-slider-wrap">
+        <canvas id="tide-wave" class="tide-wave" aria-hidden="true"></canvas>
+        <input id="time-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Forecast time">
       </div>
-      <input id="time-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Forecast time">
       <div id="time-ticks" class="time-ticks" aria-hidden="true"></div>
       <div id="time-days" class="time-days" aria-hidden="true"></div>
+      <span id="map-status" class="timeline-status" role="status">Loading…</span>
     </div>
   </div>
 
