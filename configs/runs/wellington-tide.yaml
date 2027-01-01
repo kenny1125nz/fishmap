@@ -13,16 +13,13 @@ tide:
   attribution: "Tide predictions: Toitū Te Whenua Land Information New Zealand (LINZ), CC BY 4.0"
 
 simulation:
-  # 48 h spin-up, then a full week: 15-minute steps for today (1 Jan), then 3-hourly.
+  # 48 h spin-up, then a full week at 15-minute output resolution.
   start: "2026-12-30T00:00:00+13:00"
   end: "2027-01-08T00:00:00+13:00"
   output_groups:
     - start: "2027-01-01T00:00:00+13:00"
-      end: "2027-01-01T23:45:00+13:00"
-      interval_minutes: 15
-    - start: "2027-01-02T00:00:00+13:00"
       end: "2027-01-08T00:00:00+13:00"
-      interval_hours: 3
+      interval_minutes: 15
   dt_seconds: 4.0
   gravity: 9.81
   drag_coefficient: 0.0025

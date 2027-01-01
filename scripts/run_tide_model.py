@@ -9,8 +9,8 @@ Drivers:
 
 Outputs a depth-averaged (barotropic) tide run with 2D surface elevation and
 east/north currents at the configured output times (by default 15-minute steps
-for the first day, then 3-hourly for the rest of a week). It does not include
-wind, waves, stratification, or vertical shear yet. Not for navigation.
+across the full week). It does not include wind, waves, stratification, or
+vertical shear yet. Not for navigation.
 """
 
 from __future__ import annotations
