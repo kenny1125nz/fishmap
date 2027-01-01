@@ -75,6 +75,29 @@ The static export writes compact JSON bundles under `dist/data/` (time + species
 bundles are loaded lazily) and copies the same viewer files. `dist/` is
 gitignored.
 
+## Map data
+
+The viewer loads the LINZ Aerial basemap directly in the browser from LINZ
+Basemaps Web Mercator tiles using Standard Access (the same official layer Sea
+Map uses). The Standard Access dynamic key is generated in the browser and
+stored in `localStorage`; no secret or proxy is needed. The viewer requires
+visible attribution:
+
+> Aerial imagery: © LINZ CC BY 4.0 · Imagery Basemap contributors
+
+Leaflet 1.9.4 is vendored under `web/vendor/leaflet/` (BSD-2-Clause).
+
+A local tile cache for Wellington Harbour (Web Mercator, zooms 10–17) is being
+kept as an offline fallback and can be fetched or resumed with:
+
+```bash
+python scripts/fetch_linz_aerial.py
+```
+
+It uses LINZ Basemaps Standard Access and stores tiles under
+`data/raw/linz/aerial/`. See `configs/sources/linz-aerial-wellington-harbour.yaml`
+and `data/README.md`. Imagery dates vary by tile; not for navigation.
+
 ## Tests
 
 The project deliberately keeps tests minimal; see the testing section in

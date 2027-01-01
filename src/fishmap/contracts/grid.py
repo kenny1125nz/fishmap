@@ -1,6 +1,60 @@
 from __future__ import annotations
 
+import math
+
 from pydantic import BaseModel, Field, computed_field
+
+# NZTM2000 (EPSG:2193) Transverse Mercator parameters, GRS80 ellipsoid.
+_NZTM_A = 6378137.0
+_NZTM_F = 1.0 / 298.257222101
+_NZTM_E2 = _NZTM_F * (2.0 - _NZTM_F)
+_NZTM_LON0 = math.radians(173.0)
+_NZTM_K0 = 0.9996
+_NZTM_X0 = 1600000.0
+_NZTM_Y0 = 10000000.0
+
+
+def nztm2000_to_wgs84(easting: float, northing: float) -> tuple[float, float]:
+    """Convert NZTM2000 easting/northing to (latitude, longitude) in degrees."""
+    x = easting - _NZTM_X0
+    y = northing - _NZTM_Y0
+    e2 = _NZTM_E2
+
+    m = y / _NZTM_K0
+    e1 = (1.0 - math.sqrt(1.0 - e2)) / (1.0 + math.sqrt(1.0 - e2))
+    mu = m / (_NZTM_A * (1.0 - e2 / 4.0 - 3.0 * e2**2 / 64.0 - 5.0 * e2**3 / 256.0))
+    phi1 = (
+        mu
+        + (3.0 * e1 / 2.0 - 27.0 * e1**3 / 32.0) * math.sin(2.0 * mu)
+        + (21.0 * e1**2 / 16.0 - 55.0 * e1**4 / 32.0) * math.sin(4.0 * mu)
+        + (151.0 * e1**3 / 96.0) * math.sin(6.0 * mu)
+        + (1097.0 * e1**4 / 512.0) * math.sin(8.0 * mu)
+    )
+    sin_phi1 = math.sin(phi1)
+    cos_phi1 = math.cos(phi1)
+    tan_phi1 = math.tan(phi1)
+    c1 = e2 / (1.0 - e2) * cos_phi1**2
+    t1 = tan_phi1**2
+    n1 = _NZTM_A / math.sqrt(1.0 - e2 * sin_phi1**2)
+    r1 = _NZTM_A * (1.0 - e2) / (1.0 - e2 * sin_phi1**2) ** 1.5
+    d = x / (n1 * _NZTM_K0)
+    ep2 = e2 / (1.0 - e2)
+
+    phi = phi1 - (n1 * tan_phi1 / r1) * (
+        d**2 / 2.0
+        - (5.0 + 3.0 * t1 + 10.0 * c1 - 4.0 * c1**2 - 9.0 * ep2) * d**4 / 24.0
+        + (61.0 + 90.0 * t1 + 298.0 * c1 + 45.0 * t1**2 - 252.0 * ep2 - 3.0 * c1**2)
+        * d**6
+        / 720.0
+    )
+    lam = _NZTM_LON0 + (
+        d
+        - (1.0 + 2.0 * t1 + c1) * d**3 / 6.0
+        + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1**2 + 8.0 * ep2 + 24.0 * t1**2)
+        * d**5
+        / 120.0
+    ) / cos_phi1
+    return math.degrees(phi), math.degrees(lam)
 
 
 class GridSpec(BaseModel):
@@ -32,3 +86,25 @@ class GridSpec(BaseModel):
     @property
     def bounds(self) -> tuple[float, float, float, float]:
         return (self.x0, self.y0, self.x0 + self.nx * self.dx, self.y0 + self.ny * self.dy)
+
+    @computed_field
+    @property
+    def wgs84_bounds(self) -> dict[str, float]:
+        """Geographic bounds for positioning the grid on a web map."""
+        if self.crs != "EPSG:2193":
+            raise ValueError(f"wgs84_bounds is only implemented for EPSG:2193, got {self.crs}")
+        min_x, min_y, max_x, max_y = self.bounds
+        corners = [
+            nztm2000_to_wgs84(min_x, min_y),
+            nztm2000_to_wgs84(max_x, min_y),
+            nztm2000_to_wgs84(min_x, max_y),
+            nztm2000_to_wgs84(max_x, max_y),
+        ]
+        lats = [lat for lat, _ in corners]
+        lons = [lon for _, lon in corners]
+        return {
+            "north": max(lats),
+            "south": min(lats),
+            "west": min(lons),
+            "east": max(lons),
+        }

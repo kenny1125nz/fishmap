@@ -6,6 +6,11 @@ const state = {
   point: null,
   sliceToken: 0,
   pointToken: 0,
+  map: null,
+  fieldOverlay: null,
+  arrowLayer: null,
+  selectedMarker: null,
+  tileErrorShown: false,
 };
 
 const UI_VARIABLES = ["current_speed", "presence"];
@@ -32,9 +37,10 @@ const PALETTES = {
   ],
 };
 
-const NO_DATA_RGB = [203, 213, 225];
-
 const $ = (id) => document.getElementById(id);
+
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const LINZ_KEY_STORAGE = "fishmap.linz.standardKey.v1";
 
 async function fetchJSON(url) {
   const response = await fetch(url);
@@ -287,6 +293,276 @@ function sampleColor(colors, value) {
   ];
 }
 
+function getLinzStandardKey() {
+  // LINZ Standard Access keys are client-generated ULIDs with a leading "c",
+  // valid for 30 days. This follows the same approach as basemaps.linz.govt.nz.
+  try {
+    const saved = JSON.parse(localStorage.getItem(LINZ_KEY_STORAGE) || "null");
+    if (
+      saved &&
+      typeof saved.key === "string" &&
+      /^c[0-9a-hjkmnp-tv-z]{26}$/.test(saved.key) &&
+      Date.now() - saved.created < 30 * 24 * 60 * 60 * 1000
+    ) {
+      return saved.key;
+    }
+  } catch {
+    // Ignore storage errors and generate a fresh key.
+  }
+
+  let timestamp = Date.now();
+  const timePart = [];
+  for (let index = 0; index < 10; index += 1) {
+    timePart.push(CROCKFORD[timestamp % 32]);
+    timestamp = Math.floor(timestamp / 32);
+  }
+  const random = new Uint8Array(16);
+  crypto.getRandomValues(random);
+  const randomPart = Array.from(random, (value) => CROCKFORD[value % 32]).join("");
+  const key = `c${timePart.reverse().join("")}${randomPart}`.toLowerCase();
+  try {
+    localStorage.setItem(LINZ_KEY_STORAGE, JSON.stringify({ key, created: Date.now() }));
+  } catch {
+    // Local storage may be unavailable; the key still works for this page view.
+  }
+  return key;
+}
+
+function gridGeoBounds() {
+  const bounds = state.run.site.wgs84_bounds;
+  return L.latLngBounds([bounds.south, bounds.west], [bounds.north, bounds.east]);
+}
+
+function gridProjectionFrame(slice, bounds) {
+  return {
+    nw: L.CRS.EPSG3857.project(bounds.getNorthWest()),
+    se: L.CRS.EPSG3857.project(bounds.getSouthEast()),
+    nx: slice.nx,
+    ny: slice.ny,
+  };
+}
+
+function cellLatLng(frame, i, j) {
+  const px = frame.nw.x + ((i + 0.5) / frame.nx) * (frame.se.x - frame.nw.x);
+  const py = frame.se.y + ((j + 0.5) / frame.ny) * (frame.nw.y - frame.se.y);
+  return state.map.unproject(L.point(px, py));
+}
+
+function buildFieldCanvas(slice) {
+  const canvas = document.createElement("canvas");
+  canvas.width = slice.nx;
+  canvas.height = slice.ny;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(slice.nx, slice.ny);
+  const colors = paletteFor(slice.variable);
+  const [low, high] = slice.value_range;
+  const span = high - low || 1;
+
+  for (let j = 0; j < slice.ny; j++) {
+    const imageRow = slice.ny - 1 - j; // north is up in the image
+    for (let i = 0; i < slice.nx; i++) {
+      const index = j * slice.nx + i;
+      const p = (imageRow * slice.nx + i) * 4;
+      const value = slice.values[index];
+      if (value === null || value === undefined || !slice.mask[index]) {
+        image.data[p + 3] = 0; // no-data cells let the aerial basemap show through
+        continue;
+      }
+      const color = sampleColor(colors, (value - low) / span);
+      image.data[p] = Math.round(color[0]);
+      image.data[p + 1] = Math.round(color[1]);
+      image.data[p + 2] = Math.round(color[2]);
+      image.data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+function updateFieldOverlay(slice) {
+  if (!state.map) return;
+  const bounds = gridGeoBounds();
+  const url = buildFieldCanvas(slice).toDataURL("image/png");
+  if (!state.fieldOverlay) {
+    state.fieldOverlay = L.imageOverlay(url, bounds, {
+      pane: "fieldPane",
+      opacity: 0.82,
+      interactive: false,
+      className: "field-overlay",
+    }).addTo(state.map);
+  } else {
+    state.fieldOverlay.setBounds(bounds);
+    state.fieldOverlay.setUrl(url);
+  }
+}
+
+function updateSelectedMarker() {
+  if (!state.selectedMarker || !state.selected || !state.slice || !state.map) return;
+  const bounds = gridGeoBounds();
+  const frame = gridProjectionFrame(state.slice, bounds);
+  state.selectedMarker.setLatLng(cellLatLng(frame, state.selected.i, state.selected.j));
+}
+
+const ArrowLayer = window.L
+  ? L.Layer.extend({
+      onAdd(map) {
+        this._map = map;
+        this._canvas = L.DomUtil.create("canvas", "fishmap-arrows");
+        this._canvas.style.pointerEvents = "none";
+        const pane = map.getPane("arrowPane") || map.getPane("overlayPane");
+        pane.appendChild(this._canvas);
+        map.on("moveend zoomend resize viewreset", this.redraw, this);
+        this.redraw();
+      },
+      onRemove(map) {
+        map.off("moveend zoomend resize viewreset", this.redraw, this);
+        if (this._canvas?.parentNode) this._canvas.parentNode.removeChild(this._canvas);
+        this._canvas = null;
+        this._map = null;
+      },
+      setSlice(slice) {
+        this._slice = slice;
+        this.redraw();
+      },
+      redraw() {
+        const map = this._map;
+        const canvas = this._canvas;
+        if (!map || !canvas) return;
+        const size = map.getSize();
+        L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(size.x * dpr);
+        canvas.height = Math.round(size.y * dpr);
+        canvas.style.width = `${size.x}px`;
+        canvas.style.height = `${size.y}px`;
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.x, size.y);
+
+        const slice = this._slice;
+        if (!slice?.vectors || !$("vectors-toggle").checked) return;
+        const { nx, ny, vectors } = slice;
+        const stride = Math.max(6, Math.round(Math.min(nx, ny) / 10));
+        let maxSpeed = 0;
+        for (let k = 0; k < vectors.u.length; k++) {
+          maxSpeed = Math.max(maxSpeed, Math.hypot(vectors.u[k], vectors.v[k]));
+        }
+        if (maxSpeed < 1e-9) return;
+
+        const bounds = gridGeoBounds();
+        const frame = gridProjectionFrame(slice, bounds);
+        const cellPoint = (i, j) => {
+          const latlng = cellLatLng(frame, i, j);
+          return map.latLngToContainerPoint(latlng);
+        };
+        const p0 = cellPoint(0, 0);
+        const p1 = cellPoint(1, 0);
+        const p2 = cellPoint(0, 1);
+        const cellPx = Math.max(
+          Math.hypot(p1.x - p0.x, p1.y - p0.y),
+          Math.hypot(p2.x - p0.x, p2.y - p0.y),
+        );
+        const arrowScale = (0.72 * stride * cellPx) / maxSpeed;
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.shadowColor = "rgba(2, 6, 23, 0.65)";
+        ctx.shadowBlur = 3;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+        ctx.lineWidth = Math.max(1.1, cellPx * 0.16);
+
+        for (let j = Math.floor(stride / 2); j < ny; j += stride) {
+          for (let i = Math.floor(stride / 2); i < nx; i += stride) {
+            const index = j * nx + i;
+            const u = vectors.u[index];
+            const v = vectors.v[index];
+            if (u === null || v === null) continue;
+            const speed = Math.hypot(u, v);
+            if (speed < 0.02) continue;
+
+            const p = cellPoint(i, j);
+            const dx = u * arrowScale;
+            const dy = -v * arrowScale;
+            const x0 = p.x - dx / 2;
+            const y0 = p.y - dy / 2;
+            const x1 = p.x + dx / 2;
+            const y1 = p.y + dy / 2;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+
+            const angle = Math.atan2(dy, dx);
+            const head = Math.max(3.5, Math.min(7, Math.hypot(dx, dy) * 0.32));
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(
+              x1 - head * Math.cos(angle - Math.PI / 6),
+              y1 - head * Math.sin(angle - Math.PI / 6),
+            );
+            ctx.lineTo(
+              x1 - head * Math.cos(angle + Math.PI / 6),
+              y1 - head * Math.sin(angle + Math.PI / 6),
+            );
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      },
+    })
+  : null;
+
+function setupMap() {
+  if (!window.L || !ArrowLayer) throw new Error("Map library failed to load");
+  const map = L.map("map", {
+    zoomControl: false,
+    attributionControl: false,
+    minZoom: 9,
+    maxZoom: 18,
+    preferCanvas: true,
+  });
+  L.control.zoom({ position: "bottomleft" }).addTo(map);
+  for (const [name, zIndex] of [["fieldPane", 420], ["arrowPane", 430]]) {
+    map.createPane(name);
+    const pane = map.getPane(name);
+    pane.style.zIndex = String(zIndex);
+    pane.style.pointerEvents = "none";
+  }
+
+  const key = getLinzStandardKey();
+  const aerial = L.tileLayer(
+    `https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api=${encodeURIComponent(key)}`,
+    { minZoom: 9, maxZoom: 22, maxNativeZoom: 22, tileSize: 256 },
+  );
+  aerial.on("tileerror", () => {
+    if (!state.tileErrorShown) {
+      state.tileErrorShown = true;
+      setStatus("Some LINZ aerial tiles failed to load — check your connection.", true);
+    }
+  });
+  aerial.addTo(map);
+  state.map = map;
+
+  const bounds = gridGeoBounds();
+  const wide = window.matchMedia("(min-width: 901px)").matches;
+  map.fitBounds(
+    bounds,
+    wide
+      ? { paddingTopLeft: [336, 24], paddingBottomRight: [356, 24] }
+      : { paddingTopLeft: [12, 130], paddingBottomRight: [12, 96] },
+  );
+
+  state.arrowLayer = new ArrowLayer().addTo(map);
+  state.selectedMarker = L.marker(bounds.getCenter(), {
+    interactive: false,
+    keyboard: false,
+    icon: L.divIcon({ className: "selected-cell-marker", iconSize: [18, 18] }),
+  }).addTo(map);
+  map.on("click", onMapClick);
+}
+
 function setStatus(text, isError = false) {
   const status = $("map-status");
   status.textContent = text;
@@ -338,11 +614,7 @@ function populateControls() {
 }
 
 function observeResize() {
-  const observer = new ResizeObserver(() => {
-    drawMap();
-    drawProfile();
-  });
-  observer.observe($("map-wrap"));
+  const observer = new ResizeObserver(() => drawProfile());
   observer.observe($("profile-canvas"));
 }
 
@@ -350,8 +622,7 @@ function bindEvents() {
   for (const id of ["species-select", "time-select", "variable-select", "sigma-select"]) {
     $(id).addEventListener("change", () => loadSlice());
   }
-  $("vectors-toggle").addEventListener("change", () => drawMap());
-  $("map-canvas").addEventListener("click", onMapClick);
+  $("vectors-toggle").addEventListener("change", () => state.arrowLayer?.redraw());
 }
 
 function setPanelExpanded(button, expanded) {
@@ -375,8 +646,8 @@ function initPanels() {
       if (expanded) {
         // The profile canvas has zero size while hidden; draw after layout.
         requestAnimationFrame(() => {
-          drawMap();
           drawProfile();
+          state.arrowLayer?.redraw();
         });
       }
     });
@@ -392,6 +663,7 @@ async function init() {
     }
     state.run = runs[0];
     populateControls();
+    setupMap();
     bindEvents();
     initPanels();
     observeResize();
@@ -427,7 +699,9 @@ async function loadSlice() {
     setStatus(
       `${slice.label} · ${formatTime(slice.time)} · ${slice.nx} × ${slice.ny} cells · click a cell`,
     );
-    drawMap();
+    updateFieldOverlay(slice);
+    state.arrowLayer?.setSlice(slice);
+    updateSelectedMarker();
     await loadPoint();
   } catch (error) {
     if (token !== state.sliceToken) return;
@@ -444,175 +718,24 @@ function updateLegend(slice) {
   $("legend-bar").style.background = legendGradient(slice.variable);
 }
 
-function getMapView(slice, width, height) {
-  // Cover the full viewport while keeping cells square; crop overflow evenly.
-  const scale = Math.max(width / slice.nx, height / slice.ny);
-  const mapWidth = slice.nx * scale;
-  const mapHeight = slice.ny * scale;
-  return {
-    scale,
-    mapWidth,
-    mapHeight,
-    offsetX: (width - mapWidth) / 2,
-    offsetY: (height - mapHeight) / 2,
-  };
-}
-
-function drawMap() {
-  const canvas = $("map-canvas");
-  const wrap = $("map-wrap");
-  const slice = state.slice;
-  const width = wrap.clientWidth;
-  const height = wrap.clientHeight;
-  if (!slice || width === 0 || height === 0) return;
-
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-
-  const view = getMapView(slice, width, height);
-
-  const image = new ImageData(slice.nx, slice.ny);
-  const colors = paletteFor(slice.variable);
-  const [low, high] = slice.value_range;
-  const span = high - low || 1;
-
-  for (let j = 0; j < slice.ny; j++) {
-    const imageRow = slice.ny - 1 - j; // north is up
-    for (let i = 0; i < slice.nx; i++) {
-      const index = j * slice.nx + i;
-      const p = (imageRow * slice.nx + i) * 4;
-      const value = slice.values[index];
-      if (value === null || value === undefined || !slice.mask[index]) {
-        image.data[p] = NO_DATA_RGB[0];
-        image.data[p + 1] = NO_DATA_RGB[1];
-        image.data[p + 2] = NO_DATA_RGB[2];
-        image.data[p + 3] = 255;
-        continue;
-      }
-      const color = sampleColor(colors, (value - low) / span);
-      image.data[p] = Math.round(color[0]);
-      image.data[p + 1] = Math.round(color[1]);
-      image.data[p + 2] = Math.round(color[2]);
-      image.data[p + 3] = 255;
-    }
-  }
-
-  const offscreen = document.createElement("canvas");
-  offscreen.width = slice.nx;
-  offscreen.height = slice.ny;
-  offscreen.getContext("2d").putImageData(image, 0, 0);
-
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(offscreen, view.offsetX, view.offsetY, view.mapWidth, view.mapHeight);
-
-  if ($("vectors-toggle").checked && slice.vectors) {
-    drawVectors(ctx, slice, view);
-  }
-  if (state.selected) {
-    drawSelectedMarker(ctx, slice, state.selected, view);
-  }
-}
-
-function drawVectors(ctx, slice, view) {
-  const { nx, ny, vectors } = slice;
-  const stride = Math.max(6, Math.round(Math.min(nx, ny) / 9));
-
-  let maxSpeed = 0;
-  for (let k = 0; k < vectors.u.length; k++) {
-    maxSpeed = Math.max(maxSpeed, Math.hypot(vectors.u[k], vectors.v[k]));
-  }
-  if (maxSpeed < 1e-9) return;
-
-  const arrowScale = (0.72 * stride * view.scale) / maxSpeed;
-  ctx.save();
-  ctx.lineCap = "round";
-  ctx.shadowColor = "rgba(2, 6, 23, 0.65)";
-  ctx.shadowBlur = 3;
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-  ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-  ctx.lineWidth = Math.max(1.1, view.scale * 0.16);
-
-  for (let j = Math.floor(stride / 2); j < ny; j += stride) {
-    for (let i = Math.floor(stride / 2); i < nx; i += stride) {
-      const index = j * nx + i;
-      const u = vectors.u[index];
-      const v = vectors.v[index];
-      if (u === null || v === null) continue;
-      const speed = Math.hypot(u, v);
-      if (speed < 0.02) continue;
-
-      const cx = view.offsetX + (i + 0.5) * view.scale;
-      const cy = view.offsetY + (ny - j - 0.5) * view.scale;
-      const dx = u * arrowScale;
-      const dy = -v * arrowScale;
-      const x0 = cx - dx / 2;
-      const y0 = cy - dy / 2;
-      const x1 = cx + dx / 2;
-      const y1 = cy + dy / 2;
-
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-
-      const angle = Math.atan2(dy, dx);
-      const head = Math.max(3.5, Math.min(7, Math.hypot(dx, dy) * 0.32));
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(
-        x1 - head * Math.cos(angle - Math.PI / 6),
-        y1 - head * Math.sin(angle - Math.PI / 6),
-      );
-      ctx.lineTo(
-        x1 - head * Math.cos(angle + Math.PI / 6),
-        y1 - head * Math.sin(angle + Math.PI / 6),
-      );
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function drawSelectedMarker(ctx, slice, selected, view) {
-  const cx = view.offsetX + (selected.i + 0.5) * view.scale;
-  const cy = view.offsetY + (slice.ny - selected.j - 0.5) * view.scale;
-  ctx.save();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
-  ctx.beginPath();
-  ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.arc(cx, cy, 2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
 function onMapClick(event) {
   const slice = state.slice;
-  if (!slice) return;
-  const rect = $("map-canvas").getBoundingClientRect();
-  const view = getMapView(slice, rect.width, rect.height);
-  const px = event.clientX - rect.left;
-  const py = event.clientY - rect.top;
-  const i = Math.floor((px - view.offsetX) / view.scale);
-  const imageRow = Math.floor((py - view.offsetY) / view.scale);
-  if (i < 0 || i >= slice.nx || imageRow < 0 || imageRow >= slice.ny) return;
-  const j = slice.ny - 1 - imageRow;
+  if (!slice || !state.map) return;
+  const bounds = gridGeoBounds();
+  if (!bounds.contains(event.latlng)) return;
+
+  const frame = gridProjectionFrame(slice, bounds);
+  const projected = L.CRS.EPSG3857.project(event.latlng);
+  const i = Math.floor(
+    ((projected.x - frame.nw.x) / (frame.se.x - frame.nw.x)) * slice.nx,
+  );
+  const j = Math.floor(
+    ((projected.y - frame.se.y) / (frame.nw.y - frame.se.y)) * slice.ny,
+  );
+  if (i < 0 || i >= slice.nx || j < 0 || j >= slice.ny) return;
 
   state.selected = { i, j };
-  drawMap();
+  updateSelectedMarker();
   loadPoint();
 }
 

@@ -1,0 +1,32 @@
+area_id: wellington-harbour
+description: Wellington Harbour and immediate shoreline, Web Mercator XYZ tiles
+
+source:
+  name: LINZ Basemaps
+  tileset: aerial
+  tile_matrix: WebMercatorQuad
+  format: webp
+  base_url: https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad
+  license: CC BY 4.0
+  attribution: "© LINZ CC BY 4.0; Imagery Basemap contributors"
+  attribution_urls:
+    - https://www.linz.govt.nz/linz-copyright
+    - https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data
+
+# Generous harbour + shoreline margin: roughly 19 km north-south, 16 km east-west.
+bounds:
+  north: -41.205
+  south: -41.380
+  west: 174.750
+  east: 174.940
+
+zooms: [10, 11, 12, 13, 14, 15, 16, 17]
+
+output_dir: data/raw/linz/aerial
+
+download:
+  # Stay well under the LINZ Standard Access limit of 1,000 tiles per minute.
+  requests_per_second: 10
+  concurrency: 8
+  timeout_seconds: 30
+  max_attempts: 5

@@ -4,12 +4,12 @@ site:
   crs: EPSG:2193
   datum: NZTM2000
   vertical_datum: Chart Datum (synthetic demo)
-  x0: 1747000
-  y0: 5425000
-  dx: 50
-  dy: 50
-  nx: 120
-  ny: 80
+  x0: 1746500
+  y0: 5419000
+  dx: 160
+  dy: 160
+  nx: 100
+  ny: 100
   n_sigma: 8
 
 scenario:

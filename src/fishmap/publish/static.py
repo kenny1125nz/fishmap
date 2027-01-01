@@ -65,6 +65,9 @@ def export_static_site(
             (out / name).write_text(html, encoding="utf-8")
         else:
             shutil.copy2(web / name, out / name)
+    vendor_dir = web / "vendor"
+    if vendor_dir.is_dir():
+        shutil.copytree(vendor_dir, out / "vendor", dirs_exist_ok=True)
 
     data_dir = out / "data"
     summary = RunSummary(

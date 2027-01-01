@@ -19,6 +19,7 @@ def test_demo_slice_and_point_contract():
 
     assert run.scenario.mode == "synthetic"
     assert len(grid.sigma_centers) == grid.n_sigma
+    assert {"north", "south", "east", "west"} <= set(grid.wgs84_bounds)
 
     presence = service.slice(
         run_id,
