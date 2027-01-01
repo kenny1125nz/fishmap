@@ -83,7 +83,8 @@ model name, seed and an explicit illustrative disclaimer.
 
 ## Viewer
 
-In the **Simulated 3D underwater structure** panel, the **Generate illustrative
+In the **Simulated 3D underwater structure** view (opened from the cube icon
+button beside the selected 10 m detail area), the **Generate illustrative
 underwater scene** button requests an illustration for the current detail
 box/time and selected 10 m cell (if one is selected). The image is shown with:
 
@@ -94,8 +95,8 @@ box/time and selected 10 m cell (if one is selected). The image is shown with:
   visual and context data.
 
 Clicking **Regenerate** requests a new random seed. Images are cached per
-detail box/time/cell/seed. The 3D structure view has an expand button (⤢) that
-opens a large modal canvas, and the illustration can be expanded to a large
+detail box/time/cell/seed. The 3D structure view opens in a large modal canvas
+from the map icon button, and the illustration can be expanded to a large
 modal view by clicking the image or its ⤢ button. Close with ×, backdrop click
 or Escape.
 

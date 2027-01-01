@@ -139,6 +139,14 @@ body {
   color: #ffffff;
 }
 
+.structure-pin {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 21;
+  will-change: left, top;
+}
+
 .choice-bar {
   position: absolute;
   top: 0;
@@ -193,21 +201,6 @@ body {
   border-color: var(--accent);
   background: var(--accent);
   color: #ffffff;
-}
-
-.left-stack {
-  position: fixed;
-  top: 320px;
-  left: 16px;
-  z-index: 20;
-  width: min(320px, calc(100vw - 32px));
-  max-height: calc(100dvh - 460px);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .panel {
@@ -1094,10 +1087,6 @@ h3 {
   background: var(--soft);
 }
 
-.structure-panel {
-  flex: none;
-}
-
 .structure-canvas-wrap {
   position: relative;
   width: 100%;
@@ -1317,6 +1306,31 @@ h3 {
   font-size: 12px;
 }
 
+.modal-illustration-block {
+  width: min(100%, 420px);
+  margin: 14px auto 0;
+  padding-top: 12px;
+  border-top-color: rgba(148, 163, 184, 0.22);
+}
+
+.modal-illustration-block .illustration-head h3 {
+  color: #f8fafc;
+}
+
+.modal-illustration-block .detail-status {
+  color: #cbd5e1;
+}
+
+.modal-illustration-block .illustration-wrap {
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.modal-illustration-block .panel-expand {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+}
+
 /* Details & help modal */
 
 .info-modal {
@@ -1501,15 +1515,6 @@ h3 {
     min-height: 32px;
     padding: 5px 9px;
     font-size: 11px;
-  }
-
-  .left-stack {
-    top: 288px;
-    right: 8px;
-    left: 8px;
-    width: auto;
-    max-height: 38dvh;
-    gap: 8px;
   }
 
   .map-rail {

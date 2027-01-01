@@ -33,7 +33,6 @@ const state = {
   illustrationShown: false,
   illustrationToken: 0,
   mediaModal: null,
-  showVectors: true,
   structureGLs: null,
   areaSelection: null,
   areaPreview: null,
@@ -856,7 +855,62 @@ function clearDetailPoint() {
   const profileCaption = $("detail-profile-caption");
   if (profileCaption) profileCaption.textContent = "";
   drawDetailProfile();
-  if (state.detail) drawDetailStructure();
+}
+
+function updateStructurePin() {
+  const button = $("structure-open");
+  if (!button) return;
+  const bounds = state.detailBounds;
+  const map = state.map;
+  if (!state.detail || !bounds || !map) {
+    button.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    return;
+  }
+  button.hidden = false;
+  const nw = map.latLngToContainerPoint(bounds.getNorthWest());
+  const se = map.latLngToContainerPoint(bounds.getSouthEast());
+  const mapRect = map.getContainer().getBoundingClientRect();
+  const leftEdge = mapRect.left + Math.min(nw.x, se.x);
+  const rightEdge = mapRect.left + Math.max(nw.x, se.x);
+  const topEdge = mapRect.top + Math.min(nw.y, se.y);
+  const bottomEdge = mapRect.top + Math.max(nw.y, se.y);
+  const width = button.offsetWidth || 42;
+  const height = button.offsetHeight || 42;
+  const gap = 10;
+  const margin = 8;
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  if (
+    rightEdge < 0 ||
+    leftEdge > viewportWidth ||
+    bottomEdge < 0 ||
+    topEdge > viewportHeight
+  ) {
+    button.hidden = true;
+    return;
+  }
+  const clampX = (value) =>
+    Math.max(margin, Math.min(viewportWidth - width - margin, value));
+  const clampY = (value) =>
+    Math.max(margin, Math.min(viewportHeight - height - margin, value));
+  let left;
+  let top;
+  if (rightEdge + gap + width <= viewportWidth - margin) {
+    left = rightEdge + gap;
+    top = clampY((topEdge + bottomEdge) / 2 - height / 2);
+  } else if (leftEdge - gap - width >= margin) {
+    left = leftEdge - gap - width;
+    top = clampY((topEdge + bottomEdge) / 2 - height / 2);
+  } else if (topEdge - gap - height >= margin) {
+    left = clampX((leftEdge + rightEdge) / 2 - width / 2);
+    top = topEdge - gap - height;
+  } else {
+    left = clampX((leftEdge + rightEdge) / 2 - width / 2);
+    top = clampY(bottomEdge + gap);
+  }
+  button.style.left = `${Math.round(left)}px`;
+  button.style.top = `${Math.round(top)}px`;
 }
 
 function removeDetailLayers() {
@@ -875,10 +929,7 @@ function removeDetailLayers() {
   state.detailArrowLayer?.setSlice(null);
   clearDetailPoint();
   state.detailBounds = null;
-  const structurePanel = $("structure-panel");
-  if (structurePanel) structurePanel.hidden = true;
-  const structureCaption = $("structure-caption");
-  if (structureCaption) structureCaption.textContent = "";
+  updateStructurePin();
   if (state.mediaModal) closeMediaModal();
   resetIllustration();
 }
@@ -988,7 +1039,6 @@ function renderDetailPoint(i, j) {
   }).addTo(state.map);
   $("detail-point").scrollIntoView({ block: "nearest", behavior: "smooth" });
   drawDetailProfile();
-  drawDetailStructure();
 }
 
 function drawDetailProfile() {
@@ -1150,7 +1200,6 @@ function prepareDenseStructure(result) {
       result._denseLoading = false;
       result._dense = bed ? { bed, rock } : null;
       if (state.detail === result) {
-        drawDetailStructure();
         drawModalStructureIfOpen();
       }
     })
@@ -1243,7 +1292,7 @@ function drawDenseStructure(
   result,
   glCanvas,
   overlayCanvas,
-  captionEl = $("structure-caption"),
+  captionEl = $("modal-structure-caption"),
 ) {
   const dense = result._dense;
   if (!dense?.bed) return false;
@@ -1745,12 +1794,14 @@ function drawModalStructureIfOpen() {
 
 function openStructureModal() {
   if (!state.detail) return;
+  closeChoiceBars();
+  closeDepthControl();
   state.mediaModal = "structure";
-  $("media-modal-title").textContent =
-    "Simulated 3D underwater structure (expanded)";
+  $("media-modal-title").textContent = "Simulated 3D underwater structure";
   $("modal-structure").hidden = false;
   $("modal-illustration").hidden = true;
   $("media-modal").hidden = false;
+  $("structure-open")?.setAttribute("aria-expanded", "true");
   requestAnimationFrame(() => drawModalStructureIfOpen());
 }
 
@@ -1776,6 +1827,7 @@ function closeMediaModal() {
   if (modalImage) modalImage.removeAttribute("src");
   const caption = $("modal-structure-caption");
   if (caption) caption.textContent = "";
+  $("structure-open")?.setAttribute("aria-expanded", "false");
 }
 
 function openInfoModal() {
@@ -1794,370 +1846,6 @@ function closeInfoModal() {
   modal.hidden = true;
   $("info-open").setAttribute("aria-expanded", "false");
   $("info-open").focus();
-}
-
-function drawDetailStructure() {
-  const canvas = $("structure-canvas");
-  const glCanvas = $("structure-gl-canvas");
-  const result = state.detail;
-  if (!canvas || !result || canvas.closest("[hidden]")) return;
-  if (result.bed_depth_image && !result._dense && !result._denseLoading) {
-    prepareDenseStructure(result);
-  }
-  if (result._dense && glCanvas) {
-    if (drawDenseStructure(result, glCanvas, canvas)) return;
-  }
-  if (glCanvas) glCanvas.style.display = "none";
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  if (!width || !height) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  const bg = ctx.createLinearGradient(0, 0, 0, height);
-  bg.addColorStop(0, "#0b1220");
-  bg.addColorStop(1, "#111c33");
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
-
-  const nx = result.nx;
-  const ny = result.ny;
-  const dx = result.dx;
-  const dy = result.dy;
-  const widthM = nx * dx;
-  const heightM = ny * dy;
-  const chartDepth = result.chart_depth || [];
-  let maxDepth = 2;
-  for (const value of chartDepth) {
-    if (value !== null && value !== undefined && value > maxDepth) maxDepth = value;
-  }
-  for (const value of result.depth || []) {
-    if (value !== null && value !== undefined && value > maxDepth) maxDepth = value;
-  }
-  const zExag = Math.min(3, Math.max(1.2, 12 / Math.max(maxDepth, 1)));
-  const yaw = 0.62;
-  const pitch = 0.58;
-  const cosY = Math.cos(yaw);
-  const sinY = Math.sin(yaw);
-  const sinP = Math.sin(pitch);
-  const cosP = Math.cos(pitch);
-  const raw = (px, py, z) => {
-    const xc = px - widthM / 2;
-    const yc = py - heightM / 2;
-    const rx = xc * cosY - yc * sinY;
-    const ry = xc * sinY + yc * cosY;
-    return [rx, ry * sinP - z * zExag * cosP];
-  };
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const px of [0, widthM]) {
-    for (const py of [0, heightM]) {
-      for (const z of [0, -maxDepth]) {
-        const [rx, ry] = raw(px, py, z);
-        minX = Math.min(minX, rx);
-        maxX = Math.max(maxX, rx);
-        minY = Math.min(minY, ry);
-        maxY = Math.max(maxY, ry);
-      }
-    }
-  }
-  const pad = 14;
-  const scale = Math.min(
-    (width - pad * 2) / Math.max(maxX - minX, 1e-6),
-    (height - pad * 2) / Math.max(maxY - minY, 1e-6),
-  );
-  const offsetX = width / 2 - ((minX + maxX) / 2) * scale;
-  const offsetY = height / 2 - ((minY + maxY) / 2) * scale;
-  const project = (px, py, z) => {
-    const [rx, ry] = raw(px, py, z);
-    return [offsetX + rx * scale, offsetY + ry * scale];
-  };
-  const polygon = (points, fill, stroke = null, lineWidth = 1) => {
-    ctx.beginPath();
-    points.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point[0], point[1]);
-      else ctx.lineTo(point[0], point[1]);
-    });
-    ctx.closePath();
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-    }
-  };
-  const quad = (x0, y0, x1, y1, z, fill, stroke, lineWidth) => {
-    polygon(
-      [
-        project(x0, y0, z),
-        project(x1, y0, z),
-        project(x1, y1, z),
-        project(x0, y1, z),
-      ],
-      fill,
-      stroke,
-      lineWidth,
-    );
-  };
-
-  const depthRamp = [
-    [254, 240, 138],
-    [56, 189, 248],
-    [59, 130, 246],
-    [99, 102, 241],
-  ];
-  const rgbString = (color, alpha = 1) =>
-    `rgba(${Math.round(color[0])}, ${Math.round(color[1])}, ${Math.round(color[2])}, ${alpha})`;
-  const rockFraction = result.rock_fraction || [];
-  const rockBlocked = result.rock_blocked || [];
-  const mask = result.mask || [];
-  const cells = [];
-  for (let j = 0; j < ny; j++) {
-    for (let i = 0; i < nx; i++) {
-      const xc = (i + 0.5) * dx - widthM / 2;
-      const yc = (j + 0.5) * dy - heightM / 2;
-      cells.push({
-        i,
-        j,
-        idx: j * nx + i,
-        order: xc * sinY + yc * cosY,
-      });
-    }
-  }
-  cells.sort((a, b) => a.order - b.order);
-
-  for (const cell of cells) {
-    const { i, j, idx } = cell;
-    const x0 = i * dx;
-    const x1 = (i + 1) * dx;
-    const y0 = j * dy;
-    const y1 = (j + 1) * dy;
-    if (mask[idx]) {
-      const depth =
-        result.depth[idx] ?? chartDepth[idx] ?? 0;
-      const z = -depth;
-      let color = sampleColor(depthRamp, Math.min(1, depth / 40));
-      const frac = rockFraction[idx] || 0;
-      if (frac > 0.005 && !rockBlocked[idx]) {
-        const mix = Math.min(0.65, frac * 2.0);
-        color = color.map(
-          (value, channel) => value * (1 - mix) + [219, 39, 119][channel] * mix,
-        );
-      }
-      quad(
-        x0,
-        y0,
-        x1,
-        y1,
-        z,
-        rgbString(color, 0.95),
-        "rgba(15, 23, 42, 0.28)",
-        0.5,
-      );
-    } else if (rockBlocked[idx]) {
-      const baseDepth = chartDepth[idx] ?? result.depth?.[idx] ?? 6;
-      const zBottom = -baseDepth;
-      const zTop = 0.35;
-      const c = [
-        project(x0, y0, zBottom),
-        project(x1, y0, zBottom),
-        project(x1, y1, zBottom),
-        project(x0, y1, zBottom),
-      ];
-      const t = [
-        project(x0, y0, zTop),
-        project(x1, y0, zTop),
-        project(x1, y1, zTop),
-        project(x0, y1, zTop),
-      ];
-      const sideShades = ["#9d174d", "#be185d", "#831843", "#be185d"];
-      for (let edge = 0; edge < 4; edge++) {
-        const next = (edge + 1) % 4;
-        polygon(
-          [c[edge], c[next], t[next], t[edge]],
-          sideShades[edge],
-          "rgba(15, 23, 42, 0.25)",
-          0.5,
-        );
-      }
-      polygon(t, "#f472b6", "rgba(255, 255, 255, 0.4)", 0.6);
-    } else {
-      quad(
-        x0,
-        y0,
-        x1,
-        y1,
-        0,
-        "rgba(148, 163, 184, 0.62)",
-        "rgba(15, 23, 42, 0.18)",
-        0.5,
-      );
-    }
-  }
-
-  // Translucent water surface over wet cells.
-  for (const cell of cells) {
-    if (!mask[cell.idx]) continue;
-    const { i, j } = cell;
-    quad(
-      i * dx,
-      j * dy,
-      (i + 1) * dx,
-      (j + 1) * dy,
-      0,
-      "rgba(56, 189, 248, 0.12)",
-      "rgba(186, 230, 253, 0.10)",
-      0.5,
-    );
-  }
-
-  const dp = state.detailPoint;
-  const meanBedConfidence = result.stats?.bed_confidence_mean;
-  const bedMeanNote =
-    meanBedConfidence === null || meanBedConfidence === undefined
-      ? ""
-      : ` · bed POC mean confidence ${Math.round(meanBedConfidence * 100)}%`;
-  let captionText =
-    `Bed depth, rock obstacles and translucent water surface${bedMeanNote}. Click a 10 m detail cell to show its vertical current profile.`;
-  if (dp && dp.i >= 0 && dp.i < nx && dp.j >= 0 && dp.j < ny) {
-    const idx = dp.j * nx + dp.i;
-    const xCenter = (dp.i + 0.5) * dx;
-    const yCenter = (dp.j + 0.5) * dy;
-    if (mask[idx]) {
-      const depth = result.depth[idx] ?? 0;
-      quad(
-        dp.i * dx,
-        dp.j * dy,
-        (dp.i + 1) * dx,
-        (dp.j + 1) * dy,
-        -depth,
-        null,
-        "#22d3ee",
-        2,
-      );
-      const p0 = project(xCenter, yCenter, 0);
-      const p1 = project(xCenter, yCenter, -depth);
-      ctx.save();
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = "rgba(34, 211, 238, 0.75)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(p0[0], p0[1]);
-      ctx.lineTo(p1[0], p1[1]);
-      ctx.stroke();
-      ctx.restore();
-      const layers = result.layers;
-      if (layers?.sigma && layers?.speed) {
-        const nLayers = layers.n_sigma || layers.sigma.length;
-        const minDim = Math.min(widthM, heightM);
-        for (let layerIndex = 0; layerIndex < nLayers; layerIndex++) {
-          const speed = layers.speed[layerIndex]?.[idx];
-          const u = layers.u?.[layerIndex]?.[idx];
-          const v = layers.v?.[layerIndex]?.[idx];
-          if (
-            speed === null ||
-            speed === undefined ||
-            u === null ||
-            u === undefined ||
-            v === null ||
-            v === undefined
-          ) {
-            continue;
-          }
-          const mag = Math.hypot(u, v);
-          if (mag < 1e-7) continue;
-          const sigma = layers.sigma[layerIndex];
-          const z = -sigma * depth;
-          const lenM =
-            minDim * 0.07 +
-            minDim * 0.17 * Math.min(1, speed / SPEED_SCALE_MAX);
-          const ux = u / mag;
-          const uy = v / mag;
-          const a = project(
-            xCenter - (ux * lenM) / 2,
-            yCenter - (uy * lenM) / 2,
-            z,
-          );
-          const b = project(
-            xCenter + (ux * lenM) / 2,
-            yCenter + (uy * lenM) / 2,
-            z,
-          );
-          ctx.strokeStyle = "rgba(2, 6, 23, 0.8)";
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(a[0], a[1]);
-          ctx.lineTo(b[0], b[1]);
-          ctx.stroke();
-          ctx.strokeStyle = "#fde68a";
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(a[0], a[1]);
-          ctx.lineTo(b[0], b[1]);
-          ctx.stroke();
-          const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
-          const head = 4.5;
-          ctx.beginPath();
-          ctx.moveTo(
-            b[0] - head * Math.cos(angle - Math.PI / 6),
-            b[1] - head * Math.sin(angle - Math.PI / 6),
-          );
-          ctx.lineTo(b[0], b[1]);
-          ctx.lineTo(
-            b[0] - head * Math.cos(angle + Math.PI / 6),
-            b[1] - head * Math.sin(angle + Math.PI / 6),
-          );
-          ctx.stroke();
-        }
-      }
-      const surfaceSpeed = result.layers?.speed?.[0]?.[idx];
-      const bottomSpeed =
-        result.layers?.speed?.[
-          (result.layers?.n_sigma || result.layers?.speed?.length || 1) - 1
-        ]?.[idx];
-      const bedSrc = result.bed_source?.[idx];
-      const bedConf = result.bed_confidence?.[idx];
-      const bedNote = bedSrc
-        ? ` · bed ${bedSrc}${bedConf !== null && bedConf !== undefined ? ` ${Math.round(bedConf * 100)}%` : ""}`
-        : "";
-      captionText =
-        `Cell i ${dp.i} · j ${dp.j} · depth ${depth.toFixed(
-          1,
-        )} m · surface ${formatCmS(surfaceSpeed)} · bed ${formatCmS(
-          bottomSpeed,
-        )} · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
-    } else {
-      const isRock = Boolean(rockBlocked[idx]);
-      const bedSrc = result.bed_source?.[idx];
-      const bedConf = result.bed_confidence?.[idx];
-      const bedNote = bedSrc
-        ? ` · bed ${bedSrc}${bedConf !== null && bedConf !== undefined ? ` ${Math.round(bedConf * 100)}%` : ""}`
-        : "";
-      captionText = `Cell i ${dp.i} · j ${dp.j} · ${
-        isRock ? "rock obstacle" : "land / dry"
-      } · rock ${Math.round((rockFraction[idx] || 0) * 100)}%${bedNote}`;
-    }
-    quad(
-      dp.i * dx,
-      dp.j * dy,
-      (dp.i + 1) * dx,
-      (dp.j + 1) * dy,
-      0,
-      null,
-      "rgba(34, 211, 238, 0.65)",
-      1.2,
-    );
-  }
-  const caption = $("structure-caption");
-  if (caption) caption.textContent = captionText;
 }
 
 function showDetail(result, key) {
@@ -2224,12 +1912,7 @@ function showDetail(result, key) {
   if (result.bed_depth_image) prepareDenseStructure(result);
   refreshAreaPreview();
   updateDetailControls();
-  const structurePanel = $("structure-panel");
-  if (structurePanel) {
-    structurePanel.hidden = false;
-    structurePanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }
-  requestAnimationFrame(() => drawDetailStructure());
+  updateStructurePin();
 }
 
 async function runDetail() {
@@ -2459,7 +2142,7 @@ const ArrowLayer = window.L
         while (svg.firstChild) svg.removeChild(svg.firstChild);
 
         const slice = this._slice;
-        if (!slice?.vectors || !state.showVectors) return;
+        if (!slice?.vectors) return;
         const { nx, ny, vectors } = slice;
         const bounds = slice._geoBounds || gridGeoBounds();
         const frame = gridProjectionFrame(slice, bounds);
@@ -2593,6 +2276,7 @@ function setupMap() {
     icon: L.divIcon({ className: "selected-cell-marker", iconSize: [18, 18] }),
   }).addTo(map);
   map.on("click", onMapClick);
+  map.on("move zoom viewreset resize", updateStructurePin);
   map.on("zoomend", () => {
     syncZoomControl();
     updateDetailControls();
@@ -3061,13 +2745,10 @@ function observeResize() {
   const observer = new ResizeObserver(() => {
     drawProfile();
     drawDetailProfile();
-    drawDetailStructure();
     drawTideWave();
   });
   observer.observe($("profile-canvas"));
   observer.observe($("detail-profile-canvas"));
-  observer.observe($("structure-canvas"));
-  observer.observe($("structure-gl-canvas"));
   const tideWave = $("tide-wave");
   if (tideWave?.parentElement) observer.observe(tideWave.parentElement);
 }
@@ -3136,20 +2817,10 @@ function bindEvents() {
     setTimeIndex(state.timeIndex, false);
   });
   $("time-play").addEventListener("click", toggleTimePlayback);
-  $("vectors-toggle").addEventListener("click", () => {
-    closeChoiceBars();
-    closeDepthControl();
-    state.showVectors = !state.showVectors;
-    const button = $("vectors-toggle");
-    button.setAttribute("aria-pressed", String(state.showVectors));
-    button.title = state.showVectors ? "Hide current arrows" : "Show current arrows";
-    state.arrowLayer?.redraw();
-    state.detailArrowLayer?.redraw();
-  });
   $("illustration-generate").addEventListener("click", () =>
     generateIllustration(state.illustrationShown),
   );
-  $("structure-expand").addEventListener("click", openStructureModal);
+  $("structure-open").addEventListener("click", openStructureModal);
   $("illustration-expand").addEventListener("click", openIllustrationModal);
   $("illustration-image").addEventListener("click", openIllustrationModal);
   $("point-open").addEventListener("click", openPointPanel);
@@ -3190,6 +2861,7 @@ function bindEvents() {
     else if (!$("point-panel").hidden) closePointPanel();
   });
   window.addEventListener("resize", () => {
+    updateStructurePin();
     if (state.mediaModal === "structure") drawModalStructureIfOpen();
   });
   window.addEventListener("mouseup", () => {
@@ -3249,48 +2921,6 @@ function closePointPanel() {
   button.focus();
 }
 
-function setPanelExpanded(button, expanded) {
-  const body = document.getElementById(button.dataset.target);
-  if (!body) return;
-  body.hidden = !expanded;
-  button.setAttribute("aria-expanded", String(expanded));
-  button.setAttribute("aria-label", expanded ? "Collapse panel" : "Expand panel");
-  button.textContent = expanded ? "−" : "+";
-}
-
-function initPanels() {
-  const narrow = window.matchMedia("(max-width: 900px)").matches;
-  document.querySelectorAll(".panel-toggle").forEach((button) => {
-    setPanelExpanded(button, !narrow);
-    button.addEventListener("click", () => {
-      const body = document.getElementById(button.dataset.target);
-      if (!body) return;
-      const expanded = body.hidden;
-      if (expanded && narrow) {
-        // Mobile: keep only one expanded sheet at a time so the map stays usable.
-        document.querySelectorAll(".panel-toggle").forEach((other) => {
-          if (other === button) return;
-          const otherBody = document.getElementById(other.dataset.target);
-          if (otherBody && !otherBody.hidden) {
-            setPanelExpanded(other, false);
-          }
-        });
-      }
-      setPanelExpanded(button, expanded);
-      if (expanded) {
-        // The profile canvas has zero size while hidden; draw after layout.
-        requestAnimationFrame(() => {
-          drawProfile();
-          drawDetailProfile();
-          drawDetailStructure();
-          state.arrowLayer?.redraw();
-          state.detailArrowLayer?.redraw();
-        });
-      }
-    });
-  });
-}
-
 async function init() {
   try {
     state.source = createDataSource();
@@ -3306,7 +2936,6 @@ async function init() {
       ? maskImageToAlphaCanvas(state.hiresMask)
       : null;
     bindEvents();
-    initPanels();
     observeResize();
     await loadSlice();
     updateDetailControls();

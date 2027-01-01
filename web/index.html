@@ -24,11 +24,6 @@
           <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"></path>
         </svg>
       </button>
-      <button type="button" id="vectors-toggle" class="map-tool" title="Hide current arrows" aria-label="Toggle current arrows" aria-pressed="true">
-        <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 12h15M13 6l6 6-6 6"></path>
-        </svg>
-      </button>
       <button type="button" id="detail-open" class="map-tool emoji-tool" title="Select 10 m detail area" aria-label="Select 10 m detail area" aria-pressed="false" hidden>🔬</button>
       <button type="button" id="info-open" class="map-tool emoji-tool" title="Details & help" aria-label="Details and help" aria-haspopup="dialog" aria-expanded="false" aria-controls="info-modal">ℹ️</button>
     </div>
@@ -45,40 +40,12 @@
     <input type="hidden" id="variable-select" value="">
   </div>
 
-  <div class="left-stack">
-    <section id="structure-panel" class="panel structure-panel" aria-labelledby="structure-heading" hidden>
-      <div class="panel-head">
-        <h2 id="structure-heading">Simulated 3D underwater structure</h2>
-        <div class="panel-head-actions">
-          <button type="button" id="structure-expand" class="panel-expand" title="Expand 3D structure" aria-label="Expand 3D structure">⤢</button>
-          <button type="button" class="panel-toggle" data-target="structure-body" aria-expanded="true" aria-label="Collapse 3D structure">−</button>
-        </div>
-      </div>
-      <div id="structure-body" class="panel-body">
-        <div class="structure-canvas-wrap">
-          <canvas id="structure-gl-canvas" class="structure-canvas structure-gl-canvas" aria-hidden="true"></canvas>
-          <canvas id="structure-canvas" class="structure-canvas structure-overlay-canvas" aria-label="Oblique 3D view of local bed, rocks, water surface and vertical current profile"></canvas>
-        </div>
-        <div id="structure-caption" class="structure-caption muted small"></div>
-        <div class="illustration-block">
-          <div class="illustration-head">
-            <h3>Illustrative underwater structure</h3>
-            <div class="panel-head-actions">
-              <span class="badge">AI / GENERATED</span>
-              <button type="button" id="illustration-expand" class="panel-expand" title="Expand illustration" aria-label="Expand illustration" hidden>⤢</button>
-            </div>
-          </div>
-          <button type="button" id="illustration-generate" class="detail-button illustration-button">Generate illustrative underwater scene</button>
-          <div id="illustration-status" class="detail-status" role="status"></div>
-          <figure id="illustration-wrap" class="illustration-wrap" hidden>
-            <img id="illustration-image" class="illustration-image" alt="Generated illustrative underwater structure scene based on the selected detail box">
-            <div class="illustration-tag">Illustrative / AI-generated · not to scale · not survey data</div>
-            <figcaption id="illustration-overlay" class="illustration-overlay"></figcaption>
-          </figure>
-        </div>
-      </div>
-    </section>
-  </div>
+  <button type="button" id="structure-open" class="map-tool structure-pin" title="Simulated 3D underwater structure" aria-label="Open simulated 3D underwater structure" aria-haspopup="dialog" aria-expanded="false" aria-controls="media-modal" hidden>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3 4.5 7.2v8.4L12 20l7.5-4.4V7.2L12 3Z"></path>
+      <path d="m4.5 7.2 7.5 4.3 7.5-4.3M12 11.5V20"></path>
+    </svg>
+  </button>
 
   <a id="map-attribution" class="map-attribution" href="https://www.linz.govt.nz/linz-copyright" target="_blank" rel="noopener" title="Aerial imagery attribution — opens LINZ copyright">Aerial imagery © LINZ CC BY 4.0</a>
 
@@ -191,7 +158,7 @@
         </section>
         <section class="info-section">
           <h4>How to use</h4>
-          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable, depth layer and current arrows. Zoom fully in to reveal the 🔬 detail button, then drag an area on the map to run it directly. Use the vertical + / − slider on the right to change map zoom. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
+          <p class="hint">Click any map cell, then open the ◎ Point inspection button to view it. Use the left-side buttons to choose fish species, map variable and depth layer. Current arrows are always shown. Zoom fully in to reveal the 🔬 detail button, then drag an area on the map to run it directly. After it runs, open the cube button next to the selected area for the simulated 3D underwater structure. Use the vertical + / − slider on the right to change map zoom. Arrow length grows with current speed (10–36 px; 50 cm/s = longest arrow).</p>
           <p class="hint">Vertical profiles: σ = 0 at the surface, σ = 1 at the bed. Demo layers are synthetic.</p>
         </section>
         <section class="info-section">
@@ -201,7 +168,7 @@
             <span><i class="swatch rock"></i>rocks</span>
             <span><i class="swatch water"></i>water surface</span>
           </div>
-          <p class="hint small">The dense 3D structure box renders per-aerial-pixel POC bed depth and pixel-level rocks; the current simulation remains 10 m × 10 m × 8 sigma layers. The optional illustrative scene is AI-generated/local-diffusion output, not survey or navigation data; expand either with ⤢ for a larger view.</p>
+          <p class="hint small">The dense 3D structure view renders per-aerial-pixel POC bed depth and pixel-level rocks; the current simulation remains 10 m × 10 m × 8 sigma layers. The optional illustrative scene is AI-generated/local-diffusion output, not survey or navigation data.</p>
         </section>
         <section class="info-section">
           <h4>Model &amp; data</h4>
@@ -229,9 +196,25 @@
         <div id="modal-structure" class="modal-structure" hidden>
           <div class="structure-canvas-wrap modal-structure-canvas-wrap">
             <canvas id="modal-structure-gl-canvas" class="structure-canvas structure-gl-canvas" aria-hidden="true"></canvas>
-            <canvas id="modal-structure-canvas" class="structure-canvas structure-overlay-canvas" aria-label="Expanded 3D underwater structure view"></canvas>
+            <canvas id="modal-structure-canvas" class="structure-canvas structure-overlay-canvas" aria-label="Oblique 3D view of local bed, rocks, water surface and vertical current profile"></canvas>
           </div>
           <div id="modal-structure-caption" class="structure-caption muted small"></div>
+          <div class="illustration-block modal-illustration-block">
+            <div class="illustration-head">
+              <h3>Illustrative underwater structure</h3>
+              <div class="panel-head-actions">
+                <span class="badge">AI / GENERATED</span>
+                <button type="button" id="illustration-expand" class="panel-expand" title="Expand illustration" aria-label="Expand illustration" hidden>⤢</button>
+              </div>
+            </div>
+            <button type="button" id="illustration-generate" class="detail-button illustration-button">Generate illustrative underwater scene</button>
+            <div id="illustration-status" class="detail-status" role="status"></div>
+            <figure id="illustration-wrap" class="illustration-wrap" hidden>
+              <img id="illustration-image" class="illustration-image" alt="Generated illustrative underwater structure scene based on the selected detail box">
+              <div class="illustration-tag">Illustrative / AI-generated · not to scale · not survey data</div>
+              <figcaption id="illustration-overlay" class="illustration-overlay"></figcaption>
+            </figure>
+          </div>
         </div>
         <div id="modal-illustration" class="modal-illustration" hidden>
           <figure class="modal-illustration-figure">

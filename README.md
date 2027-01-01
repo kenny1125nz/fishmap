@@ -104,11 +104,12 @@ API endpoints:
 
 ### On-demand 10 m detail
 
-At the maximum map zoom (18), the point panel exposes **Select area** and
-**Run 10 m detail** controls. The default selection is a 100 m × 100 m box
-(10 × 10 cells at 10 m) centred inside the currently selected 160 m harbour
-cell; **Select area** lets you drag any rectangle on the map. The selection is
-snapped outward to the global 10 m grid and limited to 900 cells.
+At the maximum map zoom (18), the 🔬 detail button enters area-selection mode.
+Drag any rectangle on the map and the 10 m simulation runs automatically when
+released; drag again to replace it. The default selection is a 100 m × 100 m
+box (10 × 10 cells at 10 m) centred inside the currently selected 160 m harbour
+cell. The selection is snapped outward to the global 10 m grid and limited to
+900 cells.
 
 The local API runs a one-way nested **3D hydrostatic sigma-layer barotropic
 shallow-water box** at 10 m horizontal cells and 8 vertical layers:
@@ -151,11 +152,12 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
 
 The result is drawn inside the selected area with a high-contrast double border
 (dark casing + amber line); the pixel-level detected rock mask is shown as a
-crisp magenta overlay. A floating **Simulated 3D underwater structure** panel
-renders the **per-aerial-pixel** POC bed-depth field and pixel-level rock mask
-as a dense WebGL heightfield (depth-coloured bed, raised magenta rock pixels),
-with the selected 10 m cell’s layer-by-layer current arrows drawn on top. Only
-the flow simulation remains 10 m × 10 m × 8 sigma layers.
+crisp magenta overlay. A cube icon button appears next to the selected area;
+clicking it opens the **Simulated 3D underwater structure** view, which renders
+the **per-aerial-pixel** POC bed-depth field and pixel-level rock mask as a
+dense WebGL heightfield (depth-coloured bed, raised magenta rock pixels), with
+the selected 10 m cell’s layer-by-layer current arrows drawn on top. Only the
+flow simulation remains 10 m × 10 m × 8 sigma layers.
 
 Below the dense view, an optional **Illustrative underwater structure** button
 generates a 512×512 scientific-cutaway-style scene locally on the **RTX 3060**

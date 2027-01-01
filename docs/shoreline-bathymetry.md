@@ -159,10 +159,10 @@ For a selected 10 m detail box:
 - Blending: dense neural prediction is weighted mainly in shallow/low-chart-
   confidence cells; deep chart cells stay chart-based. Rock obstacles/rises and
   confidence remain explicit.
-- Viewer: the **Simulated 3D underwater structure** box renders the dense
-  per-aerial-pixel bed depth map and pixel-level rock mask (WebGL heightfield),
-  while current arrows and vertical profiles remain on the 10 m × 10 m × 8
-  simulation grid.
+- Viewer: the **Simulated 3D underwater structure** view (opened from the cube
+  icon button next to the selected area) renders the dense per-aerial-pixel
+  bed depth map and pixel-level rock mask (WebGL heightfield), while current
+  arrows and vertical profiles remain on the 10 m × 10 m × 8 simulation grid.
 
 ## Open questions
 
