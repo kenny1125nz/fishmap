@@ -148,11 +148,28 @@ DETAIL_JS = """() => {
   }
   const imgs = [...document.querySelectorAll('.leaflet-tile-pane img.leaflet-tile')];
   const incompleteTiles = imgs.filter((img) => !img.complete || img.naturalWidth === 0).length;
-  const overlays = [...document.querySelectorAll('img.field-overlay')];
-  const overlayLoaded = overlays.length > 0 && overlays.every((img) => img.complete && img.naturalWidth > 0);
+  const fieldTiles = [...document.querySelectorAll('canvas.field-tile')];
+  const imageOverlays = [...document.querySelectorAll('img.field-overlay')];
+  const overlays = fieldTiles.length ? fieldTiles : imageOverlays;
+  const overlayLoaded = overlays.length > 0 && (
+    fieldTiles.length
+      ? fieldTiles.some((tile) => tile.width > 0 && tile.height > 0)
+      : imageOverlays.every((img) => img.complete && img.naturalWidth > 0)
+  );
   const mapEl = document.getElementById('map');
   const mapRect = mapEl ? mapEl.getBoundingClientRect() : null;
-  const overlayRect = overlays[0] ? overlays[0].getBoundingClientRect() : null;
+  let overlayRect = null;
+  if (fieldTiles.length) {
+    const rects = fieldTiles.map((tile) => tile.getBoundingClientRect());
+    overlayRect = {
+      left: Math.min(...rects.map((r) => r.left)),
+      right: Math.max(...rects.map((r) => r.right)),
+      top: Math.min(...rects.map((r) => r.top)),
+      bottom: Math.max(...rects.map((r) => r.bottom)),
+    };
+  } else if (imageOverlays[0]) {
+    overlayRect = imageOverlays[0].getBoundingClientRect();
+  }
   const overlayCoversViewport = !!(
     mapRect &&
     overlayRect &&
@@ -263,8 +280,11 @@ def wait_visuals(page, timeout: float = 12.0) -> dict[str, Any]:
             """() => {
               const imgs = [...document.querySelectorAll('.leaflet-tile-pane img.leaflet-tile')];
               const bad = imgs.filter((img) => !img.complete || img.naturalWidth === 0).length;
+              const fieldTiles = [...document.querySelectorAll('canvas.field-tile')];
               const overlays = [...document.querySelectorAll('img.field-overlay')];
-              const overlayReady = overlays.length > 0 && overlays.every((img) => img.complete && img.naturalWidth > 0);
+              const overlayReady = fieldTiles.length
+                ? fieldTiles.some((tile) => tile.width > 0 && tile.height > 0)
+                : overlays.length > 0 && overlays.every((img) => img.complete && img.naturalWidth > 0);
               return {tiles: imgs.length, bad, overlayReady};
             }"""
         )

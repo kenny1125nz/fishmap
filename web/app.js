@@ -18,6 +18,8 @@ const state = {
   maskAlphaCanvas: null,
   maskToken: 0,
   maskResourceCache: new Map(),
+  sliceCache: new Map(),
+  resolvedRunCache: new Map(),
   playTimer: null,
   timeIndex: 0,
   timeMinutes: [],
@@ -903,9 +905,8 @@ function maskImageToAlphaCanvas(image) {
   return canvas;
 }
 
-function buildOverlayCanvas(slice) {
+function buildFieldOverlayCanvas(slice, mask) {
   const lowRes = buildFieldCanvas(slice);
-  const mask = state.maskAlphaCanvas;
   if (!mask) return lowRes;
 
   // Upscale colours smoothly, then clip to the high-resolution coastline mask.
@@ -922,22 +923,145 @@ function buildOverlayCanvas(slice) {
   return canvas;
 }
 
+function buildOverlayCanvas(slice) {
+  return buildFieldOverlayCanvas(slice, state.maskAlphaCanvas);
+}
+
+// Custom Canvas tile layer: every visible map tile samples the current
+// solved raster in projected space.  On pan/zoom Leaflet immediately builds
+// new tiles from the cached raster (no server wait, no giant data-URL image
+// swap), and unknown outer tiles stay transparent so the satellite basemap
+// shows through.
+const FieldTileLayer = window.L
+  ? L.GridLayer.extend({
+      options: {
+        pane: "fieldPane",
+        tileSize: 256,
+        opacity: 0.82,
+        updateWhenIdle: false,
+        updateWhenZooming: true,
+        keepBuffer: 4,
+        className: "field-tile",
+      },
+      initialize(options) {
+        L.setOptions(this, options);
+        this._entry = null;
+        this._fieldOpacity = this.options.opacity ?? 0.82;
+      },
+      onAdd(map) {
+        L.GridLayer.prototype.onAdd.call(this, map);
+        if (this._container) {
+          this._container.classList.add("field-tile-container");
+          this._container.style.opacity = String(this._fieldOpacity);
+        }
+      },
+      setSlice(slice, bounds, maskCanvas, opacity) {
+        this._fieldOpacity = opacity;
+        if (!slice) {
+          this._entry = null;
+          this._refresh();
+          return;
+        }
+        this._entry = {
+          slice,
+          bounds,
+          sourceCanvas: buildFieldOverlayCanvas(slice, maskCanvas),
+          preview: Boolean(slice.preview),
+        };
+        this._refresh();
+      },
+      clear() {
+        this._entry = null;
+        this._refresh();
+      },
+      getBounds() {
+        return this._entry ? this._entry.bounds : null;
+      },
+      setFieldOpacity(opacity) {
+        this._fieldOpacity = opacity;
+        if (this._container) {
+          this._container.style.opacity = String(opacity);
+        }
+      },
+      _refresh() {
+        this.setFieldOpacity(this._fieldOpacity);
+        if (this._map) this.redraw();
+      },
+      createTile(coords) {
+        const tileSize = this.getTileSize();
+        const canvas = document.createElement("canvas");
+        canvas.width = tileSize.x;
+        canvas.height = tileSize.y;
+        canvas.className = "leaflet-tile field-tile";
+        const ctx = canvas.getContext("2d");
+        const entry = this._entry;
+        const map = this._map;
+        if (!entry || !entry.bounds || !map) return canvas;
+        const bounds = entry.bounds;
+        const nw = map.project(
+          L.latLng(bounds.getNorth(), bounds.getWest()),
+          coords.z,
+        );
+        const se = map.project(
+          L.latLng(bounds.getSouth(), bounds.getEast()),
+          coords.z,
+        );
+        const tx0 = coords.x * tileSize.x;
+        const ty0 = coords.y * tileSize.y;
+        const tx1 = tx0 + tileSize.x;
+        const ty1 = ty0 + tileSize.y;
+        const ix0 = Math.max(tx0, nw.x);
+        const iy0 = Math.max(ty0, nw.y);
+        const ix1 = Math.min(tx1, se.x);
+        const iy1 = Math.min(ty1, se.y);
+        if (ix1 <= ix0 || iy1 <= iy0) return canvas;
+        const src = entry.sourceCanvas;
+        const spanX = Math.max(se.x - nw.x, 1e-9);
+        const spanY = Math.max(se.y - nw.y, 1e-9);
+        const sx = ((ix0 - nw.x) / spanX) * src.width;
+        const sy = ((iy0 - nw.y) / spanY) * src.height;
+        const sw = ((ix1 - ix0) / spanX) * src.width;
+        const sh = ((iy1 - iy0) / spanY) * src.height;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        // Extend the destination by one pixel into the adjacent tile so
+        // bilinear filtering cannot leave a hairline seam at tile edges.
+        ctx.drawImage(
+          src,
+          sx,
+          sy,
+          sw,
+          sh,
+          ix0 - tx0,
+          iy0 - ty0,
+          ix1 - ix0 + 1,
+          iy1 - iy0 + 1,
+        );
+        return canvas;
+      },
+    })
+  : null;
+
 function updateFieldOverlay(slice) {
-  if (!state.map) return;
-  const bounds = gridGeoBounds();
-  const url = buildOverlayCanvas(slice).toDataURL("image/png");
+  if (!state.map || !state.fieldOverlay || !slice) return;
+  const bounds = slice._geoBounds || gridGeoBounds();
   const opacity = slice.preview ? 0.55 : 0.82;
-  if (!state.fieldOverlay) {
-    state.fieldOverlay = L.imageOverlay(url, bounds, {
-      pane: "fieldPane",
-      opacity,
-      interactive: false,
-      className: "field-overlay",
-    }).addTo(state.map);
-  } else {
-    state.fieldOverlay.setBounds(bounds);
-    state.fieldOverlay.setOpacity(opacity);
-    state.fieldOverlay.setUrl(url);
+  state.fieldOverlay.setSlice(slice, bounds, state.maskAlphaCanvas, opacity);
+}
+
+function sliceCacheKey(runId, params) {
+  const needsSpecies = ["presence", "confidence"].includes(params.variable);
+  const speciesKey = needsSpecies ? (params.species ?? "") : "";
+  return `${runId}|${params.variable}|${speciesKey}|${params.timeIndex}|${params.sigmaIndex}`;
+}
+
+function rememberRun(run) {
+  if (!run || !isDynamicNestRun(run)) return;
+  state.resolvedRunCache.delete(run.run_id);
+  state.resolvedRunCache.set(run.run_id, run);
+  while (state.resolvedRunCache.size > 16) {
+    const oldest = state.resolvedRunCache.keys().next().value;
+    state.resolvedRunCache.delete(oldest);
   }
 }
 
@@ -1087,12 +1211,10 @@ async function activateRun(run) {
       state.localPreviewActive = true;
     } else {
       state.localPreviewActive = false;
-      if (state.fieldOverlay && state.map) {
-        state.map.removeLayer(state.fieldOverlay);
-        state.fieldOverlay = null;
-      }
+      state.fieldOverlay?.clear();
       state.arrowLayer?.setSlice(null);
     }
+    rememberRun(run);
     state.selectedMarker?.setOpacity(0);
     state.source.selectRun?.(run);
     state.run = run;
@@ -1155,6 +1277,18 @@ async function syncActiveRunToView() {
     return;
   }
   if (isDynamicNestRun(state.run) && dynamicNestCoversView(state.run)) {
+    return;
+  }
+  const params = currentSliceParams();
+  const cachedRuns = [...state.resolvedRunCache.values()].filter(
+    (run) =>
+      run.run_id !== state.run?.run_id && dynamicNestCoversView(run),
+  );
+  if (cachedRuns.length) {
+    const withSlice = cachedRuns.find((run) =>
+      state.sliceCache.has(sliceCacheKey(run.run_id, params)),
+    );
+    await activateRun(withSlice ?? cachedRuns[0]);
     return;
   }
   let resolving = false;
@@ -2913,6 +3047,10 @@ function setupMap() {
   }
   syncZoomControl();
 
+  state.fieldOverlay = new FieldTileLayer({
+    pane: "fieldPane",
+    opacity: 0.82,
+  }).addTo(map);
   state.arrowLayer = new ArrowLayer().addTo(map);
   state.detailArrowLayer = new ArrowLayer({
     paneName: "detailArrowPane",
@@ -3964,60 +4102,83 @@ function applyPreviewSlice(slice) {
   setStatus(`Preview${stage} · refining 2D simulation…`);
 }
 
+function currentSliceParams() {
+  return {
+    variable: $("variable-select").value,
+    species: $("species-select").value,
+    timeIndex: state.timeIndex,
+    sigmaIndex: Number($("sigma-select").value),
+  };
+}
+
+async function applyFinalSlice(slice, token) {
+  if (token !== state.sliceToken) return;
+  state.previewSlice = null;
+  state.slice = slice;
+  slice._geoBounds = gridGeoBounds();
+  updateLegend(slice);
+  if (!state.selected) {
+    state.selected = { i: Math.floor(slice.nx / 2), j: Math.floor(slice.ny / 2) };
+  }
+  state.selected.i = Math.min(slice.nx - 1, Math.max(0, state.selected.i));
+  state.selected.j = Math.min(slice.ny - 1, Math.max(0, state.selected.j));
+  if (state.detail && state.detail.time_index !== state.timeIndex) {
+    clearDetail();
+  } else {
+    updateDetailControls();
+  }
+
+  const coastTag = slice.coast_model_label ? ` · ${slice.coast_model_label}` : "";
+  setStatus(
+    `${slice.label} · ${slice.nx} × ${slice.ny} cells${coastTag} · click a cell`,
+  );
+  updateFieldOverlay(slice);
+  state.arrowLayer?.setSlice(slice);
+  updateSelectedMarker();
+  await loadPoint();
+}
+
 async function loadSlice() {
   if (!state.run || !state.source) return;
   const token = ++state.sliceToken;
   state.pointToken += 1; // Ignore point responses from before this control change.
   state.previewSlice = null;
+  const params = currentSliceParams();
+  const cacheKey = sliceCacheKey(state.run.run_id, params);
+  const cachedSlice = state.sliceCache.get(cacheKey);
   const keepLocalPreview = Boolean(state.localPreviewActive);
-  const dynamicCompute = isDynamicNestRun(state.run);
+  const dynamicCompute = !cachedSlice && isDynamicNestRun(state.run);
   if (dynamicCompute) beginCompute("Computing 2D simulation for current view…");
-  setStatus(
-    keepLocalPreview
-      ? "Updating 2D simulation · reusing previous view…"
-      : "Loading…",
-  );
-  try {
-    const onPreview = keepLocalPreview
-      ? undefined
-      : (previewSlice) => {
-          if (token !== state.sliceToken) return;
-          if (previewSlice?.run_id !== state.run?.run_id) return;
-          applyPreviewSlice(previewSlice);
-        };
-    const slice = await state.source.getSlice({
-      runId: state.run.run_id,
-      variable: $("variable-select").value,
-      species: $("species-select").value,
-      timeIndex: state.timeIndex,
-      sigmaIndex: Number($("sigma-select").value),
-      onPreview,
-    });
-    if (token !== state.sliceToken) return;
-
-    state.previewSlice = null;
-    state.slice = slice;
-    slice._geoBounds = gridGeoBounds();
-    updateLegend(slice);
-    if (!state.selected) {
-      state.selected = { i: Math.floor(slice.nx / 2), j: Math.floor(slice.ny / 2) };
-    }
-    state.selected.i = Math.min(slice.nx - 1, Math.max(0, state.selected.i));
-    state.selected.j = Math.min(slice.ny - 1, Math.max(0, state.selected.j));
-    if (state.detail && state.detail.time_index !== state.timeIndex) {
-      clearDetail();
-    } else {
-      updateDetailControls();
-    }
-
-    const coastTag = slice.coast_model_label ? ` · ${slice.coast_model_label}` : "";
+  if (!cachedSlice) {
     setStatus(
-      `${slice.label} · ${slice.nx} × ${slice.ny} cells${coastTag} · click a cell`,
+      keepLocalPreview
+        ? "Updating 2D simulation · reusing previous view…"
+        : "Loading…",
     );
-    updateFieldOverlay(slice);
-    state.arrowLayer?.setSlice(slice);
-    updateSelectedMarker();
-    await loadPoint();
+  }
+  try {
+    let slice = cachedSlice;
+    if (!slice) {
+      const onPreview = keepLocalPreview
+        ? undefined
+        : (previewSlice) => {
+            if (token !== state.sliceToken) return;
+            if (previewSlice?.run_id !== state.run?.run_id) return;
+            applyPreviewSlice(previewSlice);
+          };
+      slice = await state.source.getSlice({
+        runId: state.run.run_id,
+        ...params,
+        onPreview,
+      });
+      if (token !== state.sliceToken) return;
+      state.sliceCache.set(cacheKey, slice);
+      while (state.sliceCache.size > 16) {
+        const oldest = state.sliceCache.keys().next().value;
+        state.sliceCache.delete(oldest);
+      }
+    }
+    await applyFinalSlice(slice, token);
   } catch (error) {
     if (token !== state.sliceToken) return;
     setStatus(`Error: ${error.message}`, true);

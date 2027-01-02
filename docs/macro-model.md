@@ -138,6 +138,17 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   events so concurrent `slice` and `water-mask-hires` requests share one mask
   computation while the water mask can return as soon as its mask is ready
   instead of waiting for the full frame solve.
+- **Tile-based canvas field layer:** the viewer renders the 2D field through a
+  custom Leaflet `L.GridLayer` (`FieldTileLayer`) instead of one
+  `L.ImageOverlay` PNG data URL. Each 256 px map tile samples the current
+  solved raster in projected coordinates; pan/zoom immediately rebuilds tiles
+  from the cached raster (no server round trip), unknown outer tiles stay
+  transparent so LINZ aerial imagery shows through, and a 1 px destination
+  overlap hides tile-edge seams. Preview/final opacity transitions use the
+  layer container. The resolved dynamic-grid summaries and final slice
+  payloads are cached in browser memory (`resolvedRunCache` / `sliceCache`),
+  so returning to a previously viewed grid/view avoids both `/resolve` and
+  `/slice` requests; only the point query may still run.
 - **Unified current-speed scale:** viewer colours, 3D detail overlays,
   legend, 2D arrows and 3D structure arrows all use the same fixed 0–0.5 m/s
   reference with a square-root mapping (`speedFraction`), so colour and arrow

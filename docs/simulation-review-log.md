@@ -656,3 +656,32 @@ preview, not a real local model result, and appeared bug-like.
   produced, then one final update; no console errors.
 - Cold `_cached_preview_frame` on an empty cache returns no preview frame
   (regression assertion added).
+
+## 2027-01-03 07:25 Pacific/Auckland — tile-based field layer + client view cache
+
+### Change
+
+- Replaced the single `L.ImageOverlay` field raster (`toDataURL` PNG) with a
+  custom `FieldTileLayer` (`L.GridLayer` canvas tiles). Tiles sample the
+  current solved raster canvas in WebMercator/projected space; pan/zoom
+  recreates tiles synchronously from that cached raster, unknown outer tiles
+  remain transparent for the aerial basemap, and a 1 px overlap avoids seams.
+  Preview (0.55) / final (0.82) opacity applies to the tile container with a
+  CSS transition.
+- Added client memory caches: `resolvedRunCache` for dynamic grid summaries
+  and `sliceCache` for final slice payloads keyed by run/variable/species/
+  time/sigma. A view fitting a previously resolved grid activates it without
+  `/resolve`; a cached slice is applied without `/slice`.
+- Updated `scripts/playwright_review_regions.py` overlay checks to recognize
+  canvas field tiles.
+
+### Verification
+
+- Local Playwright at 1280×860: initial solved field renders as canvas tiles,
+  no console errors; pan to a new grid used one `/resolve` + `/slice`, panning
+  back to the previous grid used cached run+slice (no `/resolve`/`/slice`,
+  only point request) and settled in ~0.5 s; zoom 14→13 kept tiles populated.
+- `playwright_review_regions.py --time-index 0 --limit-regions 2` (10 levels,
+  25 s): **Automatic warnings: None**, overlay=True and all LINZ tiles loaded
+  at every level.
+- `pytest`: **13 passed** (no backend changes in this step).

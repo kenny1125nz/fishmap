@@ -55,6 +55,14 @@ body {
   transition: opacity 160ms ease;
 }
 
+.leaflet-layer.field-tile-container {
+  transition: opacity 160ms ease;
+}
+
+.leaflet-tile.field-tile {
+  image-rendering: auto;
+}
+
 .selected-cell-marker {
   background: transparent;
   border: 0;
