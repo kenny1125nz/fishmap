@@ -154,6 +154,18 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   reference with a square-root mapping (`speedFraction`), so colour and arrow
   length are directly comparable between the background nest and a local 3D
   detail box.
+- **Fixed-domain physical adapter (accuracy-first path):** `/api/nests/resolve`
+  first asks `FixedDomainAdapter` for a fixed, precomputed physical domain
+  covering the view. Inside `wellington-tide-001` (Wellington Harbour
+  16 km × 16 km, 100×100 at 160 m, LINZ-tide-forced barotropic shallow-water
+  run) and `makara-wave-001` (fixed 5 km × 5 km pilot) the viewer returns that
+  fixed run for every zoom/pan (while view centre stays inside and zoom ≥ 12)
+  and never re-solves the physics for the new viewport. Zooming therefore
+  samples the same physical field at all levels instead of changing flow
+  direction by level; the field only updates for time. Views outside fixed
+  domains fall back to the legacy viewport-centred dynamic nests until more
+  fixed domains/tiles are registered. Fixed-domain runs also carry
+  `adapter.mode="fixed_domain"` metadata for the viewer.
 - **Deterministic dynamic parent chain:** overview levels (20/15/10/12.5 km)
   take forcing from the NZ macro field; every finer level samples its
   configured coarser dynamic parent grid at the same target time

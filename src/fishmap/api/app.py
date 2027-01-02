@@ -21,6 +21,7 @@ from fishmap.contracts import RunSummary
 from fishmap.query import InvalidQueryError, NotFoundError, QueryService
 from fishmap.query.detail import DetailService
 from fishmap.query.elastic_detail import ElasticDetailService
+from fishmap.query.model_adapter import FixedDomainAdapter
 from fishmap.query.nest2d import Nest2DService
 from fishmap.query.illustration import IllustrationService
 
@@ -46,6 +47,7 @@ app.add_middleware(
 )
 service = QueryService()
 nest2d_service = Nest2DService()
+fixed_domain_adapter = FixedDomainAdapter()
 detail_service = DetailService(nest_service=nest2d_service)
 elastic_detail_service = ElasticDetailService(nest2d_service)
 illustration_service = IllustrationService()
@@ -210,6 +212,15 @@ def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
 @app.post("/api/nests/resolve")
 def post_nest_resolve(request: NestResolveRequest) -> dict[str, Any]:
     try:
+        fixed = fixed_domain_adapter.resolve(
+            lat=request.lat,
+            lon=request.lon,
+            zoom=request.zoom,
+            viewport_width=request.viewport_width,
+            viewport_height=request.viewport_height,
+        )
+        if fixed is not None:
+            return fixed
         return nest2d_service.resolve(
             lat=request.lat,
             lon=request.lon,

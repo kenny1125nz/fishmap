@@ -721,3 +721,42 @@ preview, not a real local model result, and appeared bug-like.
   `mask_token`, no dynamic `/water-mask-hires`, no console errors; first view
   ~2.2 s, reload ~1.7 s (IndexedDB cached), pan ~3.2 s. Playwright review
   1 region × 5 levels: **Automatic warnings: None**.
+
+## 2027-01-03 09:15 Pacific/Auckland — accuracy-first fixed-domain adapter for Wellington Harbour
+
+### Finding
+
+The viewport-centred dynamic harbour regime produced scale-dependent flow
+directions (around Matiu/Somes Island arrows formed a viewport-driven
+radial/ring pattern that changed by zoom) because the heuristic tide gradient
+used the current grid edge as the open boundary. A real fixed-domain
+barotropic shallow-water tide run already exists for Wellington Harbour
+(`wellington-tide-001`, 100×100 at 160 m, LINZ tide forced) but the viewer
+never selected fixed runs.
+
+### Change
+
+- Added `fishmap.query.model_adapter.FixedDomainAdapter` in front of the
+  dynamic-nest resolver. It selects a fixed physical domain (fixed grid/time
+  fields, no viewport re-solve) when the view centre is inside the domain and
+  zoom ≥ 12; `wellington-tide-001` (and the fixed `makara-wave-001` pilot) are
+  returned with `adapter.mode = "fixed_domain"`.
+- `/api/nests/resolve` tries the adapter before the legacy dynamic nest.
+- Viewer keeps a fixed-domain run active across zoom/pan inside its bounds
+  (`fixedDomainCoversView`) with no further resolve/slice requests; zoom only
+  changes map rendering of the same physical field.
+- Fixed the boundary/zoom stability issue around Matiu/Somes: the shallow
+  water run shows weak ~1 cm/s oscillation around the island at the sampled
+  slack frame instead of a synthetic harbour-wide ring; directions are
+  consistent across zoom levels because the same field is sampled.
+- Added adapter regression test; `pytest`: **15 passed**.
+
+### Scope / remaining work
+
+- Fixed-domain accuracy applies where fixed domains exist (Wellington Harbour
+  16×16 km, Makara 5×5 km, NZ macro). Other NZ coastal areas still use the
+  legacy viewport-centred dynamic fallback and need fixed domains/tiled
+  shallow-water domains added to the registry for full accuracy-first cover.
+- Fixed harbour run remains barotropic 160 m, no wind/waves (documented in its
+  metadata); future fixed domains should use the same physical kernel and
+  accuracy-first caching/tiling pipeline.

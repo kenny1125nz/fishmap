@@ -1546,6 +1546,20 @@ async function activateRun(run) {
   }
 }
 
+function fixedDomainCoversView(run) {
+  if (!state.map || run?.adapter?.mode !== "fixed_domain") return false;
+  const bounds = run.site?.wgs84_bounds;
+  if (!bounds) return false;
+  if (state.map.getZoom() < (run.adapter.min_zoom ?? 12)) return false;
+  const center = state.map.getCenter();
+  return (
+    center.lat >= bounds.south &&
+    center.lat <= bounds.north &&
+    center.lng >= bounds.west &&
+    center.lng <= bounds.east
+  );
+}
+
 async function syncActiveRunToView() {
   if (!state.map || state.areaSelecting) return;
   if (state.runSwitching) {
@@ -1558,6 +1572,9 @@ async function syncActiveRunToView() {
     if (desired.run_id !== state.run?.run_id) {
       await activateRun(desired);
     }
+    return;
+  }
+  if (fixedDomainCoversView(state.run)) {
     return;
   }
   if (isDynamicNestRun(state.run) && dynamicNestCoversView(state.run)) {

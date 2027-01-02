@@ -389,8 +389,8 @@ def test_api_nest_resolve_passes_viewport_dimensions():
     response = client.post(
         "/api/nests/resolve",
         json={
-            "lat": -41.285,
-            "lon": 174.83,
+            "lat": -41.5,
+            "lon": 174.5,
             "zoom": 14.0,
             "viewport_width": 2560,
             "viewport_height": 1440,
@@ -667,3 +667,32 @@ def test_client_mask_registration_pads_truncates_and_enforces_body_limit(tmp_pat
         headers={"Content-Type": "application/octet-stream"},
     )
     assert response.status_code == 413
+
+
+def test_fixed_domain_adapter_keeps_one_physical_harbour_model_across_zoom():
+    from fishmap.query.model_adapter import FixedDomainAdapter
+
+    adapter = FixedDomainAdapter()
+    for zoom in (12.0, 14.0, 16.0):
+        summary = adapter.resolve(
+            lat=-41.258,
+            lon=174.865,
+            zoom=zoom,
+            viewport_width=390,
+            viewport_height=844,
+        )
+        assert summary is not None
+        assert summary["run_id"] == "wellington-tide-001"
+        assert summary["adapter"]["mode"] == "fixed_domain"
+        assert summary["adapter"]["resampled_for_view"] is False
+    # Outside the fixed-domain coverage the adapter leaves legacy fallback alone.
+    assert (
+        adapter.resolve(
+            lat=-41.5,
+            lon=174.5,
+            zoom=14.0,
+            viewport_width=390,
+            viewport_height=844,
+        )
+        is None
+    )
