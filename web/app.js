@@ -122,6 +122,7 @@ const $ = (id) => document.getElementById(id);
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LINZ_KEY_STORAGE = "fishmap.linz.standardKey.v1";
+const MAP_VIEW_STORAGE = "fishmap.mapView.v1";
 
 async function fetchJSON(url, options) {
   const response = await fetch(url, options);
@@ -631,6 +632,54 @@ function getLinzStandardKey() {
 function gridGeoBounds() {
   const bounds = state.run.site.wgs84_bounds;
   return L.latLngBounds([bounds.south, bounds.west], [bounds.north, bounds.east]);
+}
+
+function loadSavedMapView(map) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MAP_VIEW_STORAGE) || "null");
+    if (!saved || typeof saved !== "object") return null;
+    const lat = Number(saved.lat);
+    const lng = Number(saved.lng);
+    const zoom = Number(saved.zoom);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(zoom)) {
+      return null;
+    }
+    if (lat < -85.05 || lat > 85.05 || Math.abs(lng) > 10000) return null;
+    const minZoom = map.getMinZoom();
+    const maxZoom = map.getMaxZoom();
+    return {
+      lat,
+      lng,
+      zoom: Math.max(minZoom, Math.min(maxZoom, zoom)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveMapView() {
+  if (!state.map) return;
+  try {
+    const center = state.map.getCenter();
+    const zoom = state.map.getZoom();
+    if (
+      !Number.isFinite(center.lat) ||
+      !Number.isFinite(center.lng) ||
+      !Number.isFinite(zoom)
+    ) {
+      return;
+    }
+    localStorage.setItem(
+      MAP_VIEW_STORAGE,
+      JSON.stringify({
+        lat: center.lat,
+        lng: center.lng,
+        zoom,
+      }),
+    );
+  } catch {
+    // Ignore storage failures (private mode / full storage).
+  }
 }
 
 function gridProjectionFrame(slice, bounds) {
@@ -2680,13 +2729,20 @@ function setupMap() {
   state.map = map;
 
   const bounds = gridGeoBounds();
-  const wide = window.matchMedia("(min-width: 901px)").matches;
-  map.fitBounds(
-    bounds,
-    wide
-      ? { paddingTopLeft: [336, 24], paddingBottomRight: [356, 24] }
-      : { paddingTopLeft: [12, 130], paddingBottomRight: [12, 96] },
-  );
+  const savedView = loadSavedMapView(map);
+  if (savedView) {
+    map.setView([savedView.lat, savedView.lng], savedView.zoom, {
+      animate: false,
+    });
+  } else {
+    const wide = window.matchMedia("(min-width: 901px)").matches;
+    map.fitBounds(
+      bounds,
+      wide
+        ? { paddingTopLeft: [336, 24], paddingBottomRight: [356, 24] }
+        : { paddingTopLeft: [12, 130], paddingBottomRight: [12, 96] },
+    );
+  }
   syncZoomControl();
 
   state.arrowLayer = new ArrowLayer().addTo(map);
@@ -2708,6 +2764,7 @@ function setupMap() {
     syncZoomControl();
     updateDetailControls();
   });
+  map.on("moveend zoomend", saveMapView);
   map.on("moveend zoomend", () => {
     if (state.viewSyncTimer) clearTimeout(state.viewSyncTimer);
     state.viewSyncTimer = setTimeout(() => {
@@ -3638,6 +3695,7 @@ function bindEvents() {
       finishAreaSelection(state.areaDragLastLatLng);
     }
   });
+  window.addEventListener("pagehide", saveMapView);
   const mapContainer = $("map");
   if (mapContainer) {
     mapContainer.addEventListener("touchstart", onAreaTouchStart, {
