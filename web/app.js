@@ -4,6 +4,7 @@ const state = {
   run: null,
   slice: null,
   previewSlice: null,
+  localPreviewActive: false,
   selected: null, // { i, j }
   point: null,
   sliceToken: 0,
@@ -715,6 +716,19 @@ function gridGeoBounds() {
   return L.latLngBounds([bounds.south, bounds.west], [bounds.north, bounds.east]);
 }
 
+function boundsOverlapFraction(reference, view) {
+  if (!reference || !view || !reference.intersects(view)) return 0;
+  const north = Math.min(reference.getNorth(), view.getNorth());
+  const south = Math.max(reference.getSouth(), view.getSouth());
+  const east = Math.min(reference.getEast(), view.getEast());
+  const west = Math.max(reference.getWest(), view.getWest());
+  const height = Math.max(0, north - south);
+  const width = Math.max(0, east - west);
+  const viewHeight = Math.max(view.getNorth() - view.getSouth(), 1e-9);
+  const viewWidth = Math.max(view.getEast() - view.getWest(), 1e-9);
+  return (height * width) / (viewHeight * viewWidth);
+}
+
 function loadSavedMapView(map) {
   try {
     const saved = JSON.parse(localStorage.getItem(MAP_VIEW_STORAGE) || "null");
@@ -1018,10 +1032,39 @@ async function activateRun(run) {
   state.runSwitching = true;
   const token = ++state.runSwitchToken;
   stopTimePlayback();
+  const oldRun = state.run;
+  const oldSlice = state.slice;
   const prevTimeIso = state.run?.times?.[state.timeIndex] ?? null;
   const prevSpecies = $("species-select")?.value ?? "";
   const prevVariable = $("variable-select")?.value ?? "";
   const prevSigma = Number($("sigma-select")?.value ?? 0) || 0;
+  const oldBoundsData = oldRun?.site?.wgs84_bounds;
+  const oldBounds = oldBoundsData
+    ? L.latLngBounds(
+        [oldBoundsData.south, oldBoundsData.west],
+        [oldBoundsData.north, oldBoundsData.east],
+      )
+    : null;
+  const sameLevel =
+    oldRun &&
+    Math.abs((oldRun.site?.dx ?? -1) - (run.site?.dx ?? -2)) < 1e-6;
+  const sameVariable = oldSlice && oldSlice.variable === prevVariable;
+  const sameTime = oldSlice && oldSlice.time_index === state.timeIndex;
+  const overlap =
+    oldBounds && state.map
+      ? boundsOverlapFraction(oldBounds, state.map.getBounds())
+      : 0;
+  // Small pan at the same zoom/time/variable: keep the already-rendered
+  // previous grid visible (its geographic bounds overlap the new viewport) and
+  // skip the coarse server preview.  Only the final new nest replaces it.
+  const reusePrevious = Boolean(
+    oldSlice &&
+      state.fieldOverlay &&
+      sameLevel &&
+      sameVariable &&
+      sameTime &&
+      overlap >= 0.2,
+  );
   try {
     clearDetail();
     if (!$("point-panel").hidden) closePointPanel();
@@ -1031,11 +1074,17 @@ async function activateRun(run) {
     state.point = null;
     state.areaSelection = null;
     state.detailPoint = null;
-    if (state.fieldOverlay && state.map) {
-      state.map.removeLayer(state.fieldOverlay);
-      state.fieldOverlay = null;
+    if (reusePrevious) {
+      if (oldSlice && oldBounds) oldSlice._geoBounds = oldBounds;
+      state.localPreviewActive = true;
+    } else {
+      state.localPreviewActive = false;
+      if (state.fieldOverlay && state.map) {
+        state.map.removeLayer(state.fieldOverlay);
+        state.fieldOverlay = null;
+      }
+      state.arrowLayer?.setSlice(null);
     }
-    state.arrowLayer?.setSlice(null);
     state.selectedMarker?.setOpacity(0);
     state.source.selectRun?.(run);
     state.run = run;
@@ -3900,6 +3949,7 @@ async function init() {
 
 function applyPreviewSlice(slice) {
   if (!state.run || !slice || slice.run_id !== state.run.run_id) return;
+  slice._geoBounds = gridGeoBounds();
   state.previewSlice = slice;
   updateLegend(slice);
   updateFieldOverlay(slice);
@@ -3913,26 +3963,35 @@ async function loadSlice() {
   const token = ++state.sliceToken;
   state.pointToken += 1; // Ignore point responses from before this control change.
   state.previewSlice = null;
+  const keepLocalPreview = Boolean(state.localPreviewActive);
   const dynamicCompute = isDynamicNestRun(state.run);
   if (dynamicCompute) beginCompute("Computing 2D simulation for current view…");
-  setStatus("Loading…");
+  setStatus(
+    keepLocalPreview
+      ? "Updating 2D simulation · reusing previous view…"
+      : "Loading…",
+  );
   try {
+    const onPreview = keepLocalPreview
+      ? undefined
+      : (previewSlice) => {
+          if (token !== state.sliceToken) return;
+          if (previewSlice?.run_id !== state.run?.run_id) return;
+          applyPreviewSlice(previewSlice);
+        };
     const slice = await state.source.getSlice({
       runId: state.run.run_id,
       variable: $("variable-select").value,
       species: $("species-select").value,
       timeIndex: state.timeIndex,
       sigmaIndex: Number($("sigma-select").value),
-      onPreview: (previewSlice) => {
-        if (token !== state.sliceToken) return;
-        if (previewSlice?.run_id !== state.run?.run_id) return;
-        applyPreviewSlice(previewSlice);
-      },
+      onPreview,
     });
     if (token !== state.sliceToken) return;
 
     state.previewSlice = null;
     state.slice = slice;
+    slice._geoBounds = gridGeoBounds();
     updateLegend(slice);
     if (!state.selected) {
       state.selected = { i: Math.floor(slice.nx / 2), j: Math.floor(slice.ny / 2) };
@@ -3957,6 +4016,7 @@ async function loadSlice() {
     if (token !== state.sliceToken) return;
     setStatus(`Error: ${error.message}`, true);
   } finally {
+    state.localPreviewActive = false;
     if (dynamicCompute) endCompute();
   }
 }

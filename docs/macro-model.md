@@ -186,6 +186,14 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   update, avoiding repeated whole-overlay repaints during the parent chain.
   Hires-mask arrival does not repaint a preview, only a completed slice. If
   streaming is unavailable the client falls back to `/slice`.
+- **Local pan reuse:** when a pan stays inside the active dynamic grid the
+  viewer does not contact the server at all. When a small pan leaves the grid
+  but still overlaps the previous grid by ≥20% at the same zoom/time/variable,
+  the already-rendered old overlay and arrows stay anchored to their old
+  geographic bounds (stored in `slice._geoBounds`), the coarse server preview
+  stream is skipped, and the normal `/slice` request replaces the overlay once
+  with the new final nest. This makes small pans show the previously computed
+  overlap immediately instead of an unrelated coarse field.
 - Validation: `scripts/validate_wellington_coast_aerial_masks.py` samples 12
   Wellington coastal points at zoom 13–17 (250 m → 10 m grids). Current run:
   60/60 samples use `linz_aerial_classified_z*` masks, all local detail grids

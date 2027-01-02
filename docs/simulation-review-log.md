@@ -542,3 +542,31 @@ preview plus the final result was the intended experience.
   transient preview, so a cold solve no longer gets an extra mid-preview flash.
 - Tests remain **12 passed**; local stream/Playwright checks confirm one
   preview followed by one final update and no console errors.
+
+## 2027-01-02 20:35 Pacific/Auckland — reuse previous view locally on small pans
+
+### Finding
+
+For a small pan that kept the viewport inside the active dynamic grid the
+viewer already reused the grid without any request. However, once the pan
+crossed the grid edge, `activateRun()` removed the previous overlay/arrows
+and the streamed coarse preview (NZ macro or parent level) replaced it with
+content unrelated to the previously computed high-resolution cells, causing
+an apparent visual jump on small pans.
+
+### Fix
+
+- `activateRun()` detects same-level/same-time/same-variable pans where the
+  previous grid still covers ≥20% of the new viewport. It keeps the existing
+  field overlay and arrows anchored to the old geographic bounds
+  (`slice._geoBounds`), instead of clearing them.
+- While that local preview is active, `loadSlice()` skips the streaming
+  preview entirely and uses the normal `/slice` request; only the final new
+  nest replaces the old overlay in one update. Status reads
+  `Updating 2D simulation · reusing previous view…`.
+- Pans that stay inside the active grid continue to need no server request at
+  all. Distant jumps/zoom changes keep the normal coarse-preview stream.
+- Local Playwright with a 1.2 s delayed `/slice`: during the delay the new run
+  id was active while the old overlay/arrow bounds remained unchanged, no
+  `/slice/stream` request was made, and the final response updated once to
+  the new bounds; no console errors. `pytest`: **12 passed**.
