@@ -334,3 +334,56 @@ and no mobile overflow. Live max-zoom detail capture
 (`extra_detail_inner_z18.png`) returns a full 4×4 10 m 3D result with
 `balance_parent=True`, `parent_relax_tau_seconds=120`, parent speed
 0.59 cm/s and mean detail speed 0.387 cm/s, matching the local verification.
+
+## 2027-01-02 14:10 Pacific/Auckland — viewport-covering grids on large monitors
+
+### Finding
+
+At 1920+ CSS px desktop widths the legacy fixed 96 × 96 local grid spans
+~1338–1670 px depending on level, so the field overlay and arrows covered
+only the middle of the screen while the outer left/right bands showed bare
+LINZ aerial imagery. Mobile viewports (390 × 844) were always fully covered,
+which is why this was not visible on phone testing.
+
+### Fix
+
+- `POST /api/nests/resolve` and `Nest2DService.resolve()` accept optional
+  `viewport_width` / `viewport_height` (CSS/WebMercator pixels from
+  `map.getSize()`). Callers omitting them retain legacy 96 × 96 behaviour.
+- Local levels (dx ≤ 7 km) now size the display grid from the browser
+  viewport: `m_per_px = world * cos(lat) / (256 * 2**zoom)`, cells needed =
+  `ceil(viewport_m / dx) + 2*8 + 1` (8-cell pan margin each side plus snapping
+  guard), minimum 96 × 96, capped at 384 cells per side and by the NZ macro
+  domain. Coarse overview levels (dx ≥ 10 km) keep their fixed domain grids.
+- The existing 24-cell-per-side simulation buffer is applied on top of the
+  expanded display grid (`slice.sim_cells`, `sim_buffer_cells`,
+  `display_cells`). Parent grids can now extend to 128 cells so a large child
+  still has full parent coverage.
+- Frontend passes `map.getSize()` on resolve and reuses a run only while the
+  full current map bounds remain inside the active grid (overview levels keep
+  centre-based reuse). Review tool now records display-grid dimensions and
+  warns when a viewport-adaptive overlay does not cover the map container.
+
+### Verification
+
+- `pytest`: **8 passed** (new tests cover legacy/mobile 96×96, 2560×1440
+  expansion covering the viewport, the 24-cell simulation buffer, fixed
+  overview grids, invalid viewport rejection, and API pass-through).
+- 2560 × 1440 harbour entrance at zoom 14: grid **201 × 121** (display),
+  simulation **249 × 169** (24-cell buffer each side), model `Coast +
+  sheltered harbour`, overlay covers the full 2560×1440 viewport, 77/77 LINZ
+  tiles, no browser errors, cold compute 8.4 s. Screenshot:
+  `/tmp/opencode/large_viewport_2560_z14.png` (ephemeral verification).
+- 2560 × 1440 Playwright review (2 regions × 5 levels, 31.3 s): **Automatic
+  warnings: None**; grid sizes expanded to 164–165 × 100 at z9–z13 and
+  200–201 × 120–121 at z14, `overlay_covers_viewport=True` everywhere.
+  Report: `/tmp/opencode/playwright-large-review2/`.
+- Default 1280 × 860 local Playwright review (10 regions × 5 levels,
+  112.8 s): **Automatic warnings: None**; mobile 390×844 remains 96×96 with
+  full coverage.
+- Solver review (10 regions × 5 levels): **no warnings**.
+
+Known boundary: at zoom 7–8 on very wide monitors the viewport extends past
+the fixed NZ macro-domain grid (e.g. east of 180°); those outer bands are
+outside the modelled domain rather than a local-grid coverage bug, and the
+review check only applies to viewport-adaptive local levels.

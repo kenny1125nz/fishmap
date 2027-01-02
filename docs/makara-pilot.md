@@ -41,7 +41,7 @@ radiation-stress / rip-current physics is still the next step.
 - Viewer: there is no area-selector button anymore. Below zoom 7 the NZ macro
   run is active; from zoom 7 through 17+ the active dataset is the on-demand
   2D grid for the current view. At zoom 14+ all coasts use the same on-demand
-  100 m local grid (96 × 96, local tide curve, cached frames). Fixed
+  100 m local grid (minimum 96 × 96, viewport-adaptive on large screens, local tide curve, cached frames). Fixed
   Makara/Harbour runs are not auto-selected by zoom or overlap; the viewer
   stays on the dynamic hierarchy. Static export writes `/data/runs.json`, the
   harbour run under `/data`, and the Makara/Macro runs under

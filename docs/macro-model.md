@@ -29,8 +29,13 @@ surrounding-ocean background first.
   regional scale the timeline uses a neutral track/marker because one tide
   curve is not representative across a large region.
 - Unified zoom/pan simulation: **every zoom level from 4 to 17+** resolves an
-  on-demand 2D simulation grid centred on the current view (96 × 96 cells;
-  the viewport is partitioned into this grid and simulated/cached per frame).
+  on-demand 2D simulation grid centred on the current view. Local grids are
+  viewport-adaptive: minimum 96 × 96 cells, expanding to cover the whole
+  browser viewport plus an 8-cell pan margin, then solved on a domain expanded
+  by up to 24 cells per side before cropping to the display grid. Fixed
+  overview levels keep their NZ-domain grids. This keeps the whole screen
+  inside the simulated field even on large monitors while preserving the
+  surrounding simulation buffer.
   The NZ macro layer is only the base background, not a bypass layer. At
   zoom 14+ every coast uses the same on-demand local 100 m grid (LINZ
   topo/aerial coastline mask, local tide curve, cached frames). Fixed local
@@ -91,32 +96,39 @@ surrounding-ocean background first.
 ## On-demand nested 2D grids (zoom 7+)
 
 To downscale from the macro layer as the user zooms, the API now builds
-dynamic 2D grids (96 × 96 cells) centred on the current view and caches each
-frame on disk:
+dynamic 2D grids centred on the current view and caches each frame on disk.
+Local levels (dx ≤ 7 km) use viewport-adaptive dimensions (minimum 96 × 96,
+expanding to cover the browser viewport plus an 8-cell pan margin, capped at
+384 cells per side); overview levels use their fixed NZ-domain dimensions:
 
 | Level | Cell size | Grid cells | Viewer zoom |
 |---|---:|---:|---:|
 | 8 | 20 km | 60×90 (NZ domain) | 4–5 |
 | 9 | 15 km | 80×120 (NZ domain) | 5–6 |
 | 10 | 10 km | 120×180 (NZ domain) | 6–7 |
-| 0 | 12.5 km | 96×96 | 7–8 |
-| 1 | 7 km | 96×96 | 8–9 |
-| 2 | 4 km | 96×96 | 9–10 |
-| 3 | 2 km | 96×96 | 10–11 |
-| 4 | 1 km | 96×96 | 11–12 |
-| 5 | 500 m | 96×96 | 12–13 |
-| 6 | 250 m | 96×96 | 13–14 |
-| 7 | 100 m | 96×96 | 14–15 |
-| 11 | 50 m | 96×96 | 15–16 |
-| 12 | 25 m | 96×96 | 16–17 |
-| 13 | 10 m | 96×96 | 17+ |
+| 0 | 12.5 km | 96×96 (macro-local) | 7–8 |
+| 1 | 7 km | ≥96×96 (viewport) | 8–9 |
+| 2 | 4 km | ≥96×96 (viewport) | 9–10 |
+| 3 | 2 km | ≥96×96 (viewport) | 10–11 |
+| 4 | 1 km | ≥96×96 (viewport) | 11–12 |
+| 5 | 500 m | ≥96×96 (viewport) | 12–13 |
+| 6 | 250 m | ≥96×96 (viewport) | 13–14 |
+| 7 | 100 m | ≥96×96 (viewport) | 14–15 |
+| 11 | 50 m | ≥96×96 (viewport) | 15–16 |
+| 12 | 25 m | ≥96×96 (viewport) | 16–17 |
+| 13 | 10 m | ≥96×96 (viewport) | 17+ |
 
 - Coarse overview grids cover the NZ macro domain directly (60×90 / 80×120 /
-  120×180 cells at 20/15/10 km); finer grids are 96 × 96 cells snapped to their
+  120×180 cells at 20/15/10 km); the 12.5 km level is a fixed 96×96
+  macro-centred view and finer levels (dx ≤ 7 km) are viewport-adaptive
+  (minimum 96 × 96 cells, sized from the browser viewport in CSS/WebMercator
+  pixels plus an 8-cell pan margin, capped at 384 cells per side), snapped to their
   cell-size lattice, centred on the map view and clamped inside the NZ macro
-  domain so NZTM/longitude bounds stay valid. Small pans within the inner half
-  of the active grid keep the same cached grid; crossing a zoom level or
-  panning near an edge resolves a new one.
+  domain so NZTM/longitude bounds stay valid. Small pans that keep the full
+  viewport inside the active grid (with a small margin) reuse the cached grid;
+  crossing a zoom level, resizing beyond the grid, or panning near an edge
+  resolves a new one. The RESOLVE API accepts optional `viewport_width` and
+  `viewport_height`; callers omitting them retain legacy 96 × 96 local grids.
 - **Deterministic dynamic parent chain:** overview levels (20/15/10/12.5 km)
   take forcing from the NZ macro field; every finer level samples its
   configured coarser dynamic parent grid at the same target time
@@ -133,10 +145,11 @@ frame on disk:
   Makara pilot across all coastlines.
 - **Simulation-domain buffer:** every non-overview grid is solved on an
   expanded domain with up to 24 extra cells on each side (clamped inside the
-  NZ macro domain), then cropped to the 96 × 96 display grid. Nearby headlands,
-  channels and open-water boundaries outside the viewport therefore influence
-  the projection before display; boundary-condition artefacts occur outside the
-  visible area instead of at the image edge. `slice` reports `sim_buffer_cells`.
+  NZ macro domain), then cropped to the viewport-covering display grid. Nearby
+  headlands, channels and open-water boundaries outside the viewport therefore
+  influence the projection before display; boundary-condition artefacts occur
+  outside the visible area instead of at the image edge. `slice` reports
+  `sim_cells`, `sim_buffer_cells` and `display_cells`.
 - **Depth continuity:** child depth starts from the parent field and feathers
   in the finest static local bathymetry over 6 cells near its coverage edge,
   then smooths over the wet mask (σ = 2 cells). This removes artificial

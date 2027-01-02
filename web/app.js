@@ -157,11 +157,16 @@ function isDynamicNestRun(runOrId) {
   return Boolean(id && String(id).startsWith(NEST2D_PREFIX));
 }
 
-async function requestNestResolve({ lat, lon, zoom }) {
+async function requestNestResolve({ lat, lon, zoom, viewport_width, viewport_height }) {
+  const payload = { lat, lon, zoom };
+  if (Number.isFinite(viewport_width) && Number.isFinite(viewport_height)) {
+    payload.viewport_width = viewport_width;
+    payload.viewport_height = viewport_height;
+  }
   return fetchJSON(`${API_BASE}/api/nests/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ lat, lon, zoom }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -263,8 +268,8 @@ function createApiSource() {
       }
       return `/api/runs/${encodeURIComponent(runId)}/water-mask-hires`;
     },
-    async resolveNest({ lat, lon, zoom }) {
-      return requestNestResolve({ lat, lon, zoom });
+    async resolveNest(view) {
+      return requestNestResolve(view);
     },
     async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
       if (isDynamicNestRun(runId)) {
@@ -370,8 +375,8 @@ function createStaticSource() {
       }
       return staticUrl(`${activePath}/water-mask-hires.png`);
     },
-    async resolveNest({ lat, lon, zoom }) {
-      return requestNestResolve({ lat, lon, zoom });
+    async resolveNest(view) {
+      return requestNestResolve(view);
     },
 
     async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
@@ -818,16 +823,29 @@ function dynamicNestCoversView(run) {
   }
   const bounds = run.site?.wgs84_bounds;
   if (!bounds) return false;
-  const center = state.map.getCenter();
-  const latSpan = bounds.north - bounds.south;
-  const lngSpan = bounds.east - bounds.west;
-  const marginLat = latSpan * 0.25;
-  const marginLng = lngSpan * 0.25;
+  if (nest && nest.viewport_adaptive === false) {
+    // Coarse/overview grids intentionally cover the NZ domain rather than the
+    // exact browser viewport; reuse them while the view centre stays inside.
+    const center = state.map.getCenter();
+    const latSpan = bounds.north - bounds.south;
+    const lngSpan = bounds.east - bounds.west;
+    const marginLat = latSpan * 0.01;
+    const marginLng = lngSpan * 0.01;
+    return (
+      center.lat <= bounds.north - marginLat &&
+      center.lat >= bounds.south + marginLat &&
+      center.lng >= bounds.west + marginLng &&
+      center.lng <= bounds.east - marginLng
+    );
+  }
+  const view = state.map.getBounds();
+  const latPad = Math.max((view.getNorth() - view.getSouth()) * 0.01, 1e-6);
+  const lngPad = Math.max((view.getEast() - view.getWest()) * 0.01, 1e-6);
   return (
-    center.lat <= bounds.north - marginLat &&
-    center.lat >= bounds.south + marginLat &&
-    center.lng >= bounds.west + marginLng &&
-    center.lng <= bounds.east - marginLng
+    view.getNorth() <= bounds.north - latPad &&
+    view.getSouth() >= bounds.south + latPad &&
+    view.getEast() <= bounds.east - lngPad &&
+    view.getWest() >= bounds.west + lngPad
   );
 }
 
@@ -924,12 +942,15 @@ async function syncActiveRunToView() {
   try {
     const center = state.map.getCenter();
     const zoom = state.map.getZoom();
+    const size = state.map.getSize();
     beginCompute("Computing 2D simulation for current view…");
     resolving = true;
     const run = await state.source.resolveNest?.({
       lat: center.lat,
       lon: center.lng,
       zoom,
+      viewport_width: size.x,
+      viewport_height: size.y,
     });
     endCompute();
     resolving = false;

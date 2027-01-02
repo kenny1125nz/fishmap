@@ -150,6 +150,19 @@ DETAIL_JS = """() => {
   const incompleteTiles = imgs.filter((img) => !img.complete || img.naturalWidth === 0).length;
   const overlays = [...document.querySelectorAll('img.field-overlay')];
   const overlayLoaded = overlays.length > 0 && overlays.every((img) => img.complete && img.naturalWidth > 0);
+  const mapEl = document.getElementById('map');
+  const mapRect = mapEl ? mapEl.getBoundingClientRect() : null;
+  const overlayRect = overlays[0] ? overlays[0].getBoundingClientRect() : null;
+  const overlayCoversViewport = !!(
+    mapRect &&
+    overlayRect &&
+    mapRect.width > 0 &&
+    mapRect.height > 0 &&
+    overlayRect.left <= mapRect.left + 2 &&
+    overlayRect.right >= mapRect.right - 2 &&
+    overlayRect.top <= mapRect.top + 2 &&
+    overlayRect.bottom >= mapRect.bottom - 2
+  );
   const arrowPaths = document.querySelectorAll('.leaflet-arrow-pane path.arrow-line').length;
   return {
     run_id: s.run?.run_id || null,
@@ -175,6 +188,9 @@ DETAIL_JS = """() => {
     wind_wave: slice.wind_wave || null,
     sim_cells: slice.sim_cells || null,
     sim_buffer_cells: slice.sim_buffer_cells || null,
+    display_cells: slice.display_cells || [slice.nx, slice.ny],
+    map_viewport_px: mapRect ? [Math.round(mapRect.width), Math.round(mapRect.height)] : null,
+    overlay_covers_viewport: overlayCoversViewport,
     wet_cells: wet,
     total_cells: values.length,
     wet_fraction: values.length ? wet / values.length : 0,
@@ -351,6 +367,23 @@ def analyze_record(record: dict[str, Any]) -> list[dict[str, str]]:
         flags.append({"severity": "warning", "code": "missing_wind_wave", "detail": "no wind_wave metadata in slice"})
     if not slice_info.get("field_overlay_loaded"):
         flags.append({"severity": "warning", "code": "field_overlay_missing", "detail": "field overlay image not loaded"})
+    if (
+        slice_info.get("field_overlay_loaded")
+        and slice_info.get("overlay_covers_viewport") is False
+        and (slice_info.get("nesting") or {}).get("viewport_adaptive", True) is not False
+    ):
+        size = slice_info.get("map_viewport_px") or []
+        flags.append(
+            {
+                "severity": "warning",
+                "code": "field_overlay_not_covering_viewport",
+                "detail": (
+                    f"display grid {slice_info.get('nx')}×{slice_info.get('ny')} "
+                    f"does not cover the {size[0] if len(size) > 0 else '?'}×"
+                    f"{size[1] if len(size) > 1 else '?'} map viewport"
+                ),
+            }
+        )
     if slice_info.get("arrow_paths", 0) <= 0:
         flags.append({"severity": "warning", "code": "no_arrows", "detail": "no arrow path found in viewer"})
     if slice_info.get("incomplete_linz_tiles", 0) > 0:
@@ -391,8 +424,8 @@ def render_review_md(metadata: dict[str, Any], records: list[dict[str, Any]]) ->
         "",
         "## Region × zoom summary",
         "",
-        "| Region | Level | Model | Parent | wet% | v mean/max | arrows | overlay | tiles | flags |",
-        "|---|---|---|---|---:|---:|---:|---|---:|---|",
+        "| Region | Level | Model | Parent | Grid | wet% | v mean/max | arrows | overlay | tiles | flags |",
+        "|---|---|---|---|---|---:|---:|---:|---|---:|---|",
     ]
     for rec in records:
         s = rec["slice"]
@@ -401,8 +434,9 @@ def render_review_md(metadata: dict[str, Any], records: list[dict[str, Any]]) ->
         parent = s.get("parent_dx")
         parent_txt = f"{int(round(parent))}m" if parent else "—"
         flags = ", ".join(sorted({f["code"] for f in rec["flags"]})) or "—"
+        grid_txt = f"{s.get('nx')}×{s.get('ny')}"
         lines.append(
-            f"| {rec['region_name']} | {rec['level']['key']} | {model} | {parent_txt} | "
+            f"| {rec['region_name']} | {rec['level']['key']} | {model} | {parent_txt} | {grid_txt} | "
             f"{100*s.get('wet_fraction', 0):.0f} | {s.get('speed_mean', 0):.2f}/{s.get('speed_max', 0):.2f} | "
             f"{s.get('arrow_paths', 0)} | {s.get('field_overlay_loaded')} | "
             f"{s.get('linz_tiles', 0) - s.get('incomplete_linz_tiles', 0)}/{s.get('linz_tiles', 0)} | {flags} |"

@@ -5,6 +5,7 @@ These are deliberately limited. See docs/architecture.md for the testing policy.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 import numpy as np
@@ -16,7 +17,8 @@ from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
 from fishmap.hydro.projection import project_parent_flow
 from fishmap.hydro.regimes import classify_regime
 from fishmap.hydro.local3d import simulate_local_tide_3d
-from fishmap.query.service import QueryService
+from fishmap.query.nest2d import Nest2DService
+from fishmap.query.service import InvalidQueryError, QueryService
 
 
 def test_demo_slice_and_point_contract():
@@ -326,3 +328,76 @@ def test_local_detail_solver_balances_parent_eta_gradient():
     assert abs(float(balanced.u.mean()) - 0.05) < 0.02
     assert balanced.diagnostics["balance_parent"] is True
     assert balanced.diagnostics["parent_relax_tau_seconds"] == 120.0
+
+
+def test_nest_grid_adapts_to_viewport_and_keeps_simulation_buffer():
+    service = Nest2DService()
+    lat, lon = -41.285, 174.83
+    legacy, _ = service._grid_for_view(lat, lon, 14.0)
+    assert (legacy.nx, legacy.ny) == (96, 96)
+    mobile, _ = service._grid_for_view(
+        lat,
+        lon,
+        14.0,
+        viewport_width=390,
+        viewport_height=844,
+    )
+    assert (mobile.nx, mobile.ny) == (96, 96)
+    large, _ = service._grid_for_view(
+        lat,
+        lon,
+        14.0,
+        viewport_width=2560,
+        viewport_height=1440,
+    )
+    m_per_px = (
+        40075016.686
+        * math.cos(math.radians(lat))
+        / (256.0 * (2.0**14.0))
+    )
+    assert large.nx > 96
+    assert large.ny > 96
+    assert large.nx * large.dx >= 2560 * m_per_px
+    assert large.ny * large.dy >= 1440 * m_per_px
+    # The simulation domain still expands beyond the display grid.
+    sim, _ox, _oy = service._simulation_grid(large)
+    assert sim.nx >= large.nx + 2 * 24
+    assert sim.ny >= large.ny + 2 * 24
+    # Fixed overview levels keep their NZ-domain grids.
+    overview, _ = service._grid_for_view(
+        lat,
+        lon,
+        5.5,
+        viewport_width=3840,
+        viewport_height=2160,
+    )
+    assert (overview.nx, overview.ny) == (80, 120)
+    # Partial or invalid viewport arguments are rejected cleanly.
+    try:
+        service._grid_for_view(
+            lat, lon, 14.0, viewport_width=2560, viewport_height=None
+        )
+    except InvalidQueryError:
+        pass
+    else:
+        raise AssertionError("partial viewport must raise InvalidQueryError")
+    assert math.isfinite(large.dx)
+
+
+def test_api_nest_resolve_passes_viewport_dimensions():
+    client = TestClient(app)
+    response = client.post(
+        "/api/nests/resolve",
+        json={
+            "lat": -41.285,
+            "lon": 174.83,
+            "zoom": 14.0,
+            "viewport_width": 2560,
+            "viewport_height": 1440,
+        },
+    )
+    assert response.status_code == 200
+    nest = response.json()["nest"]
+    assert nest["cells"][0] > 96
+    assert nest["cells"][1] > 96
+    assert nest["cell_size_m"] == 100.0

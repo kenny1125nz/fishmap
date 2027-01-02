@@ -61,6 +61,8 @@ class NestResolveRequest(BaseModel):
     lat: float
     lon: float
     zoom: float
+    viewport_width: float | None = None
+    viewport_height: float | None = None
 
 
 class ElasticDetailRequest(DetailRequest):
@@ -200,6 +202,8 @@ def post_nest_resolve(request: NestResolveRequest) -> dict[str, Any]:
             lat=request.lat,
             lon=request.lon,
             zoom=request.zoom,
+            viewport_width=request.viewport_width,
+            viewport_height=request.viewport_height,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)

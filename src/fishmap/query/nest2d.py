@@ -54,6 +54,8 @@ from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
 NEST2D_VERSION = 27
 NEST_CELLS = 96
+VIEWPORT_PAN_MARGIN_CELLS = 8
+VIEWPORT_MAX_SIDE_CELLS = 384
 AERIAL_MASK_MAX_DX = 250.0
 SIM_BUFFER_CELLS = 24
 SIM_MASK_SIZE = 1536
@@ -400,13 +402,89 @@ class Nest2DService:
             n_sigma=8,
         )
 
-    def _grid_for_view(self, lat: float, lon: float, zoom: float) -> tuple[GridSpec, dict[str, float]]:
+    @staticmethod
+    def _viewport_grid_cells(
+        *,
+        lat: float,
+        zoom: float,
+        dx: float,
+        viewport_width: float,
+        viewport_height: float,
+        max_nx: int,
+        max_ny: int,
+    ) -> tuple[int, int]:
+        """Return display-grid cells needed to cover the browser viewport.
+
+        Leaflet CSS pixels are WebMercator pixels; one pixel spans
+        ``world_circumference * cos(lat) / (256 * 2**zoom)`` metres.  The
+        grid keeps the legacy 96-cell minimum, expands to cover the whole
+        viewport, and adds a pan margin so a short drag does not immediately
+        require a new simulation grid.  The simulation-domain buffer (24
+        cells per side) is still added separately on top of this display grid.
+        """
+        lat_clamped = max(-85.05, min(85.05, float(lat)))
+        m_per_px = (
+            40075016.686
+            * math.cos(math.radians(lat_clamped))
+            / (256.0 * (2.0 ** float(zoom)))
+        )
+        pad = 2 * VIEWPORT_PAN_MARGIN_CELLS + 1
+        required_nx = int(
+            math.ceil(viewport_width * m_per_px / dx - 1e-6)
+        ) + pad
+        required_ny = int(
+            math.ceil(viewport_height * m_per_px / dx - 1e-6)
+        ) + pad
+        nx = max(NEST_CELLS, required_nx)
+        ny = max(NEST_CELLS, required_ny)
+        nx = min(nx, VIEWPORT_MAX_SIDE_CELLS, max(NEST_CELLS, int(max_nx)))
+        ny = min(ny, VIEWPORT_MAX_SIDE_CELLS, max(NEST_CELLS, int(max_ny)))
+        return int(nx), int(ny)
+
+    def _grid_for_view(
+        self,
+        lat: float,
+        lon: float,
+        zoom: float,
+        *,
+        viewport_width: float | None = None,
+        viewport_height: float | None = None,
+    ) -> tuple[GridSpec, dict[str, float]]:
         level = self._level_for_zoom(zoom)
         dx = float(level["dx"])
+        fixed_overview = (
+            "nx" in level
+            or "ny" in level
+            or dx >= 10000.0
+        )
         nx = int(level.get("nx", NEST_CELLS))
         ny = int(level.get("ny", NEST_CELLS))
         macro = self._macro_run().site
         mx0, my0, mx1, my1 = macro.bounds
+        if (viewport_width is not None) != (viewport_height is not None):
+            raise InvalidQueryError(
+                "viewport_width and viewport_height must be supplied together"
+            )
+        if viewport_width is not None and viewport_height is not None:
+            if (
+                not math.isfinite(float(viewport_width))
+                or not math.isfinite(float(viewport_height))
+                or float(viewport_width) <= 0.0
+                or float(viewport_height) <= 0.0
+            ):
+                raise InvalidQueryError(
+                    "viewport_width and viewport_height must be positive"
+                )
+            if not fixed_overview:
+                nx, ny = self._viewport_grid_cells(
+                    lat=lat,
+                    zoom=zoom,
+                    dx=dx,
+                    viewport_width=float(viewport_width),
+                    viewport_height=float(viewport_height),
+                    max_nx=int(math.floor((mx1 - mx0) / dx + 1e-6)),
+                    max_ny=int(math.floor((my1 - my0) / dx + 1e-6)),
+                )
         if nx * dx >= (mx1 - mx0) - 1.0 and ny * dx >= (my1 - my0) - 1.0:
             # Coarse overview levels: cover the NZ macro domain directly so
             # the grid stays inside the valid NZTM / longitude range.
@@ -466,8 +544,9 @@ class Nest2DService:
         margin = 2.0 * parent_dx
         extent = max(span_x, span_y) + 2.0 * margin
         n = max(8, int(math.ceil(extent / parent_dx)))
-        # Keep parent solve grids modest even if a caller passes a large child.
-        n = min(64, n)
+        # Keep parent solve grids bounded, but allow enough cells to cover a
+        # large viewport-adaptive child domain.
+        n = min(128, n)
         cx = child.x0 + 0.5 * span_x
         cy = child.y0 + 0.5 * span_y
         x0 = round((cx - 0.5 * n * parent_dx) / parent_dx) * parent_dx
@@ -1560,18 +1639,38 @@ class Nest2DService:
                 "cell_size_m": grid.dx,
                 "zoom_min": float(level_meta["zoom_min"]),
                 "zoom_max": float(level_meta["zoom_max"]),
-                "cells": NEST_CELLS,
+                "cells": [int(grid.nx), int(grid.ny)],
+                "default_cells": NEST_CELLS,
+                "viewport_adaptive": (
+                    float(grid.dx) < 10000.0
+                    and "nx" not in level_meta
+                    and "ny" not in level_meta
+                ),
                 "parent_cell_size_m": _PARENT_DX.get(grid.dx),
                 "model": "generic ocean / coast / harbour regimes + generic wind-wave forcing",
             },
         }
 
-    def resolve(self, *, lat: float, lon: float, zoom: float) -> dict[str, Any]:
+    def resolve(
+        self,
+        *,
+        lat: float,
+        lon: float,
+        zoom: float,
+        viewport_width: float | None = None,
+        viewport_height: float | None = None,
+    ) -> dict[str, Any]:
         if zoom < 4.0:
             raise InvalidQueryError(
                 "Dynamic 2D grids are used at zoom 4 and closer"
             )
-        grid, level_meta = self._grid_for_view(lat, lon, zoom)
+        grid, level_meta = self._grid_for_view(
+            lat,
+            lon,
+            zoom,
+            viewport_width=viewport_width,
+            viewport_height=viewport_height,
+        )
         # Ensure the view is inside the macro domain; otherwise the macro
         # parent has no data and the nest is not meaningful.
         macro = self._macro_run().site
@@ -1708,6 +1807,7 @@ class Nest2DService:
             "sigma": grid.sigma_centers[sigma_index],
             "nx": grid.nx,
             "ny": grid.ny,
+            "display_cells": [int(grid.nx), int(grid.ny)],
             "x0": grid.x0,
             "y0": grid.y0,
             "dx": grid.dx,

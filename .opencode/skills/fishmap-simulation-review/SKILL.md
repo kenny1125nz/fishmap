@@ -48,8 +48,12 @@ Default output: `data/review/playwright-review/time<index>-<date>/`
 browser console/page errors, failed requests, LINZ tile completeness, overlay
 load, arrow path presence, dynamic nest/cell size, and browser slice stats.
 This is the pass to catch real-map issues such as coastline-mask clipping,
-aerial/LINZ seams, arrow visibility thresholds, and how hills/bays look on
-the published UI.
+aerial/LINZ seams, arrow visibility thresholds, how hills/bays look on the
+published UI, and whether the field overlay actually covers the full browser
+viewport (especially on large/ultrawide monitors where a fixed grid would
+only fill the middle of the screen). The review tool checks
+`overlay_covers_viewport` and reports display-grid dimensions; use
+`--width`/`--height` to test a large desktop viewport.
 
 ## Review procedure
 

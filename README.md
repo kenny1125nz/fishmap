@@ -62,7 +62,9 @@ Config: `configs/runs/wellington-tide.yaml`.
   viewer has no area-selector button: zoom/pan automatically switches from
   the NZ macro layer to on-demand 2D simulation grids at **every zoom level**
   from 4 to 17+ (20 km → 10 m cells; coarse overview levels cover the NZ
-  domain with 60×90 / 80×120 / 120×180 grids, finer levels use 96 × 96
+  domain with 60×90 / 80×120 / 120×180 grids, the 12.5 km level is 96 × 96,
+  and finer levels (dx ≤ 7 km) use viewport-adaptive grids (minimum 96 × 96,
+  expanding to cover large monitors)
   view-centred grids clamped to the NZ domain; the current view is
   partitioned into the active grid and simulated/cached per grid/time).
   Each grid draws forcing from a **deterministic dynamic parent chain**
@@ -70,8 +72,8 @@ Config: `configs/runs/wellington-tide.yaml`.
   500 m ← 2 km; 250 m ← 1 km; 100 m ← 500 m; 50 m ← 250 m; 25 m ← 100 m;
   10 m ← 50 m), never from fixed site runs or overlap switching. Each
   non-overview grid is solved on a domain expanded by up to 24 cells per side
-  and cropped to the 96×96 visible grid so nearby structures outside the view
-  influence the flow. At zoom 14+ every coast gets the same on-demand local
+  and cropped to its viewport-covering display grid so nearby structures
+  outside the view influence the flow. At zoom 14+ every coast gets the same on-demand local
   grid (100 → 50 → 25 → 10 m at successive zoom levels) including a local
   tide-height curve and **aerial-derived local coastline masks** (validated
   around Wellington with `scripts/validate_wellington_coast_aerial_masks.py`:
