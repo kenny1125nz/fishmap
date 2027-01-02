@@ -92,6 +92,15 @@ function formatCmS(value, digits = 1) {
   return `${rounded.toFixed(digits)} cm/s`;
 }
 
+// Single normalised current-speed scale shared by 2D background, 3D detail
+// overlays, legend, 2D arrows and 3D structure arrows: 0..0.5 m/s with a
+// square-root mapping so weak harbour flows stay visible.
+function speedFraction(value) {
+  const speed = Number(value);
+  if (!Number.isFinite(speed) || speed <= 0) return 0;
+  return Math.sqrt(Math.min(1, speed / SPEED_SCALE_MAX));
+}
+
 const PALETTES = {
   current_speed: [
     [236, 245, 249],
@@ -816,7 +825,7 @@ function buildFieldCanvas(slice) {
       // currents and strong choke currents both get a smooth colour gradient.
       const normalized =
         slice.variable === "current_speed"
-          ? Math.sqrt(Math.max(0, value) / SPEED_SCALE_MAX)
+          ? speedFraction(value)
           : (value - low) / span;
       const color = sampleColor(colors, normalized);
       image.data[p] = Math.round(color[0]);
@@ -2142,9 +2151,7 @@ function drawDenseStructure(
           if (mag < 1e-7) continue;
           const sigma = layers.sigma[layerIndex];
           const z = -sigma * depth;
-          const lenM =
-            minDim * 0.07 +
-            minDim * 0.17 * Math.min(1, speed / SPEED_SCALE_MAX);
+          const lenM = minDim * 0.07 + minDim * 0.17 * speedFraction(speed);
           const ux = u / mag;
           const uy = v / mag;
           const a = project(
@@ -2810,7 +2817,7 @@ const ArrowLayer = window.L
             if (speed < ARROW_MIN_SPEED) continue;
 
             const p = cellPoint(i, j);
-            const fraction = Math.min(1, speed / SPEED_SCALE_MAX);
+            const fraction = speedFraction(speed);
             const length =
               ARROW_MIN_LENGTH + (ARROW_MAX_LENGTH - ARROW_MIN_LENGTH) * fraction;
             const ux = u / speed;

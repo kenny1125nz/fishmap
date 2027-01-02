@@ -138,6 +138,11 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   events so concurrent `slice` and `water-mask-hires` requests share one mask
   computation while the water mask can return as soon as its mask is ready
   instead of waiting for the full frame solve.
+- **Unified current-speed scale:** viewer colours, 3D detail overlays,
+  legend, 2D arrows and 3D structure arrows all use the same fixed 0–0.5 m/s
+  reference with a square-root mapping (`speedFraction`), so colour and arrow
+  length are directly comparable between the background nest and a local 3D
+  detail box.
 - **Deterministic dynamic parent chain:** overview levels (20/15/10/12.5 km)
   take forcing from the NZ macro field; every finer level samples its
   configured coarser dynamic parent grid at the same target time
