@@ -11,9 +11,11 @@ solver remains an explicit user-selected box operation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import secrets
 import threading
 import time
 from collections import OrderedDict
@@ -138,6 +140,8 @@ class Nest2DService:
         self._memory: OrderedDict[str, NestFrame] = OrderedDict()
         self._lock = threading.RLock()
         self._frame_lock = threading.RLock()
+        self._client_masks: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._client_frames: OrderedDict[tuple[str, str, str], NestFrame] = OrderedDict()
         self._mask_inflight: dict[
             str, tuple[threading.Event, dict[str, Any]]
         ] = {}
@@ -970,8 +974,12 @@ class Nest2DService:
         parent_frame: NestFrame | None,
         *,
         mask_size: int = 1024,
+        client_wet: np.ndarray | None = None,
+        client_mask_hash: str | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         key = f"{self._grid_key(grid)}:{mask_size}"
+        if client_wet is not None:
+            key = f"{key}:client:{client_mask_hash or ''}"
         with self._lock:
             cached = self._geometry_cache.get(key)
             if cached is not None:
@@ -980,18 +988,25 @@ class Nest2DService:
         wet = np.zeros((grid.ny, grid.nx), dtype=bool)
         depth = np.full((grid.ny, grid.nx), np.nan, dtype=np.float64)
         sources = self._static_sources()
-        _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(
-            grid, size=mask_size
-        )
-        use_aerial_mask = _mask_source.startswith("linz_aerial")
+        if client_wet is not None:
+            wet = np.asarray(client_wet, dtype=bool)
+            use_aerial_mask = True
+            grid_fraction = None
+        else:
+            _grid_water, grid_integral, _mask_source = self._grid_coastline_mask(
+                grid, size=mask_size
+            )
+            use_aerial_mask = _mask_source.startswith("linz_aerial")
+            grid_fraction = self._fraction_array_from_integral(
+                grid_integral, grid
+            )
         parent_grid = parent_frame.grid if parent_frame is not None else None
         parent_depths = self._parent_depth_field(grid, parent_frame)
-        grid_fraction = self._fraction_array_from_integral(grid_integral, grid)
         if use_aerial_mask:
-            # Fast vectorized path for aerial-derived local masks: no static
-            # hires source overrides; wetness is just the grid integral
-            # fraction, and local bathymetry is feathered in per source.
-            wet = grid_fraction >= 0.5
+            # Fast vectorized path for aerial/client masks: wetness is already
+            # known, and local bathymetry is feathered in per source.
+            if client_wet is None:
+                wet = grid_fraction >= 0.5
             valid_parent = np.isfinite(parent_depths) & (parent_depths > 0.0)
             p_depth_grid = np.where(valid_parent, parent_depths, 20.0)
             final_depth = p_depth_grid.copy()
@@ -1364,7 +1379,11 @@ class Nest2DService:
         the coast regime.
         """
         wet_arr = np.asarray(wet, dtype=bool)
-        key = self._grid_key(sim_grid)
+        wet_hash = hashlib.blake2b(
+            np.packbits(wet_arr.reshape(-1), bitorder="little").tobytes(),
+            digest_size=8,
+        ).hexdigest()
+        key = f"{self._grid_key(sim_grid)}:{wet_hash}"
         with self._lock:
             cached = self._harbour_zone_cache.get(key)
             if cached is not None:
@@ -1514,16 +1533,33 @@ class Nest2DService:
         *,
         allow_static_parent: bool = True,
         progress: Callable[[NestFrame], None] | None = None,
+        client_mask: np.ndarray | None = None,
+        mask_hash: str | None = None,
     ) -> NestFrame:
         # allow_static_parent is kept for callers/scripts from the earlier
         # fixed-site parent experiment; dynamic grids now always use the
         # deterministic dynamic parent chain below.
         _ = allow_static_parent
-        cached = self._load_cached_frame(grid, target_time)
-        if cached is not None:
-            if progress is not None:
-                progress(cached)
-            return cached
+        client_key: tuple[str, str, str] | None = None
+        if client_mask is not None:
+            client_key = (
+                self._grid_key(grid),
+                target_time.isoformat(),
+                mask_hash or "",
+            )
+            with self._lock:
+                cached_client = self._client_frames.get(client_key)
+                if cached_client is not None:
+                    self._client_frames.move_to_end(client_key)
+                    if progress is not None:
+                        progress(cached_client)
+                    return cached_client
+        else:
+            cached = self._load_cached_frame(grid, target_time)
+            if cached is not None:
+                if progress is not None:
+                    progress(cached)
+                return cached
         with self._frame_lock:
             sim_grid, ox, oy = self._simulation_grid(grid)
             buffered = (
@@ -1549,12 +1585,22 @@ class Nest2DService:
                 parent_type = "dynamic_nest"
                 parent_run_id = f"nest2d-dx{int(round(parent_grid.dx))}"
             parent_eta, parent_u, parent_v = self._parent_flow_arrays(parent_frame)
-            wet_sim, depth_sim = self._geometry_from_parent(
-                sim_grid, parent_frame, mask_size=mask_size
-            )
-            _grid_water, _grid_integral, mask_source = self._grid_coastline_mask(
-                sim_grid, size=mask_size
-            )
+            if client_mask is not None:
+                wet_sim, depth_sim = self._geometry_from_parent(
+                    sim_grid,
+                    parent_frame,
+                    mask_size=mask_size,
+                    client_wet=client_mask,
+                    client_mask_hash=mask_hash,
+                )
+                mask_source = f"client_1bit_{mask_hash[:8] if mask_hash else ''}"
+            else:
+                wet_sim, depth_sim = self._geometry_from_parent(
+                    sim_grid, parent_frame, mask_size=mask_size
+                )
+                _grid_water, _grid_integral, mask_source = (
+                    self._grid_coastline_mask(sim_grid, size=mask_size)
+                )
             parent_is_harbour = bool(
                 parent_frame.diagnostics.get("coast_model")
                 in {
@@ -1632,6 +1678,8 @@ class Nest2DService:
                     "coastline_class": coast_class,
                     "coastline_metrics": coast_metrics,
                     "coast_mask_source": mask_source,
+                    "client_mask": client_mask is not None,
+                    "mask_hash": mask_hash,
                     "sim_cells": [sim_grid.nx, sim_grid.ny],
                     "display_cells": [grid.nx, grid.ny],
                     "sim_buffer_cells": [
@@ -1661,7 +1709,14 @@ class Nest2DService:
                     "cached": False,
                 },
             )
-            self._store_frame(frame, target_time)
+            if client_key is not None:
+                with self._lock:
+                    self._client_frames[client_key] = frame
+                    self._client_frames.move_to_end(client_key)
+                    while len(self._client_frames) > 16:
+                        self._client_frames.popitem(last=False)
+            else:
+                self._store_frame(frame, target_time)
             if progress is not None:
                 progress(frame)
             return frame
@@ -1800,6 +1855,71 @@ class Nest2DService:
         return 0.0
 
     # ------------------------------------------------------------- run summary
+    def register_client_mask(self, run_id: str, raw: bytes) -> dict[str, Any]:
+        """Register one browser-generated 1-bit simulation-grid mask in memory."""
+        grid, _level, _meta = self._grid_from_run_id(run_id)
+        sim_grid, ox, oy = self._simulation_grid(grid)
+        cells = sim_grid.nx * sim_grid.ny
+        need = (cells + 7) // 8
+        data = bytes(raw[:need])
+        if len(data) < need:
+            data += b"\x00" * (need - len(data))
+        bits = np.unpackbits(
+            np.frombuffer(data, dtype=np.uint8), bitorder="little"
+        )[:cells]
+        mask = bits.reshape(sim_grid.ny, sim_grid.nx).astype(bool)
+        mask_hash = hashlib.blake2b(bits.tobytes(), digest_size=8).hexdigest()
+        token = secrets.token_urlsafe(12)
+        with self._lock:
+            self._client_masks[token] = {
+                "run_id": run_id,
+                "grid_key": self._grid_key(sim_grid),
+                "mask": mask,
+                "hash": mask_hash,
+                "bytes": need,
+            }
+            self._client_masks.move_to_end(token)
+            while len(self._client_masks) > 128:
+                self._client_masks.popitem(last=False)
+        return {
+            "mask_token": token,
+            "mask_hash": mask_hash,
+            "cells": [sim_grid.nx, sim_grid.ny],
+            "bytes_used": need,
+            "bytes_received": len(raw),
+        }
+
+    def resolve_client_mask(
+        self, run_id: str, mask_token: str | None
+    ) -> tuple[np.ndarray, str] | None:
+        if not mask_token:
+            return None
+        grid, _level, _meta = self._grid_from_run_id(run_id)
+        sim_grid, _ox, _oy = self._simulation_grid(grid)
+        with self._lock:
+            entry = self._client_masks.get(mask_token)
+            if entry is not None:
+                self._client_masks.move_to_end(mask_token)
+        if entry is None:
+            return None
+        if (
+            entry.get("run_id") != run_id
+            or entry.get("grid_key") != self._grid_key(sim_grid)
+        ):
+            return None
+        return entry["mask"], entry["hash"]
+
+    def client_display_mask(
+        self, run_id: str, mask_token: str | None
+    ) -> np.ndarray | None:
+        resolved = self.resolve_client_mask(run_id, mask_token)
+        if resolved is None:
+            return None
+        grid, _level, _meta = self._grid_from_run_id(run_id)
+        sim_grid, ox, oy = self._simulation_grid(grid)
+        mask = resolved[0]
+        return mask[oy : oy + grid.ny, ox : ox + grid.nx].copy()
+
     def _summary(
         self,
         grid: GridSpec,
@@ -1808,9 +1928,17 @@ class Nest2DService:
     ) -> dict[str, Any]:
         times = self._times_list()
         species = self._species_list()
+        sim_grid, ox, oy = self._simulation_grid(grid)
         return {
             "run_id": self._run_id_for_grid(grid, level),
             "site": grid.model_dump(mode="json"),
+            "sim_grid": sim_grid.model_dump(mode="json"),
+            "sim_buffer_cells": [
+                ox,
+                oy,
+                sim_grid.nx - grid.nx - ox,
+                sim_grid.ny - grid.ny - oy,
+            ],
             "scenario": {
                 "mode": "forecast",
                 "run_time": times[0].isoformat(),
@@ -1878,7 +2006,7 @@ class Nest2DService:
 
     # -------------------------------------------------------------- query data
     def _frame_for_request(
-        self, run_id: str, time_index: int
+        self, run_id: str, time_index: int, mask_token: str | None = None
     ) -> tuple[GridSpec, datetime, NestFrame]:
         grid, _level, _level_meta = self._grid_from_run_id(run_id)
         times = self._times_list()
@@ -1887,7 +2015,17 @@ class Nest2DService:
                 f"time_index must be between 0 and {len(times) - 1}"
             )
         target_time = times[time_index]
-        frame = self._compute_frame(grid, target_time)
+        resolved = self.resolve_client_mask(run_id, mask_token)
+        if resolved is not None:
+            mask, mask_hash = resolved
+            frame = self._compute_frame(
+                grid,
+                target_time,
+                client_mask=mask,
+                mask_hash=mask_hash,
+            )
+        else:
+            frame = self._compute_frame(grid, target_time)
         return grid, target_time, frame
 
     def _species_for(self, species_id: str | None) -> SpeciesSpec | None:
@@ -2038,6 +2176,7 @@ class Nest2DService:
         time_index: int = 0,
         sigma_index: int = 0,
         include_vectors: bool = False,
+        mask_token: str | None = None,
     ) -> dict[str, Any]:
         if variable not in VARIABLES:
             valid = ", ".join(VARIABLES)
@@ -2048,7 +2187,9 @@ class Nest2DService:
             raise InvalidQueryError(
                 f"species is required for variable {variable!r}"
             )
-        grid, target_time, frame = self._frame_for_request(run_id, time_index)
+        grid, target_time, frame = self._frame_for_request(
+            run_id, time_index, mask_token=mask_token
+        )
         if not 0 <= sigma_index < grid.n_sigma:
             raise InvalidQueryError(
                 f"sigma_index must be between 0 and {grid.n_sigma - 1}"
@@ -2141,6 +2282,7 @@ class Nest2DService:
         time_index: int = 0,
         sigma_index: int = 0,
         include_vectors: bool = False,
+        mask_token: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Yield one immediate preview event, then the final slice.
 
@@ -2172,7 +2314,26 @@ class Nest2DService:
                 f"sigma_index must be between 0 and {grid.n_sigma - 1}"
             )
         selected_species = self._species_for(species)
-        cached_final = self._load_cached_frame(grid, target_time)
+        resolved_client = self.resolve_client_mask(run_id, mask_token)
+        client_mask = resolved_client[0] if resolved_client is not None else None
+        client_mask_hash = (
+            resolved_client[1] if resolved_client is not None else None
+        )
+        cached_final = (
+            None
+            if client_mask is not None
+            else self._load_cached_frame(grid, target_time)
+        )
+        if client_mask is not None:
+            client_key = (
+                self._grid_key(grid),
+                target_time.isoformat(),
+                client_mask_hash or "",
+            )
+            with self._lock:
+                cached_final = self._client_frames.get(client_key)
+                if cached_final is not None:
+                    self._client_frames.move_to_end(client_key)
         if cached_final is not None:
             def cached_events() -> Iterator[dict[str, Any]]:
                 yield {
@@ -2217,7 +2378,15 @@ class Nest2DService:
                     ),
                 }
             try:
-                frame = self._compute_frame(grid, target_time)
+                if client_mask is not None:
+                    frame = self._compute_frame(
+                        grid,
+                        target_time,
+                        client_mask=client_mask,
+                        mask_hash=client_mask_hash,
+                    )
+                else:
+                    frame = self._compute_frame(grid, target_time)
             except Exception as exc:  # noqa: BLE001 - forwarded to client
                 yield {
                     "type": "error",
@@ -2250,8 +2419,11 @@ class Nest2DService:
         y: float,
         species: str | None,
         time_index: int = 0,
+        mask_token: str | None = None,
     ) -> dict[str, Any]:
-        grid, target_time, frame = self._frame_for_request(run_id, time_index)
+        grid, target_time, frame = self._frame_for_request(
+            run_id, time_index, mask_token=mask_token
+        )
         selected_species = self._species_for(species)
         if selected_species is None:
             raise InvalidQueryError("species is required for point queries")
@@ -2327,9 +2499,15 @@ class Nest2DService:
         y: float,
         species: str | None = None,
         time_index: int = 0,
+        mask_token: str | None = None,
     ) -> dict[str, Any]:
         point = self.point(
-            run_id, x=x, y=y, species=species, time_index=time_index
+            run_id,
+            x=x,
+            y=y,
+            species=species,
+            time_index=time_index,
+            mask_token=mask_token,
         )
         if variable not in point["profiles"]:
             raise InvalidQueryError(f"Unknown profile variable: {variable}")

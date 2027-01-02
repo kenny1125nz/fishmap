@@ -107,7 +107,9 @@ class ElasticDetailService:
                 return run
         return None
 
-    def _water_mask_and_grid(self, run_id: str) -> tuple[Any, np.ndarray, np.ndarray, str]:
+    def _water_mask_and_grid(
+        self, run_id: str, mask_token: str | None = None
+    ) -> tuple[Any, np.ndarray, np.ndarray, str]:
         """Return (parent_grid, parent_times, water_integral, hires_mask_path)."""
         static_run = self._get_static_run(run_id)
         if static_run is not None:
@@ -137,6 +139,14 @@ class ElasticDetailService:
             grid, _level, _meta = self._nest._grid_from_run_id(run_id)
         except Exception as exc:
             raise NotFoundError(f"Unknown run: {run_id}") from exc
+        client_display = self._nest.client_display_mask(run_id, mask_token)
+        if client_display is not None:
+            return (
+                grid,
+                list(self._nest._times_list()),
+                _integral(client_display),
+                "client_1bit",
+            )
         mask_path = self._nest.water_mask_png(run_id)
         key = f"{run_id}:nest_mask"
         if key not in self._mask_cache:
@@ -154,6 +164,7 @@ class ElasticDetailService:
         self,
         run_id: str,
         time_index: int,
+        mask_token: str | None = None,
     ) -> tuple[Any, list, np.ndarray, np.ndarray, np.ndarray, np.ndarray, int, float]:
         """Return parent grid, times, eta/u/v arrays, target index, chart datum."""
         static_run = self._get_static_run(run_id)
@@ -203,7 +214,14 @@ class ElasticDetailService:
                 f"time_index must be between 0 and {len(times) - 1}"
             )
         target_time = times[time_index]
-        frame = self._nest._compute_frame(grid, target_time)
+        resolved = self._nest.resolve_client_mask(run_id, mask_token)
+        if resolved is not None:
+            mask, mask_hash = resolved
+            frame = self._nest._compute_frame(
+                grid, target_time, client_mask=mask, mask_hash=mask_hash
+            )
+        else:
+            frame = self._nest._compute_frame(grid, target_time)
         wet = np.asarray(frame.wet, dtype=bool)
         eta = frame.eta[None, :, :].astype(np.float64)
         u = frame.u[None, :, :].astype(np.float64)
@@ -233,18 +251,21 @@ class ElasticDetailService:
         gx1: int,
         gy1: int,
         time_index: int = 0,
+        mask_token: str | None = None,
     ) -> dict[str, Any]:
+        mask_tag = f":m{mask_token}" if mask_token else ""
         cache_key = (
             f"{run_id}:v{ELASTIC_DETAIL_VERSION}:"
-            f"gx{gx0}-{gx1}:gy{gy0}-{gy1}:t{time_index}"
+            f"gx{gx0}-{gx1}:gy{gy0}-{gy1}:t{time_index}{mask_tag}"
         )
         cached = self._memory_cache.get(cache_key)
         if cached is not None:
             return {**cached, "cached": True}
+        mask_suffix = f"-m{mask_token}" if mask_token else ""
         cache_path = (
             self._cache_dir
             / run_id
-            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}-v{ELASTIC_DETAIL_VERSION}.json"
+            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}{mask_suffix}-v{ELASTIC_DETAIL_VERSION}.json"
         )
         if cache_path.exists():
             try:
@@ -270,6 +291,7 @@ class ElasticDetailService:
                 gx1=gx1,
                 gy1=gy1,
                 time_index=time_index,
+                mask_token=mask_token,
             )
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(
@@ -288,10 +310,11 @@ class ElasticDetailService:
         gx1: int,
         gy1: int,
         time_index: int,
+        mask_token: str | None = None,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         parent_grid, times, eta, u_parent, v_parent, wet_parent, target_index, datum = (
-            self._parent_data(run_id, time_index)
+            self._parent_data(run_id, time_index, mask_token)
         )
         grid = parent_grid.site if isinstance(parent_grid, DemoRun) else parent_grid
         site_x0, site_y0, site_x1, site_y1 = grid.bounds
@@ -327,7 +350,9 @@ class ElasticDetailService:
 
         # Coastline mask for the parent grid (hires for static sites, aerial
         # classified mask for dynamic local grids).
-        _mask_run, _mask_times, water_integral, mask_path = self._water_mask_and_grid(run_id)
+        _mask_run, _mask_times, water_integral, mask_path = self._water_mask_and_grid(
+            run_id, mask_token
+        )
         wet0 = np.zeros((ny, nx), dtype=bool)
         for j in range(ny):
             y0 = local_y0 + j * dy
@@ -381,7 +406,14 @@ class ElasticDetailService:
         else:
             # Dynamic parent: obtain frame depth from its cached frame.
             target_time = times[time_index]
-            frame = self._nest._compute_frame(grid, target_time)
+            resolved = self._nest.resolve_client_mask(run_id, mask_token)
+            if resolved is not None:
+                mask, mask_hash = resolved
+                frame = self._nest._compute_frame(
+                    grid, target_time, client_mask=mask, mask_hash=mask_hash
+                )
+            else:
+                frame = self._nest._compute_frame(grid, target_time)
             depth_arr = np.asarray(frame.depth, dtype=np.float64).copy()
             wet_for_fill = np.asarray(frame.wet, dtype=bool)
             valid = wet_for_fill & np.isfinite(depth_arr) & (depth_arr > 0.0)

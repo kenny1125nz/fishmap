@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
@@ -51,12 +51,16 @@ elastic_detail_service = ElasticDetailService(nest2d_service)
 illustration_service = IllustrationService()
 
 
+MAX_MASK_BODY_BYTES = 64 * 1024
+
+
 class DetailRequest(BaseModel):
     gx0: int
     gy0: int
     gx1: int
     gy1: int
     time_index: int = 0
+    mask_token: str | None = None
 
 
 class NestResolveRequest(BaseModel):
@@ -196,6 +200,7 @@ def post_detail(run_id: str, request: DetailRequest) -> dict[str, Any]:
             gx1=request.gx1,
             gy1=request.gy1,
             time_index=request.time_index,
+            mask_token=request.mask_token,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
@@ -212,6 +217,33 @@ def post_nest_resolve(request: NestResolveRequest) -> dict[str, Any]:
             viewport_width=request.viewport_width,
             viewport_height=request.viewport_height,
         )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+
+@app.post("/api/nests/{run_id}/mask")
+async def post_nest_mask(run_id: str, request: Request) -> dict[str, Any]:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > MAX_MASK_BODY_BYTES:
+                raise HTTPException(
+                    status_code=413, detail="Mask body too large"
+                )
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_MASK_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Mask body too large")
+        chunks.append(chunk)
+    try:
+        return nest2d_service.register_client_mask(run_id, b"".join(chunks))
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
         raise
@@ -240,6 +272,7 @@ def get_nest_slice(
     time_index: int = 0,
     sigma_index: int = 0,
     include_vectors: bool = False,
+    mask_token: str | None = None,
 ) -> dict[str, Any]:
     try:
         return nest2d_service.slice(
@@ -249,6 +282,7 @@ def get_nest_slice(
             time_index=time_index,
             sigma_index=sigma_index,
             include_vectors=include_vectors,
+            mask_token=mask_token,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
@@ -263,6 +297,7 @@ def get_nest_slice_stream(
     time_index: int = 0,
     sigma_index: int = 0,
     include_vectors: bool = False,
+    mask_token: str | None = None,
 ) -> StreamingResponse:
     try:
         events = nest2d_service.slice_stream(
@@ -272,6 +307,7 @@ def get_nest_slice_stream(
             time_index=time_index,
             sigma_index=sigma_index,
             include_vectors=include_vectors,
+            mask_token=mask_token,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
@@ -303,6 +339,7 @@ def get_nest_point(
     y: float,
     species: str | None = None,
     time_index: int = 0,
+    mask_token: str | None = None,
 ) -> dict[str, Any]:
     try:
         return nest2d_service.point(
@@ -311,6 +348,7 @@ def get_nest_point(
             y=y,
             species=species,
             time_index=time_index,
+            mask_token=mask_token,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
@@ -325,6 +363,7 @@ def get_nest_profile(
     y: float,
     species: str | None = None,
     time_index: int = 0,
+    mask_token: str | None = None,
 ) -> dict[str, Any]:
     try:
         return nest2d_service.profile(
@@ -334,6 +373,7 @@ def get_nest_profile(
             y=y,
             species=species,
             time_index=time_index,
+            mask_token=mask_token,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
@@ -350,6 +390,7 @@ def post_elastic_detail(request: ElasticDetailRequest) -> dict[str, Any]:
             gx1=request.gx1,
             gy1=request.gy1,
             time_index=request.time_index,
+            mask_token=request.mask_token,
         )
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
@@ -368,6 +409,7 @@ def post_illustration(
             gx1=request.gx1,
             gy1=request.gy1,
             time_index=request.time_index,
+            mask_token=request.mask_token,
         )
         return illustration_service.generate(
             run_id,

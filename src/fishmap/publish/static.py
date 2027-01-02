@@ -181,6 +181,9 @@ def export_static_site(
     # Compatibility copies for clients still holding an older HTML document.
     (out / "styles.css").write_bytes(styles_bytes)
     (out / "app.js").write_bytes(app_bytes)
+    worker_path = web / "mask-worker.js"
+    if worker_path.exists():
+        shutil.copy2(worker_path, out / "mask-worker.js")
     vendor_dir = web / "vendor"
     if vendor_dir.is_dir():
         shutil.copytree(vendor_dir, out / "vendor", dirs_exist_ok=True)

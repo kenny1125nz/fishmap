@@ -685,3 +685,39 @@ preview, not a real local model result, and appeared bug-like.
   25 s): **Automatic warnings: None**, overlay=True and all LINZ tiles loaded
   at every level.
 - `pytest`: **13 passed** (no backend changes in this step).
+
+## 2027-01-03 08:05 Pacific/Auckland — browser-side 1-bit masks + server mask tokens
+
+### Change
+
+- Added `web/mask-worker.js`: fetches LINZ aerial tiles in a Web Worker,
+  classifies wet/dry (RGB thresholds + nearest-confident uncertain fill + 3×3
+  majority median + ocean-connected component cleanup), aggregates the
+  1-bit simulation-grid mask (LSB-first bit order, row-major, j=0 south) and
+  returns a 1024 px display mask bitmap. Results are cached in browser
+  IndexedDB keyed by algorithm version + run_id.
+- Frontend uploads the compact mask to `POST /api/nests/{run_id}/mask`
+  (raw binary, `MAX_MASK_BODY_BYTES=64 KiB`, no nx/ny, missing bytes pad dry,
+  extra bytes ignored). Server stores it only in an in-memory token registry
+  (128 entries) and returns `mask_token`; `slice/stream`, `point`, `profile`,
+  `detail`, `elastic detail` and illustration pass/accept the token. Client
+  mask frames are cached only in memory keyed by mask hash (no disk mask /
+  frame pollution). `resolve` now returns `sim_grid` and `sim_buffer_cells`.
+- Server high-resolution aerial mask generation remains only as legacy
+  fallback for `/water-mask-hires` (used only if the worker/IndexedDB/upload
+  path fails); the normal dynamic browser path makes no `/water-mask-hires`
+  request.
+- Static export copies `mask-worker.js`; worker URL is asset-versioned.
+
+### Verification
+
+- `pytest`: **14 passed** (new test covers client-mask padding/truncation,
+  bit order, run binding, and 64 KiB → 413 rejection).
+- Server API checks: all-ones mask → slice with `coast_mask_source=
+  client_1bit_*`; empty body mask → 0 wet cells; oversized body → 413; point
+  and 3D detail/elastic endpoints accept `mask_token`.
+- Local Playwright at 1280×860 saved Wellington zoom 14: browser mask token
+  created, 1024×1024 alpha mask loaded locally, dynamic slice/point sent
+  `mask_token`, no dynamic `/water-mask-hires`, no console errors; first view
+  ~2.2 s, reload ~1.7 s (IndexedDB cached), pan ~3.2 s. Playwright review
+  1 region × 5 levels: **Automatic warnings: None**.

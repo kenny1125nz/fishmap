@@ -613,3 +613,57 @@ def test_grid_mask_single_flight_does_not_hold_frame_lock(monkeypatch):
     assert len(results) == 2
     assert calls["n"] == 1
     assert np.array_equal(results[0][0], results[1][0])
+
+
+def test_client_mask_registration_pads_truncates_and_enforces_body_limit(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from fishmap.api.app import app as api_app
+
+    service = Nest2DService(cache_dir=tmp_path)
+    grid, level = service._grid_for_view(
+        -41.2873, 174.7871, 14.0, viewport_width=390, viewport_height=844
+    )
+    run_id = service._run_id_for_grid(grid, int(level["level"]))
+    sim_grid, ox, oy = service._simulation_grid(grid)
+    cells = sim_grid.nx * sim_grid.ny
+    need = (cells + 7) // 8
+
+    # Short body: missing bytes become dry (0); extra bytes are ignored.
+    info = service.register_client_mask(run_id, bytes([0x01]))
+    info_extra = service.register_client_mask(
+        run_id, bytes([0x01]) + b"\x00" * (need - 1) + b"\xff" * 4
+    )
+    mask_extra, _ = service.resolve_client_mask(run_id, info_extra["mask_token"])
+    assert mask_extra is not None
+    assert int(mask_extra.sum()) == 1
+    assert info["cells"] == [sim_grid.nx, sim_grid.ny]
+    assert info["bytes_used"] == need
+    resolved = service.resolve_client_mask(run_id, info["mask_token"])
+    assert resolved is not None
+    mask, mask_hash = resolved
+    assert mask.shape == (sim_grid.ny, sim_grid.nx)
+    assert bool(mask[0, 0]) is True
+    assert int(mask.sum()) == 1
+    assert len(mask_hash) == 16
+    display = service.client_display_mask(run_id, info["mask_token"])
+    assert display is not None
+    assert display.shape == (grid.ny, grid.nx)
+
+    # Long-but-under-limit body: only the required bytes are used.
+    info_all = service.register_client_mask(run_id, b"\xff" * (need + 3))
+    mask_all, _ = service.resolve_client_mask(run_id, info_all["mask_token"])
+    assert bool(mask_all.all())
+
+    # A token is tied to its run/grid.
+    assert service.resolve_client_mask(
+        "nest2d-v30-l7-dx100-x0-y0-n96-m96", info["mask_token"]
+    ) is None
+
+    client = TestClient(api_app)
+    response = client.post(
+        f"/api/nests/{run_id}/mask",
+        content=b"x" * (64 * 1024 + 1),
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 413

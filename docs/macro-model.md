@@ -201,6 +201,21 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   PNG remains a fast path, the water-mask endpoint returns immutable cache
   headers, and the viewer loads the hires mask asynchronously so the flow
   field is never blocked waiting for coastline clipping.
+- **Browser-generated 1-bit masks (preferred path):** the viewer now computes
+  high-resolution wet/dry masks locally from the same official LINZ aerial
+  tiles (CORS-enabled basemap tiles fetched in `web/mask-worker.js`), stores
+  the 1024 px display mask and 1-bit simulation-cell mask in browser
+  IndexedDB (`fishmap-mask-cache`), and uploads only the compact cell mask to
+  `POST /api/nests/{run_id}/mask` (raw `application/octet-stream`, max 64 KiB,
+  no nx/ny, missing bytes padded dry, extra bytes ignored, no semantic/content
+  validation). The server stores the mask only in a bounded in-memory token
+  registry (no disk mask cache for this path); `slice/stream`, `point`,
+  `profile`, `detail`, `elastic detail` and illustration accept `mask_token`
+  and key derived client-mask frames only in memory by mask hash. Resolution
+  responses include `sim_grid` + `sim_buffer_cells` so the browser knows the
+  simulation grid to cover. High-resolution aerial classified-tile /
+  aerial-mask / masks disk caching remains server-side only as a legacy
+  fallback when the browser worker or upload is unavailable.
 - **Progressive 2D slice updates:** `GET /api/nests/{run_id}/slice/stream`
   returns NDJSON with at most one immediate `preview` event followed by one
   `final` event. Because the projection is a global spatial solve, final cell

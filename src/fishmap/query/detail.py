@@ -109,7 +109,9 @@ class DetailService:
                 return run
         raise NotFoundError(f"Unknown run: {run_id}")
 
-    def _dynamic_run_view(self, run_id: str, time_index: int):
+    def _dynamic_run_view(
+        self, run_id: str, time_index: int, mask_token: str | None = None
+    ):
         """Wrap one dynamic 2D nest frame as the parent for full 10 m detail."""
         if self._nest is None:
             raise NotFoundError(f"Unknown run: {run_id}")
@@ -123,11 +125,19 @@ class DetailService:
                 f"time_index must be between 0 and {len(times) - 1}"
             )
         target_time = times[time_index]
-        frame = self._nest._compute_frame(grid, target_time)
-        try:
-            mask_path = self._nest.water_mask_png(run_id)
-        except Exception:
+        resolved = self._nest.resolve_client_mask(run_id, mask_token)
+        if resolved is not None:
+            mask, mask_hash = resolved
+            frame = self._nest._compute_frame(
+                grid, target_time, client_mask=mask, mask_hash=mask_hash
+            )
             mask_path = None
+        else:
+            frame = self._nest._compute_frame(grid, target_time)
+            try:
+                mask_path = self._nest.water_mask_png(run_id)
+            except Exception:
+                mask_path = None
         return SimpleNamespace(
             run_id=run_id,
             site=grid,
@@ -544,10 +554,11 @@ class DetailService:
         gx1: int,
         gy1: int,
         time_index: int = 0,
+        mask_token: str | None = None,
     ) -> dict[str, Any]:
         dynamic = self._nest is not None and run_id.startswith("nest2d-v")
         if dynamic:
-            run = self._dynamic_run_view(run_id, time_index)
+            run = self._dynamic_run_view(run_id, time_index, mask_token)
             solver_time_index = 0
         else:
             run = self._get_run(run_id)
@@ -573,18 +584,20 @@ class DetailService:
                 f"(max {MAX_DETAIL_CELLS})"
             )
 
+        mask_tag = f":m{mask_token}" if mask_token else ""
         cache_key = (
             f"{run_id}:v{DETAIL_VERSION}:"
-            f"gx{gx0}-{gx1}:gy{gy0}-{gy1}:t{time_index}"
+            f"gx{gx0}-{gx1}:gy{gy0}-{gy1}:t{time_index}{mask_tag}"
         )
         cached = self._memory_cache.get(cache_key)
         if cached is not None:
             return {**cached, "cached": True}
 
+        mask_suffix = f"-m{mask_token}" if mask_token else ""
         cache_path = (
             self._cache_dir
             / run_id
-            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}-v{DETAIL_VERSION}.json"
+            / f"gx{gx0}-{gx1}-gy{gy0}-{gy1}-t{time_index}{mask_suffix}-v{DETAIL_VERSION}.json"
         )
         if cache_path.exists():
             try:

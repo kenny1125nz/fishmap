@@ -18,6 +18,10 @@ const state = {
   maskAlphaCanvas: null,
   maskToken: 0,
   maskResourceCache: new Map(),
+  browserMaskResourceCache: new Map(),
+  maskTokenValue: null,
+  maskPromise: null,
+  maskPromiseRunId: null,
   sliceCache: new Map(),
   resolvedRunCache: new Map(),
   playTimer: null,
@@ -154,17 +158,27 @@ async function fetchJSON(url, options) {
   return response.json();
 }
 
-async function requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
+async function requestRunDetail({
+  runId,
+  gx0,
+  gy0,
+  gx1,
+  gy1,
+  timeIndex,
+  maskToken,
+}) {
+  const body = {
+    gx0,
+    gy0,
+    gx1,
+    gy1,
+    time_index: timeIndex,
+  };
+  if (maskToken) body.mask_token = maskToken;
   return fetchJSON(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/detail`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      gx0,
-      gy0,
-      gx1,
-      gy1,
-      time_index: timeIndex,
-    }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -186,7 +200,13 @@ async function requestNestResolve({ lat, lon, zoom, viewport_width, viewport_hei
   });
 }
 
-function nestSliceParams({ variable, species, timeIndex, sigmaIndex }) {
+function nestSliceParams({
+  variable,
+  species,
+  timeIndex,
+  sigmaIndex,
+  maskToken,
+}) {
   const params = new URLSearchParams({
     variable,
     time_index: String(timeIndex),
@@ -194,6 +214,7 @@ function nestSliceParams({ variable, species, timeIndex, sigmaIndex }) {
     include_vectors: "true",
   });
   if (species) params.set("species", species);
+  if (maskToken) params.set("mask_token", maskToken);
   return params;
 }
 
@@ -203,12 +224,14 @@ async function requestNestSlice({
   species,
   timeIndex,
   sigmaIndex,
+  maskToken,
 }) {
   const params = nestSliceParams({
     variable,
     species,
     timeIndex,
     sigmaIndex,
+    maskToken,
   });
   return fetchJSON(
     `${API_BASE}/api/nests/${encodeURIComponent(runId)}/slice?${params.toString()}`,
@@ -221,6 +244,7 @@ async function requestNestSliceStream({
   species,
   timeIndex,
   sigmaIndex,
+  maskToken,
   onPreview,
 }) {
   const params = nestSliceParams({
@@ -228,9 +252,17 @@ async function requestNestSliceStream({
     species,
     timeIndex,
     sigmaIndex,
+    maskToken,
   });
   const fallback = () =>
-    requestNestSlice({ runId, variable, species, timeIndex, sigmaIndex });
+    requestNestSlice({
+      runId,
+      variable,
+      species,
+      timeIndex,
+      sigmaIndex,
+      maskToken,
+    });
   let response;
   try {
     response = await fetch(
@@ -287,13 +319,21 @@ async function requestNestSliceStream({
   return finalSlice ?? fallback();
 }
 
-async function requestNestPoint({ runId, x, y, species, timeIndex }) {
+async function requestNestPoint({
+  runId,
+  x,
+  y,
+  species,
+  timeIndex,
+  maskToken,
+}) {
   const params = new URLSearchParams({
     x: String(x),
     y: String(y),
     species,
     time_index: String(timeIndex),
   });
+  if (maskToken) params.set("mask_token", maskToken);
   return fetchJSON(
     `${API_BASE}/api/nests/${encodeURIComponent(runId)}/point?${params.toString()}`,
   );
@@ -306,18 +346,21 @@ async function requestElasticDetail({
   gx1,
   gy1,
   timeIndex,
+  maskToken,
 }) {
+  const body = {
+    run_id: runId,
+    gx0,
+    gy0,
+    gx1,
+    gy1,
+    time_index: timeIndex,
+  };
+  if (maskToken) body.mask_token = maskToken;
   return fetchJSON(`${API_BASE}/api/detail/elastic`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      run_id: runId,
-      gx0,
-      gy0,
-      gx1,
-      gy1,
-      time_index: timeIndex,
-    }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -331,6 +374,7 @@ async function requestIllustration({
   cellI,
   cellJ,
   seed,
+  maskToken,
 }) {
   const body = {
     gx0,
@@ -339,6 +383,7 @@ async function requestIllustration({
     gy1,
     time_index: timeIndex,
   };
+  if (maskToken) body.mask_token = maskToken;
   if (cellI !== null && cellI !== undefined) body.cell_i = cellI;
   if (cellJ !== null && cellJ !== undefined) body.cell_j = cellJ;
   if (seed !== null && seed !== undefined) body.seed = seed;
@@ -369,9 +414,24 @@ function createApiSource() {
     async resolveNest(view) {
       return requestNestResolve(view);
     },
-    async getSlice({ runId, variable, species, timeIndex, sigmaIndex, onPreview }) {
+    async getSlice({
+      runId,
+      variable,
+      species,
+      timeIndex,
+      sigmaIndex,
+      maskToken,
+      onPreview,
+    }) {
       if (isDynamicNestRun(runId)) {
-        const request = { runId, variable, species, timeIndex, sigmaIndex };
+        const request = {
+          runId,
+          variable,
+          species,
+          timeIndex,
+          sigmaIndex,
+          maskToken,
+        };
         if (typeof onPreview === "function") {
           return requestNestSliceStream({ ...request, onPreview });
         }
@@ -386,9 +446,16 @@ function createApiSource() {
       if (species) params.set("species", species);
       return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/slice?${params.toString()}`);
     },
-    async getPoint({ runId, x, y, species, timeIndex }) {
+    async getPoint({ runId, x, y, species, timeIndex, maskToken }) {
       if (isDynamicNestRun(runId)) {
-        return requestNestPoint({ runId, x, y, species, timeIndex });
+        return requestNestPoint({
+          runId,
+          x,
+          y,
+          species,
+          timeIndex,
+          maskToken,
+        });
       }
       const params = new URLSearchParams({
         x: String(x),
@@ -398,11 +465,43 @@ function createApiSource() {
       });
       return fetchJSON(`/api/runs/${encodeURIComponent(runId)}/point?${params.toString()}`);
     },
-    async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
-      return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    async runDetail({
+      runId,
+      gx0,
+      gy0,
+      gx1,
+      gy1,
+      timeIndex,
+      maskToken,
+    }) {
+      return requestRunDetail({
+        runId,
+        gx0,
+        gy0,
+        gx1,
+        gy1,
+        timeIndex,
+        maskToken,
+      });
     },
-    async runElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
-      return requestElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    async runElasticDetail({
+      runId,
+      gx0,
+      gy0,
+      gx1,
+      gy1,
+      timeIndex,
+      maskToken,
+    }) {
+      return requestElasticDetail({
+        runId,
+        gx0,
+        gy0,
+        gx1,
+        gy1,
+        timeIndex,
+        maskToken,
+      });
     },
     async generateIllustration(params) {
       return requestIllustration(params);
@@ -475,9 +574,24 @@ function createStaticSource() {
       return requestNestResolve(view);
     },
 
-    async getSlice({ runId, variable, species, timeIndex, sigmaIndex, onPreview }) {
+    async getSlice({
+      runId,
+      variable,
+      species,
+      timeIndex,
+      sigmaIndex,
+      maskToken,
+      onPreview,
+    }) {
       if (isDynamicNestRun(runId)) {
-        const request = { runId, variable, species, timeIndex, sigmaIndex };
+        const request = {
+          runId,
+          variable,
+          species,
+          timeIndex,
+          sigmaIndex,
+          maskToken,
+        };
         if (typeof onPreview === "function") {
           return requestNestSliceStream({ ...request, onPreview });
         }
@@ -552,9 +666,16 @@ function createStaticSource() {
       };
     },
 
-    async getPoint({ runId, x, y, species, timeIndex }) {
+    async getPoint({ runId, x, y, species, timeIndex, maskToken }) {
       if (isDynamicNestRun(runId)) {
-        return requestNestPoint({ runId, x, y, species, timeIndex });
+        return requestNestPoint({
+          runId,
+          x,
+          y,
+          species,
+          timeIndex,
+          maskToken,
+        });
       }
       const run = await fetchRun();
       const site = run.site;
@@ -624,11 +745,43 @@ function createStaticSource() {
         labels,
       };
     },
-    async runDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
-      return requestRunDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    async runDetail({
+      runId,
+      gx0,
+      gy0,
+      gx1,
+      gy1,
+      timeIndex,
+      maskToken,
+    }) {
+      return requestRunDetail({
+        runId,
+        gx0,
+        gy0,
+        gx1,
+        gy1,
+        timeIndex,
+        maskToken,
+      });
     },
-    async runElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex }) {
-      return requestElasticDetail({ runId, gx0, gy0, gx1, gy1, timeIndex });
+    async runElasticDetail({
+      runId,
+      gx0,
+      gy0,
+      gx1,
+      gy1,
+      timeIndex,
+      maskToken,
+    }) {
+      return requestElasticDetail({
+        runId,
+        gx0,
+        gy0,
+        gx1,
+        gy1,
+        timeIndex,
+        maskToken,
+      });
     },
     async generateIllustration(params) {
       return requestIllustration(params);
@@ -840,6 +993,117 @@ function buildFieldCanvas(slice) {
   return canvas;
 }
 
+const MASK_ALGORITHM_VERSION = "browser-mask-v1";
+
+let maskWorker = null;
+let maskWorkerSeq = 0;
+const maskWorkerPending = new Map();
+
+function getMaskWorker() {
+  if (maskWorker || typeof Worker === "undefined") return maskWorker;
+  try {
+    const version = window.FISHMAP_ASSET_VERSION
+      ? `?v=${encodeURIComponent(window.FISHMAP_ASSET_VERSION)}`
+      : "";
+    maskWorker = new Worker(
+      new URL(`mask-worker.js${version}`, window.location.href),
+    );
+  } catch {
+    maskWorker = null;
+    return null;
+  }
+  maskWorker.onmessage = (event) => {
+    const message = event.data || {};
+    const pending = maskWorkerPending.get(message.requestId);
+    if (!pending) return;
+    maskWorkerPending.delete(message.requestId);
+    if (message.error) pending.reject(new Error(message.error));
+    else pending.resolve(message);
+  };
+  maskWorker.onerror = (event) => {
+    const error = new Error(event?.message || "Mask worker failed");
+    for (const pending of maskWorkerPending.values()) pending.reject(error);
+    maskWorkerPending.clear();
+    try {
+      maskWorker.terminate();
+    } catch {
+      // ignore
+    }
+    maskWorker = null;
+  };
+  return maskWorker;
+}
+
+function requestMaskWorker(message) {
+  const worker = getMaskWorker();
+  if (!worker) return Promise.reject(new Error("Web Worker unavailable"));
+  return new Promise((resolve, reject) => {
+    maskWorkerPending.set(message.requestId, { resolve, reject });
+    worker.postMessage(message);
+  });
+}
+
+async function uploadClientMask(runId, bits) {
+  const response = await fetch(
+    `${API_BASE}/api/nests/${encodeURIComponent(runId)}/mask`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: bits,
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Mask upload failed (${response.status})`);
+  }
+  return response.json();
+}
+
+async function loadBrowserMaskResource(run) {
+  if (!run?.sim_grid || !run?.site) return null;
+  const cacheKey = `${MASK_ALGORITHM_VERSION}:${run.run_id}`;
+  if (state.browserMaskResourceCache.has(cacheKey)) {
+    return state.browserMaskResourceCache.get(cacheKey);
+  }
+  const promise = (async () => {
+    try {
+      const requestId = ++maskWorkerSeq;
+      const result = await requestMaskWorker({
+        type: "mask",
+        requestId,
+        cacheKey,
+        bounds: run.sim_grid.wgs84_bounds,
+        simCells: [run.sim_grid.nx, run.sim_grid.ny],
+        displayCells: [run.site.nx, run.site.ny],
+        buffer: run.sim_buffer_cells || [0, 0],
+        key: getLinzStandardKey(),
+      });
+      const bits = new Uint8Array(result.bits);
+      const upload = await uploadClientMask(run.run_id, bits);
+      const alphaCanvas = maskImageToAlphaCanvas(result.bitmap);
+      result.bitmap?.close?.();
+      return {
+        image: alphaCanvas,
+        alphaCanvas,
+        maskToken: upload.mask_token,
+        source: "browser",
+        runtimeMs: result.runtimeMs ?? null,
+        tiles: result.tiles ?? null,
+        cached: Boolean(result.cached),
+      };
+    } catch {
+      return null;
+    }
+  })();
+  state.browserMaskResourceCache.set(cacheKey, promise);
+  while (state.browserMaskResourceCache.size > 8) {
+    const oldest = state.browserMaskResourceCache.keys().next().value;
+    state.browserMaskResourceCache.delete(oldest);
+  }
+  const resource = await promise;
+  if (!resource) state.browserMaskResourceCache.delete(cacheKey);
+  return resource;
+}
+
 async function loadHiresMaskResource(source, runId) {
   const url = source.getHiresMaskUrl(runId);
   if (!url) return null;
@@ -872,24 +1136,41 @@ async function refreshHiresMaskForRun(run) {
   const token = ++state.maskToken;
   state.hiresMask = null;
   state.maskAlphaCanvas = null;
-  if (!run || !state.source) return;
+  state.maskTokenValue = null;
+  if (!run || !state.source) return null;
   const runId = run.run_id;
-  const resource = await loadHiresMaskResource(state.source, runId);
-  if (token !== state.maskToken || state.run?.run_id !== runId) return;
-  state.hiresMask = resource?.image ?? null;
+  let resource = null;
+  if (isDynamicNestRun(run)) {
+    resource = await loadBrowserMaskResource(run);
+    if (token !== state.maskToken || state.run?.run_id !== runId) return null;
+    if (!resource) {
+      // Fallback to the legacy server water-mask endpoint if the browser
+      // worker/IndexedDB/raw-tile fetch is unavailable.
+      resource = await loadHiresMaskResource(state.source, runId);
+      if (token !== state.maskToken || state.run?.run_id !== runId) return null;
+    }
+  } else {
+    resource = await loadHiresMaskResource(state.source, runId);
+    if (token !== state.maskToken || state.run?.run_id !== runId) return null;
+  }
+  state.hiresMask = resource?.image ?? resource?.alphaCanvas ?? null;
   state.maskAlphaCanvas = resource?.alphaCanvas ?? null;
+  state.maskTokenValue = resource?.maskToken ?? null;
   // Only repaint a completed slice when the hires mask arrives.  A preview
   // gets clipped by the mask automatically when the final slice replaces it,
   // avoiding an extra whole-overlay repaint during a cold solve.
   if (state.maskAlphaCanvas && state.slice) {
     updateFieldOverlay(state.slice);
   }
+  return resource;
 }
 
 function maskImageToAlphaCanvas(image) {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext("2d");
   ctx.drawImage(image, 0, 0);
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -1052,7 +1333,8 @@ function updateFieldOverlay(slice) {
 function sliceCacheKey(runId, params) {
   const needsSpecies = ["presence", "confidence"].includes(params.variable);
   const speciesKey = needsSpecies ? (params.species ?? "") : "";
-  return `${runId}|${params.variable}|${speciesKey}|${params.timeIndex}|${params.sigmaIndex}`;
+  const maskKey = params.maskToken || "server";
+  return `${runId}|${params.variable}|${speciesKey}|${params.timeIndex}|${params.sigmaIndex}|${maskKey}`;
 }
 
 function rememberRun(run) {
@@ -1218,7 +1500,9 @@ async function activateRun(run) {
     state.selectedMarker?.setOpacity(0);
     state.source.selectRun?.(run);
     state.run = run;
-    void refreshHiresMaskForRun(run);
+    state.maskPromise = refreshHiresMaskForRun(run);
+    state.maskPromiseRunId = run.run_id;
+    void state.maskPromise;
     if (token !== state.runSwitchToken) return;
     populateControls();
     if (run.species.some((item) => item.id === prevSpecies)) {
@@ -2452,6 +2736,7 @@ async function generateIllustration(regenerate = false) {
       cellI: state.detailPoint?.i ?? null,
       cellJ: state.detailPoint?.j ?? null,
       seed: regenerate ? Math.floor(Math.random() * 2_000_000_000) : null,
+      maskToken: state.maskTokenValue,
     });
     if (token !== state.illustrationToken) return;
     state.illustrationRunning = false;
@@ -2696,6 +2981,7 @@ async function runDetail() {
           gx1,
           gy1,
           timeIndex,
+          maskToken: state.maskTokenValue,
         })
       : await state.source.runDetail({
           runId: state.run.run_id,
@@ -2704,6 +2990,7 @@ async function runDetail() {
           gx1,
           gy1,
           timeIndex,
+          maskToken: state.maskTokenValue,
         });
     if (token !== state.detailToken) return;
     const current = state.areaSelection;
@@ -4080,7 +4367,9 @@ async function init() {
         },
       };
     }
-    void refreshHiresMaskForRun(state.run);
+    state.maskPromise = refreshHiresMaskForRun(state.run);
+    state.maskPromiseRunId = state.run.run_id;
+    void state.maskPromise;
     bindEvents();
     observeResize();
     await loadSlice();
@@ -4108,6 +4397,7 @@ function currentSliceParams() {
     species: $("species-select").value,
     timeIndex: state.timeIndex,
     sigmaIndex: Number($("sigma-select").value),
+    maskToken: state.maskTokenValue || "",
   };
 }
 
@@ -4143,6 +4433,14 @@ async function loadSlice() {
   const token = ++state.sliceToken;
   state.pointToken += 1; // Ignore point responses from before this control change.
   state.previewSlice = null;
+  if (
+    isDynamicNestRun(state.run) &&
+    state.maskPromise &&
+    state.maskPromiseRunId === state.run.run_id
+  ) {
+    await state.maskPromise;
+    if (token !== state.sliceToken) return;
+  }
   const params = currentSliceParams();
   const cacheKey = sliceCacheKey(state.run.run_id, params);
   const cachedSlice = state.sliceCache.get(cacheKey);
@@ -4263,6 +4561,7 @@ async function loadPoint() {
       y,
       species: $("species-select").value,
       timeIndex: state.timeIndex,
+      maskToken: state.maskTokenValue,
     });
     if (token !== state.pointToken) return;
     state.point = point;
