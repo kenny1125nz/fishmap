@@ -168,6 +168,14 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   vector coastline used as fallback only for uncertain pixels (foam, deep
   shadow, ambiguous colour). The same mask drives wet/dry geometry, flow
   projection and viewer overlay clipping so display and simulation agree.
+  Classified water/land tiles are cached on a fixed global WebMercator tile
+  lattice (`cache/nest2d/v*/classified-aerial/{z}/{x}/{y}.png`), independent
+  of the viewport grid and time; cached tiles are assembled directly into new
+  grids, and only unseen pan-strip tiles are classified (individually with a
+  32 px context halo, or as one batch on first visit). The exact-grid final
+  PNG remains a fast path, the water-mask endpoint returns immutable cache
+  headers, and the viewer loads the hires mask asynchronously so the flow
+  field is never blocked waiting for coastline clipping.
 - Validation: `scripts/validate_wellington_coast_aerial_masks.py` samples 12
   Wellington coastal points at zoom 13–17 (250 m → 10 m grids). Current run:
   60/60 samples use `linz_aerial_classified_z*` masks, all local detail grids

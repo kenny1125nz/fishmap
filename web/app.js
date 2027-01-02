@@ -14,6 +14,8 @@ const state = {
   tileErrorShown: false,
   hiresMask: null,
   maskAlphaCanvas: null,
+  maskToken: 0,
+  maskResourceCache: new Map(),
   playTimer: null,
   timeIndex: 0,
   timeMinutes: [],
@@ -734,17 +736,46 @@ function buildFieldCanvas(slice) {
   return canvas;
 }
 
-async function loadHiresMask(source, runId) {
+async function loadHiresMaskResource(source, runId) {
   const url = source.getHiresMaskUrl(runId);
   if (!url) return null;
-  try {
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.src = url;
-    await image.decode();
-    return image.naturalWidth > 0 ? image : null;
-  } catch {
-    return null;
+  if (state.maskResourceCache.has(url)) {
+    return state.maskResourceCache.get(url);
+  }
+  const promise = (async () => {
+    try {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.src = url;
+      await image.decode();
+      if (!(image.naturalWidth > 0)) return null;
+      return { image, alphaCanvas: maskImageToAlphaCanvas(image) };
+    } catch {
+      return null;
+    }
+  })();
+  state.maskResourceCache.set(url, promise);
+  while (state.maskResourceCache.size > 12) {
+    const oldest = state.maskResourceCache.keys().next().value;
+    state.maskResourceCache.delete(oldest);
+  }
+  const resource = await promise;
+  if (!resource) state.maskResourceCache.delete(url);
+  return resource;
+}
+
+async function refreshHiresMaskForRun(run) {
+  const token = ++state.maskToken;
+  state.hiresMask = null;
+  state.maskAlphaCanvas = null;
+  if (!run || !state.source) return;
+  const runId = run.run_id;
+  const resource = await loadHiresMaskResource(state.source, runId);
+  if (token !== state.maskToken || state.run?.run_id !== runId) return;
+  state.hiresMask = resource?.image ?? null;
+  state.maskAlphaCanvas = resource?.alphaCanvas ?? null;
+  if (state.maskAlphaCanvas && state.slice) {
+    updateFieldOverlay(state.slice);
   }
 }
 
@@ -923,11 +954,8 @@ async function activateRun(run) {
     state.selectedMarker?.setOpacity(0);
     state.source.selectRun?.(run);
     state.run = run;
-    state.hiresMask = await loadHiresMask(state.source, run.run_id);
+    void refreshHiresMaskForRun(run);
     if (token !== state.runSwitchToken) return;
-    state.maskAlphaCanvas = state.hiresMask
-      ? maskImageToAlphaCanvas(state.hiresMask)
-      : null;
     populateControls();
     if (run.species.some((item) => item.id === prevSpecies)) {
       $("species-select").value = prevSpecies;
@@ -3774,10 +3802,7 @@ async function init() {
         },
       };
     }
-    state.hiresMask = await loadHiresMask(state.source, state.run.run_id);
-    state.maskAlphaCanvas = state.hiresMask
-      ? maskImageToAlphaCanvas(state.hiresMask)
-      : null;
+    void refreshHiresMaskForRun(state.run);
     bindEvents();
     observeResize();
     await loadSlice();

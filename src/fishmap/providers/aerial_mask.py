@@ -15,6 +15,7 @@ import secrets
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -33,6 +34,13 @@ _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _RATE_LOCK = threading.Lock()
 _NEXT_REQUEST = [0.0]
 WATER_MIN_TILES = 100
+CLASSIFIED_TILE_SIZE = 256
+CLASSIFIED_HALO_PX = 32
+INDIVIDUAL_TILE_LIMIT = 20
+# Neutral bright grey is classified as uncertain by classify_aerial_water, so
+# an unavailable raw neighbour falls back to the vector-coastline prior instead
+# of corrupting the halo with invented water or land.
+_UNCERTAIN_RGB = 210
 
 
 def _standard_api_key() -> str:
@@ -140,10 +148,10 @@ def _fetch_tile(zoom: int, x: int, y: int, api_key: str) -> Path | None:
     return None
 
 
-def ensure_tiles(grid: GridSpec, zoom: int) -> list[Path] | None:
-    x0, x1, y0, y1 = _tile_bounds(grid, zoom)
-    tiles = [(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
-    missing = [(x, y) for x, y in tiles if _find_tile(zoom, x, y) is None]
+def _ensure_raw_tile_coords(
+    zoom: int, coords: set[tuple[int, int]]
+) -> list[Path] | None:
+    missing = [(x, y) for x, y in coords if _find_tile(zoom, x, y) is None]
     if missing:
         api_key = _standard_api_key()
 
@@ -152,10 +160,137 @@ def ensure_tiles(grid: GridSpec, zoom: int) -> list[Path] | None:
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(worker, missing))
-    paths = [_find_tile(zoom, x, y) for x, y in tiles]
+    paths = [_find_tile(zoom, x, y) for x, y in sorted(coords)]
     if any(path is None for path in paths):
         return None
     return [path for path in paths if path is not None]
+
+
+def ensure_tiles(grid: GridSpec, zoom: int) -> list[Path] | None:
+    x0, x1, y0, y1 = _tile_bounds(grid, zoom)
+    coords = {(x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)}
+    return _ensure_raw_tile_coords(zoom, coords)
+
+
+@lru_cache(maxsize=256)
+def _decode_raw_tile(path_str: str) -> np.ndarray:
+    """Decode a cached LINZ aerial tile once per process."""
+    image = np.asarray(Image.open(path_str).convert("RGB"))
+    image.setflags(write=False)
+    return image
+
+
+def _classified_tile_path(
+    zoom: int, x: int, y: int, cache_version: str
+) -> Path:
+    return (
+        REPO_ROOT
+        / "data"
+        / "cache"
+        / "nest2d"
+        / cache_version
+        / "classified-aerial"
+        / str(zoom)
+        / str(x)
+        / f"{y}.png"
+    )
+
+
+def _write_mask_png(path: Path, mask: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(
+        f"{path.name}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    )
+    Image.fromarray((np.asarray(mask, dtype=bool) * 255).astype(np.uint8), mode="L").save(
+        tmp, format="PNG"
+    )
+    tmp.replace(path)
+
+
+@lru_cache(maxsize=512)
+def _decode_classified_tile(path_str: str) -> np.ndarray:
+    image = np.asarray(Image.open(path_str).convert("L")) > 127
+    if image.shape != (CLASSIFIED_TILE_SIZE, CLASSIFIED_TILE_SIZE):
+        raise ValueError("invalid classified aerial tile size")
+    image.setflags(write=False)
+    return image
+
+
+def _read_classified_tile(
+    zoom: int, x: int, y: int, cache_version: str
+) -> np.ndarray | None:
+    path = _classified_tile_path(zoom, x, y, cache_version)
+    if not path.exists():
+        return None
+    try:
+        return _decode_classified_tile(str(path))
+    except Exception:
+        return None
+
+
+def _write_classified_tile(
+    zoom: int, x: int, y: int, mask: np.ndarray, cache_version: str
+) -> None:
+    _write_mask_png(_classified_tile_path(zoom, x, y, cache_version), mask)
+
+
+def _raw_window(
+    zoom: int,
+    x0_px: int,
+    y0_px: int,
+    width: int,
+    height: int,
+    *,
+    allow_missing: bool,
+) -> np.ndarray | None:
+    """Assemble a global WebMercator pixel window from cached raw tiles."""
+    canvas = np.full((height, width, 3), _UNCERTAIN_RGB, dtype=np.uint8)
+    tx0 = x0_px // CLASSIFIED_TILE_SIZE
+    ty0 = y0_px // CLASSIFIED_TILE_SIZE
+    tx1 = (x0_px + width - 1) // CLASSIFIED_TILE_SIZE
+    ty1 = (y0_px + height - 1) // CLASSIFIED_TILE_SIZE
+    for tx in range(tx0, tx1 + 1):
+        for ty in range(ty0, ty1 + 1):
+            path = _find_tile(zoom, tx, ty)
+            if path is None:
+                if allow_missing:
+                    continue
+                return None
+            tile = _decode_raw_tile(str(path))
+            gx0 = max(x0_px, tx * CLASSIFIED_TILE_SIZE)
+            gx1 = min(x0_px + width, (tx + 1) * CLASSIFIED_TILE_SIZE)
+            gy0 = max(y0_px, ty * CLASSIFIED_TILE_SIZE)
+            gy1 = min(y0_px + height, (ty + 1) * CLASSIFIED_TILE_SIZE)
+            if gx1 <= gx0 or gy1 <= gy0:
+                continue
+            sx0 = gx0 - tx * CLASSIFIED_TILE_SIZE
+            sy0 = gy0 - ty * CLASSIFIED_TILE_SIZE
+            canvas[
+                gy0 - y0_px : gy1 - y0_px, gx0 - x0_px : gx1 - x0_px, :
+            ] = tile[sy0 : sy0 + (gy1 - gy0), sx0 : sx0 + (gx1 - gx0), :]
+    return canvas
+
+
+def _sample_prior_canvas(
+    prior_water: np.ndarray,
+    x0_px: int,
+    y0_px: int,
+    width: int,
+    height: int,
+    xw: float,
+    yn: float,
+    xe: float,
+    ys: float,
+) -> np.ndarray:
+    prior = np.asarray(prior_water, dtype=bool)
+    prior_h, prior_w = prior.shape
+    gx = x0_px + np.arange(width, dtype=np.float64) + 0.5
+    gy = y0_px + np.arange(height, dtype=np.float64) + 0.5
+    cols = np.floor((gx - xw) / max(xe - xw, 1e-9) * prior_w).astype(np.int64)
+    rows = np.floor((gy - yn) / max(ys - yn, 1e-9) * prior_h).astype(np.int64)
+    cols = np.clip(cols, 0, prior_w - 1)
+    rows = np.clip(rows, 0, prior_h - 1)
+    return prior[np.ix_(rows, cols)]
 
 
 def _world_xy(lon: float, lat: float, zoom: int) -> tuple[float, float]:
@@ -215,11 +350,17 @@ def classify_aerial_water(
 def rasterize_grid_aerial_mask(
     grid: GridSpec,
     *,
-    prior_water: np.ndarray,
+    prior_water: np.ndarray | None,
     size: int = 1024,
     cache_version: str = "v1",
 ) -> tuple[np.ndarray, dict] | None:
-    """Return (north-up water mask, metadata) from on-demand LINZ aerial tiles."""
+    """Return (north-up water mask, metadata) from on-demand LINZ aerial tiles.
+
+    Classified water/land tiles are cached on a fixed global WebMercator tile
+    lattice, independent of the requested grid.  A new pan only classifies raw
+    tiles that have never been seen before; fully cached views are assembled
+    from disk/memory tiles without repeating the colour classification.
+    """
     cache_path = (
         REPO_ROOT
         / "data"
@@ -247,46 +388,135 @@ def rasterize_grid_aerial_mask(
     zoom = choose_aerial_zoom(grid)
     if zoom is None:
         return None
-    tile_paths = ensure_tiles(grid, zoom)
-    if not tile_paths:
-        return None
     x_min_tile, x_max_tile, y_min_tile, y_max_tile = _tile_bounds(grid, zoom)
+    tiles = [
+        (tx, ty)
+        for tx in range(x_min_tile, x_max_tile + 1)
+        for ty in range(y_min_tile, y_max_tile + 1)
+    ]
+    if not _ensure_raw_tile_coords(zoom, set(tiles)):
+        return None
     wb = grid.wgs84_bounds
     xw, yn = _world_xy(float(wb["west"]), float(wb["north"]), zoom)
     xe, ys = _world_xy(float(wb["east"]), float(wb["south"]), zoom)
-    crop_x0 = x_min_tile * 256
-    crop_y0 = y_min_tile * 256
-    width = (x_max_tile - x_min_tile + 1) * 256
-    height = (y_max_tile - y_min_tile + 1) * 256
-    canvas = np.zeros((height, width, 3), dtype=np.uint8)
-    for tile_x in range(x_min_tile, x_max_tile + 1):
-        for tile_y in range(y_min_tile, y_max_tile + 1):
-            path = _find_tile(zoom, tile_x, tile_y)
-            if path is None:
-                return None
-            try:
-                tile = np.asarray(Image.open(path).convert("RGB"))
-            except Exception:
-                return None
-            px = (tile_x - x_min_tile) * 256
-            py = (tile_y - y_min_tile) * 256
-            canvas[py : py + 256, px : px + 256, :] = tile
+    crop_x0 = x_min_tile * CLASSIFIED_TILE_SIZE
+    crop_y0 = y_min_tile * CLASSIFIED_TILE_SIZE
+    width = (x_max_tile - x_min_tile + 1) * CLASSIFIED_TILE_SIZE
+    height = (y_max_tile - y_min_tile + 1) * CLASSIFIED_TILE_SIZE
 
-    # Sample the stitched WebMercator crop at the target north-up grid pixels.
+    cached_tiles: dict[tuple[int, int], np.ndarray] = {}
+    missing: list[tuple[int, int]] = []
+    for tx, ty in tiles:
+        mask = _read_classified_tile(zoom, tx, ty, cache_version)
+        if mask is None:
+            missing.append((tx, ty))
+        else:
+            cached_tiles[(tx, ty)] = mask
+
+    if missing and prior_water is None:
+        from fishmap.providers.coastline import rasterize_grid_land
+
+        land = rasterize_grid_land(
+            grid, size=size, cache_version=cache_version
+        )
+        if land is None:
+            return None
+        prior_water = ~land
+
+    computed_count = 0
+    batch = len(missing) > INDIVIDUAL_TILE_LIMIT or (
+        missing and len(missing) * 2 > len(tiles)
+    )
+    if missing and batch:
+        # Many new tiles: classify the whole stitched crop once (same
+        # ocean-connected context as the original whole-grid classifier), then
+        # persist every missing canonical tile for future views.
+        rgb = _raw_window(
+            zoom, crop_x0, crop_y0, width, height, allow_missing=False
+        )
+        if rgb is None:
+            return None
+        assert prior_water is not None
+        prior = _sample_prior_canvas(
+            prior_water, crop_x0, crop_y0, width, height, xw, yn, xe, ys
+        )
+        water_canvas = classify_aerial_water(rgb, prior)
+        for tx, ty in missing:
+            px = (tx - x_min_tile) * CLASSIFIED_TILE_SIZE
+            py = (ty - y_min_tile) * CLASSIFIED_TILE_SIZE
+            tile_mask = water_canvas[
+                py : py + CLASSIFIED_TILE_SIZE,
+                px : px + CLASSIFIED_TILE_SIZE,
+            ]
+            _write_classified_tile(zoom, tx, ty, tile_mask, cache_version)
+            cached_tiles[(tx, ty)] = tile_mask
+        computed_count = len(missing)
+    elif missing:
+        # A small new pan strip: fetch only halo-neighbour raw tiles and
+        # classify each missing canonical tile with a 32 px context halo.
+        needed: set[tuple[int, int]] = set()
+        halo = CLASSIFIED_HALO_PX
+        for tx, ty in missing:
+            gx0 = tx * CLASSIFIED_TILE_SIZE - halo
+            gy0 = ty * CLASSIFIED_TILE_SIZE - halo
+            gx1 = gx0 + CLASSIFIED_TILE_SIZE + 2 * halo - 1
+            gy1 = gy0 + CLASSIFIED_TILE_SIZE + 2 * halo - 1
+            for hx in range(gx0 // CLASSIFIED_TILE_SIZE, gx1 // CLASSIFIED_TILE_SIZE + 1):
+                for hy in range(gy0 // CLASSIFIED_TILE_SIZE, gy1 // CLASSIFIED_TILE_SIZE + 1):
+                    needed.add((hx, hy))
+        _ensure_raw_tile_coords(zoom, needed)
+        win = CLASSIFIED_TILE_SIZE + 2 * halo
+        for tx, ty in missing:
+            gx0 = tx * CLASSIFIED_TILE_SIZE - halo
+            gy0 = ty * CLASSIFIED_TILE_SIZE - halo
+            rgb = _raw_window(
+                zoom,
+                gx0,
+                gy0,
+                win,
+                win,
+                allow_missing=True,
+            )
+            if rgb is None:
+                return None
+            assert prior_water is not None
+            prior = _sample_prior_canvas(
+                prior_water, gx0, gy0, win, win, xw, yn, xe, ys
+            )
+            halo_mask = classify_aerial_water(rgb, prior)
+            tile_mask = halo_mask[
+                halo : halo + CLASSIFIED_TILE_SIZE,
+                halo : halo + CLASSIFIED_TILE_SIZE,
+            ]
+            _write_classified_tile(zoom, tx, ty, tile_mask, cache_version)
+            cached_tiles[(tx, ty)] = tile_mask
+        computed_count = len(missing)
+    elif not cached_tiles:
+        return None
+
+    canvas = np.empty((height, width), dtype=bool)
+    for tx, ty in tiles:
+        px = (tx - x_min_tile) * CLASSIFIED_TILE_SIZE
+        py = (ty - y_min_tile) * CLASSIFIED_TILE_SIZE
+        canvas[
+            py : py + CLASSIFIED_TILE_SIZE,
+            px : px + CLASSIFIED_TILE_SIZE,
+        ] = cached_tiles[(tx, ty)]
+
+    # Sample the stitched classified WebMercator crop at the target north-up
+    # grid pixels.
     target_x = xw + (np.arange(size, dtype=np.float64) + 0.5) / size * (xe - xw)
     target_y = yn + (np.arange(size, dtype=np.float64) + 0.5) / size * (ys - yn)
     px = np.clip((target_x - crop_x0).astype(np.int32), 0, width - 1)
     py = np.clip((target_y - crop_y0).astype(np.int32), 0, height - 1)
-    rgb = canvas[np.ix_(py, px)]
-    water = classify_aerial_water(rgb, prior_water)
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache_path.with_suffix(".tmp.png")
-    Image.fromarray((water * 255).astype(np.uint8), mode="L").save(tmp)
-    tmp.replace(cache_path)
+    water = canvas[np.ix_(py, px)]
+    _write_mask_png(cache_path, water)
     return water, {
         "source": "linz_aerial_classified",
         "zoom": zoom,
-        "tiles": len(tile_paths),
+        "tiles": len(tiles),
+        "classified_tile_cache_hits": len(tiles) - len(missing),
+        "classified_tile_cache_misses": computed_count,
         "pixel_size_m": round(
             40075016.686
             * math.cos(math.radians(0.5 * (float(wb["north"]) + float(wb["south"]))))

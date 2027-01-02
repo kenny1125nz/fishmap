@@ -52,7 +52,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 29
+NEST2D_VERSION = 30
 NEST_CELLS = 96
 VIEWPORT_PAN_MARGIN_CELLS = 8
 VIEWPORT_MAX_SIDE_CELLS = 384
@@ -810,24 +810,13 @@ class Nest2DService:
             if cached is not None:
                 self._grid_mask_cache.move_to_end(key)
                 return cached
-        land = None
+        water = None
         source = "natural_earth_10m"
-        try:
-            land = rasterize_grid_land(
-                grid, size=size, cache_version=f"v{NEST2D_VERSION}"
-            )
-            if land is not None:
-                source = "linz_topo_ondemand"
-        except Exception:
-            land = None
-        if land is None:
-            land = self._render_global_land(grid, size, size)
-        water = ~land
         if grid.dx <= AERIAL_MASK_MAX_DX:
             try:
                 aerial = rasterize_grid_aerial_mask(
                     grid,
-                    prior_water=water,
+                    prior_water=None,
                     size=size,
                     cache_version=f"v{NEST2D_VERSION}",
                 )
@@ -842,6 +831,19 @@ class Nest2DService:
                     if zoom is not None
                     else aerial_source
                 )
+        if water is None:
+            land = None
+            try:
+                land = rasterize_grid_land(
+                    grid, size=size, cache_version=f"v{NEST2D_VERSION}"
+                )
+                if land is not None:
+                    source = "linz_topo_ondemand"
+            except Exception:
+                land = None
+            if land is None:
+                land = self._render_global_land(grid, size, size)
+            water = ~land
         integral = np.pad(
             water.astype(np.int64).cumsum(axis=0).cumsum(axis=1),
             ((1, 0), (1, 0)),

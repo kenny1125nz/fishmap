@@ -109,7 +109,12 @@ def get_water_mask_hires(run_id: str) -> FileResponse:
         raise
     if mask_path is None or not mask_path.exists():
         raise HTTPException(status_code=404, detail="No high-resolution water mask for this run")
-    return FileResponse(mask_path, media_type="image/png", filename="water-mask-hires.png")
+    return FileResponse(
+        mask_path,
+        media_type="image/png",
+        filename="water-mask-hires.png",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.get("/api/runs/{run_id}/slice")
@@ -217,7 +222,12 @@ def get_nest_water_mask_hires(run_id: str) -> FileResponse:
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
         raise
-    return FileResponse(path, media_type="image/png", filename="water-mask-hires.png")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        filename="water-mask-hires.png",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.get("/api/nests/{run_id}/slice")

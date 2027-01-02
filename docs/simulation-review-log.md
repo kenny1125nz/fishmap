@@ -444,3 +444,44 @@ Root causes:
 - Local Playwright review at `time_index=0` (10 regions × 5 levels,
   145.7 s): **Automatic warnings: None**; all region views had loaded
   overlays, arrows, and complete LINZ tiles.
+
+## 2027-01-02 19:35 Pacific/Auckland — faster static high-resolution water masks
+
+### Finding
+
+The `/api/nests/{run_id}/water-mask-hires` path recomputed a 1536 px LINZ
+topo + aerial classification for every newly resolved viewport grid, even when
+the new grid overlapped almost all previously classified tiles. On the viewer,
+`activateRun()` awaited the hires mask before loading the flow slice, so this
+work sat on the critical path. Local sample before the change: 0.33–0.43 s
+per panning grid even with all raw LINZ tiles cached.
+
+### Fix
+
+- `providers/aerial_mask.py` now caches classified water/land on a fixed global
+  WebMercator tile lattice (`classified-aerial/{zoom}/{x}/{y}.png`, 256 px
+  tiles), with a 32 px halo for small pan-strip misses and a one-pass batch
+  classification on first visits; cached raw tiles are decoded once via LRU.
+- Cached-grid assembly no longer needs the topo vector prior: the prior is
+  computed lazily only when classified tiles are actually missing.
+- `Nest2DService._grid_coastline_mask` tries the aerial tile-mask path first
+  for dx ≤ 250 m and uses vector/topo or Natural Earth only as fallback.
+- `web/app.js` loads the hires mask asynchronously, caches decoded alpha
+  canvases by URL, and swaps the mask into the existing field overlay when it
+  arrives; it no longer blocks `loadSlice()` or the run switch.
+- Water-mask responses carry immutable cache headers; `NEST2D_VERSION`
+  bumped 29 → 30. Added a regression test for canonical tile persistence
+  (pytest: **11 passed**).
+
+### Verification
+
+- Local mobile grid pan sequence (390×844, zoom 14): mask endpoint dropped
+  from ~0.33–0.43 s to 0.055–0.156 s once classified tiles exist; partial
+  pan-strip miss around 39 tiles: 0.44 s total including topo prior, fully
+  cached grid mask: 0.037 s.
+- Grid-mask classification comparisons vs v29 on entrance/inner/Makara:
+  wet fraction 0.465→0.465, 0.420→0.420, 0.656→0.644; pixel disagreement
+  0.3–1.4% (localized coastal tile-boundary differences from per-tile halo).
+- Playwright with a 1.5 s artificial delay on water-mask responses: flow
+  field/overlay rendered before the hires mask arrived, then mask applied and
+  dynamic nest settled (`Coast + sheltered harbour`), no console errors.

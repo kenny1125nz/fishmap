@@ -464,3 +464,21 @@ def test_projection_preserves_parent_flow_in_isolated_wet_cell():
     # a zero-velocity land shadow in the nested parent chain.
     assert projection.u[2, 2] > 0.05
     assert abs(float(projection.v[2, 2])) < 1e-6
+
+
+def test_classified_aerial_tiles_are_canonical_and_persisted(monkeypatch, tmp_path):
+    import fishmap.providers.aerial_mask as aerial_mask
+
+    monkeypatch.setattr(aerial_mask, "REPO_ROOT", tmp_path)
+    aerial_mask._decode_classified_tile.cache_clear()
+    tile = np.zeros((256, 256), dtype=bool)
+    tile[10:20, 30:40] = True
+    aerial_mask._write_classified_tile(14, 12345, 6789, tile, "v-test")
+    aerial_mask._decode_classified_tile.cache_clear()
+    loaded = aerial_mask._read_classified_tile(14, 12345, 6789, "v-test")
+    assert loaded is not None and np.array_equal(loaded, tile)
+    # The key is the global tile coordinate + data version, not a viewport grid.
+    path = aerial_mask._classified_tile_path(14, 12345, 6789, "v-test")
+    assert "classified-aerial/14/12345/6789.png" in path.as_posix()
+    assert aerial_mask._read_classified_tile(14, 12346, 6789, "v-test") is None
+    aerial_mask._decode_classified_tile.cache_clear()
