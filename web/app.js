@@ -1042,7 +1042,7 @@ async function activateRun(run) {
   const token = ++state.runSwitchToken;
   stopTimePlayback();
   const oldRun = state.run;
-  const oldSlice = state.slice;
+  const oldSlice = state.slice ?? state.previewSlice;
   const prevTimeIso = state.run?.times?.[state.timeIndex] ?? null;
   const prevSpecies = $("species-select")?.value ?? "";
   const prevVariable = $("variable-select")?.value ?? "";
@@ -1054,25 +1054,24 @@ async function activateRun(run) {
         [oldBoundsData.north, oldBoundsData.east],
       )
     : null;
-  const sameLevel =
-    oldRun &&
-    Math.abs((oldRun.site?.dx ?? -1) - (run.site?.dx ?? -2)) < 1e-6;
   const sameVariable = oldSlice && oldSlice.variable === prevVariable;
   const sameTime = oldSlice && oldSlice.time_index === state.timeIndex;
   const overlap =
     oldBounds && state.map
       ? boundsOverlapFraction(oldBounds, state.map.getBounds())
       : 0;
-  // Small pan at the same zoom/time/variable: keep the already-rendered
-  // previous grid visible (its geographic bounds overlap the new viewport) and
-  // skip the coarse server preview.  Only the final new nest replaces it.
+  // Keep the already-rendered previous grid visible for pans AND zoom changes
+  // whenever its geographic bounds still overlap the new viewport.  Zooming
+  // in therefore upscales the known higher-resolution overlay; zooming out
+  // leaves the known area in place with satellite imagery around it.  The
+  // coarse server preview stream is skipped so the viewer only swaps once to
+  // the final new nest.
   const reusePrevious = Boolean(
     oldSlice &&
       state.fieldOverlay &&
-      sameLevel &&
       sameVariable &&
       sameTime &&
-      overlap >= 0.2,
+      overlap > 0.0001,
   );
   try {
     clearDetail();

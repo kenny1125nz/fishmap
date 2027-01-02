@@ -2123,7 +2123,10 @@ class Nest2DService:
         while True:
             parent_grid, _parent_dx = self._parent_grid(child)
             if parent_grid is None:
-                return self._macro_snapshot(target_time), "NZ macro"
+                # Do not fabricate a macro-field preview for a cold local view:
+                # the 50 km macro field is often mostly land/very weak around a
+                # coastal view and appears as a misleading flat blue flash.
+                return None, "NZ macro"
             cached = self._load_cached_frame(parent_grid, target_time)
             if cached is not None:
                 return cached, f"{int(round(parent_grid.dx))} m parent"

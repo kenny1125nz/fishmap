@@ -513,6 +513,7 @@ def test_slice_stream_emits_preview_then_final(monkeypatch, tmp_path):
         depth=np.full(parent_shape, 10.0),
         diagnostics={"coast_model": "open_coast_projection_model"},
     )
+    assert service._cached_preview_frame(grid, target_time)[0] is None
     monkeypatch.setattr(
         service,
         "_cached_preview_frame",

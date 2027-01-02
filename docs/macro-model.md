@@ -193,21 +193,24 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
 - **Progressive 2D slice updates:** `GET /api/nests/{run_id}/slice/stream`
   returns NDJSON with at most one immediate `preview` event followed by one
   `final` event. Because the projection is a global spatial solve, final cell
-  velocities cannot be emitted one cell at a time; instead the endpoint maps
-  the finest already-cached parent frame (or the NZ macro field) onto the
-  display grid immediately. The viewer renders it at reduced opacity with a
-  "Preview … refining" status and replaces it with the final nest in one
-  update, avoiding repeated whole-overlay repaints during the parent chain.
-  Hires-mask arrival does not repaint a preview, only a completed slice. If
-  streaming is unavailable the client falls back to `/slice`.
-- **Local pan reuse:** when a pan stays inside the active dynamic grid the
-  viewer does not contact the server at all. When a small pan leaves the grid
-  but still overlaps the previous grid by ≥20% at the same zoom/time/variable,
-  the already-rendered old overlay and arrows stay anchored to their old
-  geographic bounds (stored in `slice._geoBounds`), the coarse server preview
+  velocities cannot be emitted one cell at a time; when a finer parent frame
+  is already cached the endpoint maps it onto the display grid as a reduced
+  opacity preview. A cold local view with no cached parent emits no fabricated
+  macro-field preview (the 50 km macro field around a coast is mostly
+  land/weak and previously appeared as a misleading blue flash); it waits for
+  the final nest. Hires-mask arrival does not repaint a preview, only a
+  completed slice. If streaming is unavailable the client falls back to
+  `/slice`.
+- **Local pan/zoom reuse:** when a pan or zoom stays inside the active dynamic
+  grid the viewer does not contact the server at all. When pan or zoom leaves
+  the grid but the old grid bounds still overlap the new viewport at the same
+  time/variable, the already-rendered old overlay and arrows stay anchored to
+  their old geographic bounds (`slice._geoBounds`), the coarse server preview
   stream is skipped, and the normal `/slice` request replaces the overlay once
-  with the new final nest. This makes small pans show the previously computed
-  overlap immediately instead of an unrelated coarse field.
+  with the new final nest. Zooming in keeps the known (parent-level) field
+  covering the smaller viewport (effectively interpolated/enlarged); zooming
+  out keeps the known solved area and lets satellite imagery fill the unknown
+  outer region until the final nest arrives.
 - Validation: `scripts/validate_wellington_coast_aerial_masks.py` samples 12
   Wellington coastal points at zoom 13–17 (250 m → 10 m grids). Current run:
   60/60 samples use `linz_aerial_classified_z*` masks, all local detail grids

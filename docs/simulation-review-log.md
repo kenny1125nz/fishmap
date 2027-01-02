@@ -620,3 +620,39 @@ an apparent visual jump on small pans.
   each new coarse grid and first-time aerial tile classification/network
   fetch. Those dominate cold Makara start; next step should canonicalize /
   cache rasterized topo land tiles and avoid topo decode for parent masks.
+
+## 2027-01-02 21:05 Pacific/Auckland — remove misleading zoom previews; reuse known area on zoom
+
+### Finding
+
+Every zoom transition showed three visual stages: satellite-only (old overlay
+removed while resolving), a mostly uniform blue current map (the streamed
+`preview` fallback from the 50 km NZ macro field when no parent frame was
+cached), then the final nest. The middle image was the old macro fallback
+preview, not a real local model result, and appeared bug-like.
+
+### Fix
+
+- `_cached_preview_frame` no longer falls back to the NZ macro snapshot: a
+  stream preview is emitted only when a real cached parent frame exists; cold
+  local views go straight to the final nest.
+- `activateRun` local reuse no longer requires the same grid cell size and
+  accepts any old-grid/viewport overlap (`> 0.0001`) with the same
+  time/variable. It now covers zoom changes too:
+  - zoom in: the previous coarser (parent-level) overlay stays covering the
+    smaller view, so the viewer sees the known field enlarged rather than
+    satellite/blank;
+  - zoom out: the previous solved area stays anchored geographically while
+    satellite imagery fills the unknown outer area;
+  - both cases skip `/slice/stream` and use one normal `/slice` request for
+    the final nest, so no blue intermediate flash.
+- Updated docs/help/tests (`pytest`: **13 passed**).
+
+### Verification
+
+- Local Playwright with a 1 s delayed `/slice`, saved zoom 14 at Wellington
+  entrance, zoom 14→13 and 13→14: old overlay bounds and `localPreviewActive`
+  stayed active during compute, no `previewSlice`/`/slice/stream` event was
+  produced, then one final update; no console errors.
+- Cold `_cached_preview_frame` on an empty cache returns no preview frame
+  (regression assertion added).
