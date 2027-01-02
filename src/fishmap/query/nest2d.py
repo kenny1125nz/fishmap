@@ -20,7 +20,8 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from queue import Queue
+from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -1361,6 +1362,7 @@ class Nest2DService:
         target_time: datetime,
         *,
         allow_static_parent: bool = True,
+        progress: Callable[[NestFrame], None] | None = None,
     ) -> NestFrame:
         # allow_static_parent is kept for callers/scripts from the earlier
         # fixed-site parent experiment; dynamic grids now always use the
@@ -1368,6 +1370,8 @@ class Nest2DService:
         _ = allow_static_parent
         cached = self._load_cached_frame(grid, target_time)
         if cached is not None:
+            if progress is not None:
+                progress(cached)
             return cached
         with self._lock:
             sim_grid, ox, oy = self._simulation_grid(grid)
@@ -1386,7 +1390,10 @@ class Nest2DService:
                 parent_run_id = "nz-macro-001"
             else:
                 parent_frame = self._compute_frame(
-                    parent_grid, target_time, allow_static_parent=False
+                    parent_grid,
+                    target_time,
+                    allow_static_parent=False,
+                    progress=progress,
                 )
                 parent_type = "dynamic_nest"
                 parent_run_id = f"nest2d-dx{int(round(parent_grid.dx))}"
@@ -1504,6 +1511,8 @@ class Nest2DService:
                 },
             )
             self._store_frame(frame, target_time)
+            if progress is not None:
+                progress(frame)
             return frame
 
     def water_mask_png(self, run_id: str) -> Path:
@@ -1772,27 +1781,21 @@ class Nest2DService:
             for value, ok in zip(values.reshape(-1), valid.reshape(-1))
         ]
 
-    def slice(
+    def _slice_payload(
         self,
-        run_id: str,
         *,
+        run_id: str,
+        grid: GridSpec,
+        target_time: datetime,
+        frame: NestFrame,
         variable: str,
-        species: str | None = None,
-        time_index: int = 0,
-        sigma_index: int = 0,
-        include_vectors: bool = False,
+        selected_species: SpeciesSpec | None,
+        time_index: int,
+        sigma_index: int,
+        include_vectors: bool,
+        preview: bool = False,
+        preview_stage: str | None = None,
     ) -> dict[str, Any]:
-        if variable not in VARIABLES:
-            valid = ", ".join(VARIABLES)
-            raise InvalidQueryError(f"Unknown variable: {variable}. Expected one of: {valid}")
-        if variable in REQUIRES_SPECIES and species is None:
-            raise InvalidQueryError(f"species is required for variable {variable!r}")
-        grid, target_time, frame = self._frame_for_request(run_id, time_index)
-        if not 0 <= sigma_index < grid.n_sigma:
-            raise InvalidQueryError(
-                f"sigma_index must be between 0 and {grid.n_sigma - 1}"
-            )
-        selected_species = self._species_for(species)
         wet = frame.wet
         if variable == "depth":
             values_2d = np.where(wet, frame.depth, 0.0)
@@ -1849,7 +1852,9 @@ class Nest2DService:
             "dy": grid.dy,
             "values": self._flat(values_2d, valid_2d),
             "mask": valid_2d.reshape(-1).astype(bool).tolist(),
-            "coast_model": frame.diagnostics.get("coast_model", "open_coast_projection_model"),
+            "coast_model": frame.diagnostics.get(
+                "coast_model", "open_coast_projection_model"
+            ),
             "coastline_metrics": frame.diagnostics.get("coastline_metrics"),
             "coast_mask_source": frame.diagnostics.get("coast_mask_source"),
             "sim_cells": frame.diagnostics.get("sim_cells"),
@@ -1862,13 +1867,297 @@ class Nest2DService:
                 frame.diagnostics.get("coast_model", "open_coast_projection_model"),
                 "Adaptive coast",
             ),
+            "preview": bool(preview),
         }
+        if preview_stage is not None:
+            result["preview_stage"] = preview_stage
         if include_vectors:
             result["vectors"] = {
                 "u": self._flat(np.where(wet, frame.u, 0.0), wet),
                 "v": self._flat(np.where(wet, frame.v, 0.0), wet),
             }
         return result
+
+    def slice(
+        self,
+        run_id: str,
+        *,
+        variable: str,
+        species: str | None = None,
+        time_index: int = 0,
+        sigma_index: int = 0,
+        include_vectors: bool = False,
+    ) -> dict[str, Any]:
+        if variable not in VARIABLES:
+            valid = ", ".join(VARIABLES)
+            raise InvalidQueryError(
+                f"Unknown variable: {variable}. Expected one of: {valid}"
+            )
+        if variable in REQUIRES_SPECIES and species is None:
+            raise InvalidQueryError(
+                f"species is required for variable {variable!r}"
+            )
+        grid, target_time, frame = self._frame_for_request(run_id, time_index)
+        if not 0 <= sigma_index < grid.n_sigma:
+            raise InvalidQueryError(
+                f"sigma_index must be between 0 and {grid.n_sigma - 1}"
+            )
+        selected_species = self._species_for(species)
+        return self._slice_payload(
+            run_id=run_id,
+            grid=grid,
+            target_time=target_time,
+            frame=frame,
+            variable=variable,
+            selected_species=selected_species,
+            time_index=time_index,
+            sigma_index=sigma_index,
+            include_vectors=include_vectors,
+        )
+
+    def _preview_frame_for_grid(
+        self, grid: GridSpec, parent_frame: NestFrame
+    ) -> NestFrame:
+        """Map a coarse parent frame onto the requested display grid."""
+        pgrid = parent_frame.grid
+        eta, u, v = self.sample_parent_to_grid(grid, parent_frame)
+        x = grid.x0 + (np.arange(grid.nx) + 0.5) * grid.dx
+        y = grid.y0 + (np.arange(grid.ny) + 0.5) * grid.dy
+        xx, yy = np.meshgrid(x, y)
+        fx = (xx - pgrid.x0) / pgrid.dx - 0.5
+        fy = (yy - pgrid.y0) / pgrid.dy - 0.5
+        coords = np.array([fy, fx])
+        wet = (
+            ndimage.map_coordinates(
+                parent_frame.wet.astype(np.uint8),
+                coords,
+                order=0,
+                mode="nearest",
+            )
+            > 0
+        )
+        depth_source = np.where(
+            parent_frame.wet,
+            np.maximum(np.asarray(parent_frame.depth, dtype=np.float64), 1.0),
+            0.0,
+        )
+        depth = ndimage.map_coordinates(
+            depth_source, coords, order=0, mode="nearest"
+        )
+        if not wet.any():
+            # A coarse 50 km/12.5 km parent cell can cover the whole local
+            # view as "land" even when the fine coastline mask is water.
+            # Keep the preview visible (mask clipping still happens in the
+            # viewer); the finer preview and final frame replace it shortly.
+            wet = np.ones_like(wet, dtype=bool)
+        depth = np.where(wet, np.maximum(depth, 1.0), 0.0)
+        return NestFrame(
+            grid=grid,
+            eta=np.where(wet, eta, 0.0),
+            u=np.where(wet, u, 0.0),
+            v=np.where(wet, v, 0.0),
+            wet=wet,
+            depth=depth,
+            diagnostics={
+                **parent_frame.diagnostics,
+                "preview_source": "coarse_parent",
+                "preview_parent_dx": float(pgrid.dx),
+            },
+        )
+
+    def _cached_preview_frame(
+        self, grid: GridSpec, target_time: datetime
+    ) -> tuple[NestFrame | None, str]:
+        child = grid
+        while True:
+            parent_grid, _parent_dx = self._parent_grid(child)
+            if parent_grid is None:
+                return self._macro_snapshot(target_time), "NZ macro"
+            cached = self._load_cached_frame(parent_grid, target_time)
+            if cached is not None:
+                return cached, f"{int(round(parent_grid.dx))} m parent"
+            child = parent_grid
+
+    def slice_stream(
+        self,
+        run_id: str,
+        *,
+        variable: str,
+        species: str | None = None,
+        time_index: int = 0,
+        sigma_index: int = 0,
+        include_vectors: bool = False,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield NDJSON-ready preview events then the final slice.
+
+        Flow is a global spatial solve, so final cell velocities cannot be
+        emitted incrementally.  Instead the already-available coarse parent
+        frame (or macro field) is mapped onto the display grid immediately as
+        a clearly-marked preview, and each recursively-computed parent level
+        refreshes it while the final nest solves.
+        """
+        if variable not in VARIABLES:
+            valid = ", ".join(VARIABLES)
+            raise InvalidQueryError(
+                f"Unknown variable: {variable}. Expected one of: {valid}"
+            )
+        if variable in REQUIRES_SPECIES and species is None:
+            raise InvalidQueryError(
+                f"species is required for variable {variable!r}"
+            )
+        grid, _level, _level_meta = self._grid_from_run_id(run_id)
+        times = self._times_list()
+        if not 0 <= time_index < len(times):
+            raise InvalidQueryError(
+                f"time_index must be between 0 and {len(times) - 1}"
+            )
+        target_time = times[time_index]
+        if not 0 <= sigma_index < grid.n_sigma:
+            raise InvalidQueryError(
+                f"sigma_index must be between 0 and {grid.n_sigma - 1}"
+            )
+        selected_species = self._species_for(species)
+        requested_key = self._grid_key(grid)
+
+        cached_final = self._load_cached_frame(grid, target_time)
+        if cached_final is not None:
+            def cached_events() -> Iterator[dict[str, Any]]:
+                yield {
+                    "type": "final",
+                    "slice": self._slice_payload(
+                        run_id=run_id,
+                        grid=grid,
+                        target_time=target_time,
+                        frame=cached_final,
+                        variable=variable,
+                        selected_species=selected_species,
+                        time_index=time_index,
+                        sigma_index=sigma_index,
+                        include_vectors=include_vectors,
+                    ),
+                }
+
+            return cached_events()
+
+        def events() -> Iterator[dict[str, Any]]:
+            preview_queue: Queue[dict[str, Any] | None] = Queue()
+            emitted_keys: set[tuple[Any, ...]] = set()
+
+            def emit_preview(source_frame: NestFrame, stage: str) -> dict[str, Any]:
+                emitted_keys.add(
+                    (
+                        round(float(source_frame.grid.dx)),
+                        round(float(source_frame.grid.x0)),
+                        round(float(source_frame.grid.y0)),
+                        source_frame.grid.nx,
+                        source_frame.grid.ny,
+                    )
+                )
+                preview_frame = self._preview_frame_for_grid(grid, source_frame)
+                return {
+                    "type": "preview",
+                    "slice": self._slice_payload(
+                        run_id=run_id,
+                        grid=grid,
+                        target_time=target_time,
+                        frame=preview_frame,
+                        variable=variable,
+                        selected_species=selected_species,
+                        time_index=time_index,
+                        sigma_index=sigma_index,
+                        include_vectors=include_vectors,
+                        preview=True,
+                        preview_stage=stage,
+                    ),
+                }
+
+            def source_key(frame: NestFrame) -> tuple[Any, ...]:
+                return (
+                    round(float(frame.grid.dx)),
+                    round(float(frame.grid.x0)),
+                    round(float(frame.grid.y0)),
+                    frame.grid.nx,
+                    frame.grid.ny,
+                )
+
+            initial_frame, initial_stage = self._cached_preview_frame(
+                grid, target_time
+            )
+            if initial_frame is not None:
+                yield emit_preview(initial_frame, initial_stage)
+
+            def progress_callback(frame: NestFrame) -> None:
+                if self._grid_key(frame.grid) == requested_key:
+                    return
+                key = source_key(frame)
+                if key in emitted_keys:
+                    return
+                try:
+                    preview_queue.put(
+                        emit_preview(
+                            frame,
+                            f"{int(round(frame.grid.dx))} m parent",
+                        )
+                    )
+                except Exception as exc:  # pragma: no cover - defensive
+                    preview_queue.put(
+                        {"type": "error", "detail": str(exc)}
+                    )
+
+            result: dict[str, Any] = {}
+            errors: dict[str, BaseException] = {}
+
+            def worker() -> None:
+                try:
+                    result["frame"] = self._compute_frame(
+                        grid,
+                        target_time,
+                        progress=progress_callback,
+                    )
+                except BaseException as exc:  # noqa: BLE001 - forwarded to client
+                    errors["exc"] = exc
+                finally:
+                    preview_queue.put(None)
+
+            thread = threading.Thread(target=worker, daemon=True)
+            thread.start()
+            while True:
+                event = preview_queue.get()
+                if event is None:
+                    break
+                yield event
+            thread.join(timeout=1.0)
+            if "exc" in errors:
+                exc = errors["exc"]
+                yield {
+                    "type": "error",
+                    "detail": str(exc),
+                    "error": type(exc).__name__,
+                }
+                return
+            frame = result.get("frame")
+            if frame is None:
+                yield {
+                    "type": "error",
+                    "detail": "Simulation finished without a frame",
+                }
+                return
+            yield {
+                "type": "final",
+                "slice": self._slice_payload(
+                    run_id=run_id,
+                    grid=grid,
+                    target_time=target_time,
+                    frame=frame,
+                    variable=variable,
+                    selected_species=selected_species,
+                    time_index=time_index,
+                    sigma_index=sigma_index,
+                    include_vectors=include_vectors,
+                ),
+            }
+
+        return events()
 
     def point(
         self,

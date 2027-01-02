@@ -485,3 +485,38 @@ per panning grid even with all raw LINZ tiles cached.
 - Playwright with a 1.5 s artificial delay on water-mask responses: flow
   field/overlay rendered before the hires mask arrived, then mask applied and
   dynamic nest settled (`Coast + sheltered harbour`), no console errors.
+
+## 2027-01-02 20:05 Pacific/Auckland — progressive preview stream for 2D nests
+
+### Finding
+
+Cold local nest views still blocked the viewer for several seconds while the
+parent chain and final projection solved, even though coarse parent frames and
+the macro field were already available much earlier. Final velocities cannot
+be emitted cell-by-cell because the coastline projection solves a global
+spatial system, but coarse previews can be shown and replaced once the final
+frame completes.
+
+### Fix
+
+- Added `Nest2DService.slice_stream` and `GET /api/nests/{run_id}/slice/stream`
+  (NDJSON): immediate preview from the finest cached parent or NZ macro field,
+  refreshed from each recursively computed parent frame, then a final slice
+  event. `_compute_frame` accepts a progress callback; preview payloads are
+  flagged with `preview: true` and `preview_stage`.
+- The viewer consumes the stream via `fetch` + `ReadableStream`, renders
+  preview overlays/arrows/legend immediately, and replaces them with the final
+  slice. Falls back to the existing `/slice` endpoint if streaming fails.
+- Hires-mask completion now also refreshes an active preview overlay.
+- Added a unit regression test for preview→final stream event order/shape
+  (pytest: **12 passed**).
+
+### Verification
+
+- Direct stream endpoint test on a cold mobile grid (390×844, zoom 14):
+  NZ macro preview at **0.07 s**, 7 km parent at **0.12 s**, 2 km at **2.05 s**,
+  500 m at **3.72 s**, final at **4.13 s**.
+- Local Playwright polling on a fresh grid observed the sequence
+  `NZ macro` → `7000 m parent` → `2000 m parent` → `500 m parent` → final,
+  with field overlay loaded during previews, no console errors, and final
+  model `Coast + sheltered harbour`; hires mask still loads asynchronously.

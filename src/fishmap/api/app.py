@@ -6,12 +6,14 @@ solver or fish-model logic.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -251,6 +253,47 @@ def get_nest_slice(
     except (NotFoundError, InvalidQueryError) as exc:
         _raise_http(exc)
         raise
+
+
+@app.get("/api/nests/{run_id}/slice/stream")
+def get_nest_slice_stream(
+    run_id: str,
+    variable: str,
+    species: str | None = None,
+    time_index: int = 0,
+    sigma_index: int = 0,
+    include_vectors: bool = False,
+) -> StreamingResponse:
+    try:
+        events = nest2d_service.slice_stream(
+            run_id,
+            variable=variable,
+            species=species,
+            time_index=time_index,
+            sigma_index=sigma_index,
+            include_vectors=include_vectors,
+        )
+    except (NotFoundError, InvalidQueryError) as exc:
+        _raise_http(exc)
+        raise
+
+    def lines():
+        for event in events:
+            payload = json.dumps(
+                jsonable_encoder(event),
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            yield (payload + "\n").encode("utf-8")
+
+    return StreamingResponse(
+        lines(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/nests/{run_id}/point")

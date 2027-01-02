@@ -482,3 +482,76 @@ def test_classified_aerial_tiles_are_canonical_and_persisted(monkeypatch, tmp_pa
     assert "classified-aerial/14/12345/6789.png" in path.as_posix()
     assert aerial_mask._read_classified_tile(14, 12346, 6789, "v-test") is None
     aerial_mask._decode_classified_tile.cache_clear()
+
+
+def test_slice_stream_emits_preview_then_final(monkeypatch, tmp_path):
+    from fishmap.query.nest2d import NEST2D_VERSION
+
+    service = Nest2DService(cache_dir=tmp_path)
+    grid, level = service._grid_for_view(
+        -41.2873, 174.7871, 14.0, viewport_width=390, viewport_height=844
+    )
+    run_id = service._run_id_for_grid(grid, int(level["level"]))
+    assert run_id.startswith(f"nest2d-v{NEST2D_VERSION}-")
+    target_time = service._times_list()[0]
+
+    parent_grid = service._make_grid(
+        level=5,
+        dx=500.0,
+        x0=grid.x0 - 20 * 500.0,
+        y0=grid.y0 - 20 * 500.0,
+        nx=grid.dx * grid.nx / 500.0 + 40,
+        ny=grid.dy * grid.ny / 500.0 + 40,
+    )
+    parent_shape = (parent_grid.ny, parent_grid.nx)
+    parent_frame = NestFrame(
+        grid=parent_grid,
+        eta=np.zeros(parent_shape),
+        u=np.full(parent_shape, 0.2),
+        v=np.zeros(parent_shape),
+        wet=np.ones(parent_shape, dtype=bool),
+        depth=np.full(parent_shape, 10.0),
+        diagnostics={"coast_model": "open_coast_projection_model"},
+    )
+    monkeypatch.setattr(
+        service,
+        "_cached_preview_frame",
+        lambda _grid, _time: (parent_frame, "test parent"),
+    )
+    monkeypatch.setattr(
+        service, "_load_cached_frame", lambda _grid, _time: None
+    )
+
+    def fake_compute(_grid, _time, *, allow_static_parent=True, progress=None):
+        shape = (_grid.ny, _grid.nx)
+        return NestFrame(
+            grid=_grid,
+            eta=np.zeros(shape),
+            u=np.full(shape, 0.3),
+            v=np.full(shape, 0.0),
+            wet=np.ones(shape, dtype=bool),
+            depth=np.full(shape, 10.0),
+            diagnostics={"coast_model": "open_coast_projection_model"},
+        )
+
+    monkeypatch.setattr(service, "_compute_frame", fake_compute)
+    events = list(
+        service.slice_stream(
+            run_id,
+            variable="current_speed",
+            time_index=0,
+            sigma_index=0,
+            include_vectors=True,
+        )
+    )
+    assert [event["type"] for event in events] == ["preview", "final"]
+    preview = events[0]["slice"]
+    final = events[1]["slice"]
+    assert preview["preview"] is True
+    assert preview["preview_stage"] == "test parent"
+    assert preview["mask"] and all(preview["mask"])
+    assert np.allclose(preview["values"], 0.2)
+    assert final["preview"] is False
+    assert np.allclose(final["values"], 0.3)
+    assert "preview_stage" not in final
+    assert len(final["vectors"]["u"]) == grid.nx * grid.ny

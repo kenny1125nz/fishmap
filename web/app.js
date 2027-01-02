@@ -3,6 +3,7 @@ const state = {
   runs: [],
   run: null,
   slice: null,
+  previewSlice: null,
   selected: null, // { i, j }
   point: null,
   sliceToken: 0,
@@ -173,13 +174,7 @@ async function requestNestResolve({ lat, lon, zoom, viewport_width, viewport_hei
   });
 }
 
-async function requestNestSlice({
-  runId,
-  variable,
-  species,
-  timeIndex,
-  sigmaIndex,
-}) {
+function nestSliceParams({ variable, species, timeIndex, sigmaIndex }) {
   const params = new URLSearchParams({
     variable,
     time_index: String(timeIndex),
@@ -187,9 +182,97 @@ async function requestNestSlice({
     include_vectors: "true",
   });
   if (species) params.set("species", species);
+  return params;
+}
+
+async function requestNestSlice({
+  runId,
+  variable,
+  species,
+  timeIndex,
+  sigmaIndex,
+}) {
+  const params = nestSliceParams({
+    variable,
+    species,
+    timeIndex,
+    sigmaIndex,
+  });
   return fetchJSON(
     `${API_BASE}/api/nests/${encodeURIComponent(runId)}/slice?${params.toString()}`,
   );
+}
+
+async function requestNestSliceStream({
+  runId,
+  variable,
+  species,
+  timeIndex,
+  sigmaIndex,
+  onPreview,
+}) {
+  const params = nestSliceParams({
+    variable,
+    species,
+    timeIndex,
+    sigmaIndex,
+  });
+  const fallback = () =>
+    requestNestSlice({ runId, variable, species, timeIndex, sigmaIndex });
+  let response;
+  try {
+    response = await fetch(
+      `${API_BASE}/api/nests/${encodeURIComponent(runId)}/slice/stream?${params.toString()}`,
+      { headers: { Accept: "application/x-ndjson" } },
+    );
+  } catch {
+    return fallback();
+  }
+  if (!response.ok || !response.body?.getReader) {
+    return fallback();
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalSlice = null;
+  let streamError = null;
+  const handleLine = (raw) => {
+    const line = raw.trim();
+    if (!line) return;
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (message.type === "preview" && message.slice) {
+      if (typeof onPreview === "function") onPreview(message.slice);
+    } else if (message.type === "final" && message.slice) {
+      finalSlice = message.slice;
+    } else if (message.type === "error") {
+      streamError = new Error(message.detail || "Simulation stream failed");
+    }
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        handleLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+      }
+      if (streamError) throw streamError;
+    }
+    buffer += decoder.decode();
+    if (buffer) handleLine(buffer);
+  } catch (error) {
+    if (finalSlice) throw error;
+    return fallback();
+  }
+  if (streamError) throw streamError;
+  return finalSlice ?? fallback();
 }
 
 async function requestNestPoint({ runId, x, y, species, timeIndex }) {
@@ -274,15 +357,13 @@ function createApiSource() {
     async resolveNest(view) {
       return requestNestResolve(view);
     },
-    async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
+    async getSlice({ runId, variable, species, timeIndex, sigmaIndex, onPreview }) {
       if (isDynamicNestRun(runId)) {
-        return requestNestSlice({
-          runId,
-          variable,
-          species,
-          timeIndex,
-          sigmaIndex,
-        });
+        const request = { runId, variable, species, timeIndex, sigmaIndex };
+        if (typeof onPreview === "function") {
+          return requestNestSliceStream({ ...request, onPreview });
+        }
+        return requestNestSlice(request);
       }
       const params = new URLSearchParams({
         variable,
@@ -382,15 +463,13 @@ function createStaticSource() {
       return requestNestResolve(view);
     },
 
-    async getSlice({ runId, variable, species, timeIndex, sigmaIndex }) {
+    async getSlice({ runId, variable, species, timeIndex, sigmaIndex, onPreview }) {
       if (isDynamicNestRun(runId)) {
-        return requestNestSlice({
-          runId,
-          variable,
-          species,
-          timeIndex,
-          sigmaIndex,
-        });
+        const request = { runId, variable, species, timeIndex, sigmaIndex };
+        if (typeof onPreview === "function") {
+          return requestNestSliceStream({ ...request, onPreview });
+        }
+        return requestNestSlice(request);
       }
       const run = await fetchRun();
       const meta = run.variables.find((item) => item.id === variable);
@@ -774,8 +853,9 @@ async function refreshHiresMaskForRun(run) {
   if (token !== state.maskToken || state.run?.run_id !== runId) return;
   state.hiresMask = resource?.image ?? null;
   state.maskAlphaCanvas = resource?.alphaCanvas ?? null;
-  if (state.maskAlphaCanvas && state.slice) {
-    updateFieldOverlay(state.slice);
+  const activeSlice = state.slice ?? state.previewSlice;
+  if (state.maskAlphaCanvas && activeSlice) {
+    updateFieldOverlay(activeSlice);
   }
 }
 
@@ -943,6 +1023,7 @@ async function activateRun(run) {
     if (!$("point-panel").hidden) closePointPanel();
     state.selected = null;
     state.slice = null;
+    state.previewSlice = null;
     state.point = null;
     state.areaSelection = null;
     state.detailPoint = null;
@@ -3813,10 +3894,21 @@ async function init() {
   }
 }
 
+function applyPreviewSlice(slice) {
+  if (!state.run || !slice || slice.run_id !== state.run.run_id) return;
+  state.previewSlice = slice;
+  updateLegend(slice);
+  updateFieldOverlay(slice);
+  state.arrowLayer?.setSlice(slice);
+  const stage = slice.preview_stage ? ` (${slice.preview_stage})` : "";
+  setStatus(`Preview${stage} · refining 2D simulation…`);
+}
+
 async function loadSlice() {
   if (!state.run || !state.source) return;
   const token = ++state.sliceToken;
   state.pointToken += 1; // Ignore point responses from before this control change.
+  state.previewSlice = null;
   const dynamicCompute = isDynamicNestRun(state.run);
   if (dynamicCompute) beginCompute("Computing 2D simulation for current view…");
   setStatus("Loading…");
@@ -3827,9 +3919,15 @@ async function loadSlice() {
       species: $("species-select").value,
       timeIndex: state.timeIndex,
       sigmaIndex: Number($("sigma-select").value),
+      onPreview: (previewSlice) => {
+        if (token !== state.sliceToken) return;
+        if (previewSlice?.run_id !== state.run?.run_id) return;
+        applyPreviewSlice(previewSlice);
+      },
     });
     if (token !== state.sliceToken) return;
 
+    state.previewSlice = null;
     state.slice = slice;
     updateLegend(slice);
     if (!state.selected) {
