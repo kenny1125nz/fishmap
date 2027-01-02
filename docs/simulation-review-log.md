@@ -320,3 +320,17 @@ parent-balancing changes. Artifacts (overwritten in place):
 Caveat: `Coast + sheltered harbour` is expected for some local coast views
 whose buffered simulation domain reaches a corner of Wellington Harbour; the
 10-region review treats it as valid for both coast and harbour terrain goals.
+
+### Published-site verification after deploy
+
+After pushing commit `ce460dd` and restarting `fishmap-api.service`, reran
+the Playwright review against `https://fishmap.lifejourney.today`
+(--time-index 9, output `data/review/playwright-review/live-time9-20270102/`,
+127.3 s): **Automatic warnings: None**, no console/page/network errors, all
+LINZ tiles and overlays loaded. Live entrance captures
+(`extra_entrance_z14_desktop.png`, `extra_entrance_z14_mobile.png`) show the
+same `Coast + sheltered harbour` 100 m model at (-41.32, 174.86) with arrows
+and no mobile overflow. Live max-zoom detail capture
+(`extra_detail_inner_z18.png`) returns a full 4×4 10 m 3D result with
+`balance_parent=True`, `parent_relax_tau_seconds=120`, parent speed
+0.59 cm/s and mean detail speed 0.387 cm/s, matching the local verification.
