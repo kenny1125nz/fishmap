@@ -332,13 +332,17 @@ def project_parent_flow(
         sl = (slice(pad, pad + wet_orig.shape[0]), slice(pad, pad + wet_orig.shape[1]))
         u_cell_orig = u_cell[sl]
         v_cell_orig = v_cell[sl]
-        parent_speed_orig = np.hypot(u_parent_cell[sl], v_parent_cell[sl])
+        u_parent_cell_orig = u_parent_cell[sl]
+        v_parent_cell_orig = v_parent_cell[sl]
+        parent_speed_orig = np.hypot(u_parent_cell_orig, v_parent_cell_orig)
         taper_orig = taper[sl]
         wet_check = wet_orig
     else:
         u_cell_orig = u_cell
         v_cell_orig = v_cell
-        parent_speed_orig = np.hypot(u_parent_cell, v_parent_cell)
+        u_parent_cell_orig = u_parent_cell
+        v_parent_cell_orig = v_parent_cell
+        parent_speed_orig = np.hypot(u_parent_cell_orig, v_parent_cell_orig)
         taper_orig = taper
         wet_check = wet
     raw_speed = np.hypot(u_cell_orig, v_cell_orig)
@@ -361,6 +365,23 @@ def project_parent_flow(
         local_scale = np.minimum(local_scale, cap_scale)
         u_cell = u_cell_orig * local_scale
         v_cell = v_cell_orig * local_scale
+        # A one-cell-wide wet pocket (e.g. a narrow harbour mouth represented
+        # by a single coarse-mask cell) has no open projected face and would
+        # be set to exactly zero by the zero-normal solve.  Preserve the
+        # sampled parent flow in such stalled cells so the zero does not
+        # propagate down the nested parent chain as a land shadow.
+        stalled = (
+            wet_check
+            & (raw_speed < 1e-6)
+            & (parent_speed_orig > 1e-4)
+        )
+        if stalled.any():
+            u_cell = np.where(
+                stalled, u_parent_cell_orig * taper_orig, u_cell
+            )
+            v_cell = np.where(
+                stalled, v_parent_cell_orig * taper_orig, v_cell
+            )
     else:
         # Regimes with their own continuity source (harbour tidal exchange)
         # keep the projected velocity instead of rescaling it to the parent

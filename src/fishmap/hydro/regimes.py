@@ -452,7 +452,7 @@ def solve_regime_flow(
             grid=grid,
             wet=wet_h,
             depth=depth,
-            parent_grid=grid,
+            parent_grid=parent_grid,
             parent_eta=parent_eta,
             parent_u=parent_u,
             parent_v=parent_v,

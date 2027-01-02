@@ -52,7 +52,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 27
+NEST2D_VERSION = 29
 NEST_CELLS = 96
 VIEWPORT_PAN_MARGIN_CELLS = 8
 VIEWPORT_MAX_SIDE_CELLS = 384
@@ -733,18 +733,29 @@ class Nest2DService:
         fx = (xx - parent.x0) / parent.dx - 0.5
         fy = (yy - parent.y0) / parent.dy - 0.5
         coords = np.array([fy, fx])
-        eta = ndimage.map_coordinates(
-            parent_frame.eta, coords, order=1, mode="nearest"
-        )
-        parent_u = (
+        parent_eta = np.asarray(parent_frame.eta, dtype=np.float64).copy()
+        parent_u = np.asarray(
             parent_frame.base_u
             if parent_frame.base_u is not None
-            else parent_frame.u
-        )
-        parent_v = (
+            else parent_frame.u,
+            dtype=np.float64,
+        ).copy()
+        parent_v = np.asarray(
             parent_frame.base_v
             if parent_frame.base_v is not None
-            else parent_frame.v
+            else parent_frame.v,
+            dtype=np.float64,
+        ).copy()
+        wet = np.asarray(parent_frame.wet, dtype=bool)
+        if wet.any() and not wet.all():
+            indices = ndimage.distance_transform_edt(
+                ~wet, return_distances=False, return_indices=True
+            )
+            parent_eta = parent_eta[indices[0], indices[1]]
+            parent_u = parent_u[indices[0], indices[1]]
+            parent_v = parent_v[indices[0], indices[1]]
+        eta = ndimage.map_coordinates(
+            parent_eta, coords, order=1, mode="nearest"
         )
         u = ndimage.map_coordinates(
             parent_u, coords, order=1, mode="nearest"
@@ -1315,10 +1326,32 @@ class Nest2DService:
     def _parent_flow_arrays(
         frame: NestFrame,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return parent eta and base (pre-wind/wave-drift) velocities."""
-        u = frame.base_u if frame.base_u is not None else frame.u
-        v = frame.base_v if frame.base_v is not None else frame.v
-        return frame.eta, u, v
+        """Return parent eta and base (pre-wind/wave-drift) velocities.
+
+        Coarse parent grids often mark a narrow harbour mouth or inlet as land
+        even though the finer child mask resolves it as water.  Parent arrays
+        are zero on land, so sampling them directly would inject a stagnant
+        "land shadow" into every finer level.  Fill dry parent cells from the
+        nearest wet parent cell before interpolation.
+        """
+        eta = np.asarray(frame.eta, dtype=np.float64).copy()
+        u = np.asarray(
+            frame.base_u if frame.base_u is not None else frame.u,
+            dtype=np.float64,
+        ).copy()
+        v = np.asarray(
+            frame.base_v if frame.base_v is not None else frame.v,
+            dtype=np.float64,
+        ).copy()
+        wet = np.asarray(frame.wet, dtype=bool)
+        if wet.any() and not wet.all():
+            indices = ndimage.distance_transform_edt(
+                ~wet, return_distances=False, return_indices=True
+            )
+            eta = eta[indices[0], indices[1]]
+            u = u[indices[0], indices[1]]
+            v = v[indices[0], indices[1]]
+        return eta, u, v
 
     def _compute_frame(
         self,

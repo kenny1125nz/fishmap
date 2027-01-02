@@ -392,3 +392,55 @@ review check only applies to viewport-adaptive local levels.
   --time-index 9 --width 2560 --height 1440 --limit-regions 2` → **Automatic
   warnings: None**, 36.0 s, all LINZ tiles (66–77/view) and overlays loaded;
   report at `data/review/playwright-review/live-large-time9-20270102/`.
+
+## 2027-01-02 15:10 Pacific/Auckland — harbour mouth still stagnant on phone
+
+### Finding
+
+User mobile screenshot at time 00:00 showed the harbour entrance/channel with
+almost no arrows (only a couple at the bottom edge). Investigation at
+(-41.32, 174.86), zoom 14, time_index 0 found a large near-zero velocity patch
+(~1e-8 m/s) in the centre of the entrance even though `slice.values` reported
+some higher-speed water near the edges.
+
+Root causes:
+1. **Coarse-parent land shadow:** the 12.5/7/2 km parent masks mark the narrow
+   harbour mouth as land in places; dry parent cells carry zero eta/velocity
+   and were sampled directly by child grids. The zero then propagated down
+   every nested level. Open-coast projection also zeroed isolated one-cell
+   wet pockets where all faces were closed.
+2. **Mixed harbour sub-solve parent mismatch:** the mixed branch passed
+   `parent_grid=grid` with parent-shaped arrays into `_solve_harbour_field`,
+   so its interior sampled the wrong field/coordinates.
+
+### Fix
+
+- `Nest2DService._parent_flow_arrays` (and `sample_parent_to_grid`) fill dry
+  parent cells from the nearest wet parent cell for eta/u/v before sampling.
+- `project_parent_flow` preserves sampled parent flow in wet cells whose
+  projected speed collapses below 1e-6 m/s while parent speed > 1e-4 m/s
+  (stalled isolated wet pockets), instead of leaving a zero velocity shadow.
+- Mixed coast/harbour `_solve_harbour_field` now receives the real
+  `parent_grid` and parent arrays so the harbour sub-field samples the parent
+  correctly.
+- `NEST2D_VERSION` bumped 27 → 29; added regression tests for dry-parent fill
+  and stalled wet-pocket preservation (pytest: **10 passed**).
+
+### Verification (time_index 0, mobile 390×844)
+
+- Harbour entrance (-41.32, 174.86), zoom 14: model
+  `Coast + sheltered harbour`, mean wet speed 0.0088 → **0.0410 m/s**, max
+  0.0227 → **0.1799 m/s**, zero<0.0005 wet cells **914 → 94** (of 4686),
+  viewport centre speed **0.0083 m/s**. Screenshot
+  `/tmp/opencode/fixed_mobile_entranceC_z14_t0.png` shows arrows throughout
+  the entrance/channel.
+- Zoom 13: mean 0.1197 m/s, zero<0.0005 wet cells 5/3414; zoom 15 at
+  (-41.34, 174.88): mean 0.0339 m/s, 1/6453.
+- Solver multi-level review at time_index 9: **no warnings** across 10
+  regions × 5 levels (54.4 s cold v29 cache).
+- Fixed/elastic 3D detail direction check at time_index 0: entrance 0.1° /
+  0.09°, Makara 6.8° / 2.9°, inner harbour 22° / 21.8° (weaker sheltered
+  flow; still consistent with parent background at the sampled coast box).
+- Local Playwright review at `time_index=0` (10 regions × 5 levels,
+  145.7 s): **Automatic warnings: None**; all region views had loaded
+  overlays, arrows, and complete LINZ tiles.

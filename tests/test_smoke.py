@@ -17,7 +17,7 @@ from fishmap.hydro.local import LocalTideParameters, simulate_local_tide
 from fishmap.hydro.projection import project_parent_flow
 from fishmap.hydro.regimes import classify_regime
 from fishmap.hydro.local3d import simulate_local_tide_3d
-from fishmap.query.nest2d import Nest2DService
+from fishmap.query.nest2d import Nest2DService, NestFrame
 from fishmap.query.service import InvalidQueryError, QueryService
 
 
@@ -401,3 +401,66 @@ def test_api_nest_resolve_passes_viewport_dimensions():
     assert nest["cells"][0] > 96
     assert nest["cells"][1] > 96
     assert nest["cell_size_m"] == 100.0
+
+
+def test_parent_flow_fills_dry_parent_cells_from_nearest_wet():
+    grid = GridSpec(
+        site_id="test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=100,
+        dy=100,
+        nx=5,
+        ny=5,
+        n_sigma=2,
+    )
+    wet = np.zeros((5, 5), dtype=bool)
+    wet[2, 2] = True
+    frame = NestFrame(
+        grid=grid,
+        eta=np.where(wet, 1.25, 0.0),
+        u=np.where(wet, 0.2, 0.0),
+        v=np.where(wet, -0.1, 0.0),
+        wet=wet,
+        depth=np.where(wet, 10.0, 0.0),
+        diagnostics={},
+    )
+    eta, u, v = Nest2DService._parent_flow_arrays(frame)
+    # Every dry parent cell gets the nearest wet parent's flow/eta so a coarse
+    # land mask cannot shadow a finer harbour mouth with zero velocity.
+    assert np.allclose(u, 0.2)
+    assert np.allclose(v, -0.1)
+    assert np.allclose(eta, 1.25)
+
+
+def test_projection_preserves_parent_flow_in_isolated_wet_cell():
+    grid = GridSpec(
+        site_id="test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=100,
+        dy=100,
+        nx=5,
+        ny=5,
+        n_sigma=2,
+    )
+    wet = np.zeros((5, 5), dtype=bool)
+    wet[2, 2] = True
+    projection = project_parent_flow(
+        grid=grid,
+        wet=wet,
+        depth=np.where(wet, 10.0, 0.0),
+        parent_grid=grid,
+        parent_eta=np.zeros((5, 5)),
+        parent_u=np.full((5, 5), 0.1),
+        parent_v=np.zeros((5, 5)),
+        pad_cells=0,
+    )
+    # A closed one-cell wet pocket has no projected face, but must not become
+    # a zero-velocity land shadow in the nested parent chain.
+    assert projection.u[2, 2] > 0.05
+    assert abs(float(projection.v[2, 2])) < 1e-6

@@ -69,10 +69,10 @@ surrounding-ocean background first.
   - `mixed_coast_harbour` — a coast grid whose simulated domain also contains
     sheltered-harbour water: the generic coast projection runs across the
     whole domain, a sheltered-harbour sub-mask (with a small coastal halo)
-    solves the harbour exchange locally, and the two fields are blended with a
-    smooth weight. This lets the harbour solver activate when the map is
-    centred at the harbour entrance or an open-coast headland without
-    misclassifying open water as enclosed basin.
+    solves the harbour exchange locally using the properly sampled parent
+    flow, and the two fields are blended with a smooth weight. This lets the
+    harbour solver activate when the map is centred at the harbour entrance or
+    an open-coast headland without misclassifying open water as enclosed basin.
   Local/coastal grids (dx ≤ 500 m) classify terrain with fixed 24 km context
   windows sampled on a 3×3 grid across the simulated domain; each sample is
   snapped to the nearest wet cell so land-centred samples cannot create false
@@ -136,9 +136,13 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   250 m ← 1 km; 100 m ← 500 m; 50 m ← 250 m; 25 m ← 100 m; 10 m ← 50 m).
   Parent frames are computed/cached recursively on demand and every level
   with coastline geometry applies the full coastline-aware projection before
-  passing flow to its children. Fixed local runs are never runtime parents;
-  this replaces the old overlap-based fixed-parent switching that caused
-  direction/speed jumps between zoom levels.
+  passing flow to its children. Coarse parent land cells are filled from the
+  nearest wet parent cell for eta/velocity before interpolation, and stalled
+  single-cell wet pockets preserve sampled parent flow instead of being zeroed
+  by the zero-normal solve, so a coarse land mask cannot cast a stagnant
+  velocity shadow into a finer harbour mouth. Fixed local runs are never
+  runtime parents; this replaces the old overlap-based fixed-parent switching
+  that caused direction/speed jumps between zoom levels.
 - Local-scale dynamic grids (dx ≤ 250 m, zoom 13+) get a local tide-height
   curve by sampling the macro sea-level series at the grid centre (plus
   Wellington datum), and use the same on-demand caching/mask mechanism as the
