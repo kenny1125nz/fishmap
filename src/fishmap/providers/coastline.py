@@ -14,6 +14,7 @@ import secrets
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -165,6 +166,18 @@ def ensure_topo_tiles(grid: GridSpec, zoom: int) -> list[Path] | None:
     return [path for path in paths if path is not None]
 
 
+@lru_cache(maxsize=256)
+def _decode_tile_payload(path: Path) -> dict:
+    """Decode a cached LINZ vector tile once per process.
+
+    Adjacent grid/context masks overlap heavily on the same Topographic tiles;
+    decoding each tile repeatedly dominates cold zone-classification time.
+    """
+    return mapbox_vector_tile.decode(
+        path.read_bytes(), default_options={"y_coord_down": True}
+    )
+
+
 def rasterize_grid_land(
     grid: GridSpec,
     *,
@@ -223,9 +236,7 @@ def rasterize_grid_land(
             if path.stat().st_size == 0:
                 continue
             try:
-                payload = mapbox_vector_tile.decode(
-                    path.read_bytes(), default_options={"y_coord_down": True}
-                )
+                payload = _decode_tile_payload(path)
             except Exception:
                 continue
             layer = payload.get(TOPO_LAYER)

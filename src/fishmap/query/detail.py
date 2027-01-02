@@ -40,7 +40,7 @@ from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import estimate_shoreline_bed_poc
 
 DETAIL_CELL_SIZE_M = 10.0
-DETAIL_VERSION = 20
+DETAIL_VERSION = 23
 MAX_DETAIL_CELLS = 900
 ROCK_BLOCK_THRESHOLD = 0.25
 ROCK_ROUGHNESS_MIN = 0.015
@@ -670,7 +670,10 @@ class DetailService:
             local_x0 = grid.x0 + gx0 * DETAIL_CELL_SIZE_M
             local_y0 = grid.y0 + gy0 * DETAIL_CELL_SIZE_M
             params = LocalTideParameters(
-                dx=DETAIL_CELL_SIZE_M, dy=DETAIL_CELL_SIZE_M
+                dx=DETAIL_CELL_SIZE_M,
+                dy=DETAIL_CELL_SIZE_M,
+                relax_tau_seconds=120.0,
+                balance_parent=True,
             )
             try:
                 sim = simulate_local_tide_3d(

@@ -64,6 +64,7 @@ def project_parent_flow(
     restore_energy: bool = True,
     extra_u: np.ndarray | None = None,
     extra_v: np.ndarray | None = None,
+    open_external: np.ndarray | None = None,
 ) -> ProjectionResult:
     """Project parent flow to child geometry.
 
@@ -107,6 +108,16 @@ def project_parent_flow(
             if extra_v_orig is not None
             else None
         )
+        external_pad = (
+            np.pad(
+                np.asarray(open_external, dtype=bool),
+                pad,
+                mode="constant",
+                constant_values=False,
+            )
+            if open_external is not None
+            else None
+        )
         solve_grid = grid.model_copy(
             update={
                 "x0": grid.x0 - pad * grid.dx,
@@ -121,6 +132,11 @@ def project_parent_flow(
         source = source_orig
         extra_u_pad = extra_u_orig
         extra_v_pad = extra_v_orig
+        external_pad = (
+            np.asarray(open_external, dtype=bool)
+            if open_external is not None
+            else None
+        )
         solve_grid = grid
     ny, nx = wet.shape
     dx, dy = float(solve_grid.dx), float(solve_grid.dy)
@@ -159,7 +175,9 @@ def project_parent_flow(
     # preserving the coastline mask for flow steering.
     h_eff = np.where(wet, np.maximum(depth, depth_floor_m), 0.0)
 
-    # Open faces: wet-wet interior faces plus wet outer-domain faces.
+    # Open faces: wet-wet interior faces plus wet outer-domain faces.  For a
+    # nested sub-mask (mixed harbour zone), faces adjacent to ``open_external``
+    # cells (wet outside the subset) are also open exchange boundaries.
     u_open = np.zeros((ny, nx + 1), dtype=bool)
     u_open[:, 0] = wet[:, 0]
     u_open[:, nx] = wet[:, -1]
@@ -168,6 +186,15 @@ def project_parent_flow(
     v_open[0, :] = wet[0, :]
     v_open[ny, :] = wet[-1, :]
     v_open[1:ny, :] = wet[:-1, :] & wet[1:, :]
+    if external_pad is not None:
+        if external_pad.shape != wet.shape:
+            raise ValueError("open_external must match wet mask shape")
+        u_open[:, 1:nx] |= (wet[:, :-1] & external_pad[:, 1:]) | (
+            external_pad[:, :-1] & wet[:, 1:]
+        )
+        v_open[1:ny, :] |= (wet[:-1, :] & external_pad[1:, :]) | (
+            external_pad[:-1, :] & wet[1:, :]
+        )
 
     h_u = np.zeros((ny, nx + 1), dtype=np.float64)
     h_u[:, 1:nx] = 0.5 * (h_eff[:, :-1] + h_eff[:, 1:])
@@ -221,39 +248,39 @@ def project_parent_flow(
         b = 0.0
         # East face (face index i+1, outward +x)
         if u_open[j, i + 1]:
-            if i + 1 < nx:
-                c = h_u[j, i + 1] / dx
+            c = h_u[j, i + 1] / dx
+            if i + 1 < nx and wet[j, i + 1]:
                 diag += c
                 add(idx, int(wet_indices[j, i + 1]), -c)
             else:
-                diag += 2.0 * h_u[j, i + 1] / dx
+                diag += 2.0 * c
             b -= q_u[j, i + 1]
         # West face (face index i, outward -x)
         if u_open[j, i]:
-            if i > 0:
-                c = h_u[j, i] / dx
+            c = h_u[j, i] / dx
+            if i > 0 and wet[j, i - 1]:
                 diag += c
                 add(idx, int(wet_indices[j, i - 1]), -c)
             else:
-                diag += 2.0 * h_u[j, i] / dx
+                diag += 2.0 * c
             b += q_u[j, i]
         # North face (face index j+1, outward +y)
         if v_open[j + 1, i]:
-            if j + 1 < ny:
-                c = h_v[j + 1, i] / dy
+            c = h_v[j + 1, i] / dy
+            if j + 1 < ny and wet[j + 1, i]:
                 diag += c
                 add(idx, int(wet_indices[j + 1, i]), -c)
             else:
-                diag += 2.0 * h_v[j + 1, i] / dy
+                diag += 2.0 * c
             b -= q_v[j + 1, i]
         # South face (face index j, outward -y)
         if v_open[j, i]:
-            if j > 0:
-                c = h_v[j, i] / dy
+            c = h_v[j, i] / dy
+            if j > 0 and wet[j - 1, i]:
                 diag += c
                 add(idx, int(wet_indices[j - 1, i]), -c)
             else:
-                diag += 2.0 * h_v[j, i] / dy
+                diag += 2.0 * c
             b += q_v[j, i]
         if diag <= 0.0:
             diag = 1.0  # isolated wet cell: no flow

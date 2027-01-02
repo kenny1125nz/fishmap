@@ -243,3 +243,80 @@ artifacts (overwritten in place):
   `wellington_harbour_inner-z14-100m.png` now show arrows throughout the
   basins; `makara_west_coast-z14-100m.png` shows nearshore arrows bending
   along the headland/bay.
+
+## 2027-01-02 13:40 Pacific/Auckland — harbour zone / detail consistency re-review
+
+Reran both review passes after the mixed coast/harbour zone and 3D-detail
+parent-balancing changes. Artifacts (overwritten in place):
+`data/review/simulation-review/time9-20270102/` and
+`data/review/playwright-review/time9-20270102/`.
+
+### Changes checked
+
+1. **Mixed coast + sheltered-harbour regime**
+   - `hydro/regimes.py` adds `mixed_coast_harbour_model`: the generic coast
+     projection runs over the domain while a sheltered-harbour sub-mask (with
+     a 6-cell halo and mouth boundary) solves harbour tidal exchange; the two
+     fields are blended with a smoothed harbour weight. `hydro/projection.py`
+     accepts `open_external` so harbour sub-mask faces adjacent to coast water
+     exchange water instead of acting as closed walls.
+   - `query/nest2d.py` samples fixed 24 km terrain-context windows on a 3×3
+     grid across the buffered simulation domain, snapping each sample to the
+     nearest wet cell so land-centred samples cannot create false harbour
+     zones. Wet harbour-zone fraction ≥0.65 selects pure
+     `sheltered_harbour`, ≥0.02 selects mixed, otherwise open coast/ocean.
+   - `providers/coastline.py` caches decoded vector-tile payloads per process
+     (9 cold zone-context classifications dropped from ~3.0 s to ~0.7 s).
+2. **3D detail direction consistency**
+   - `hydro/local3d.py` adds whole-column velocity relaxation toward the
+     parent (`relax_tau_seconds`) and subtracts the parent elevation snapshot
+     from the local pressure gradient (`balance_parent`). `query/detail.py`
+     and `query/elastic_detail.py` set `relax_tau_seconds=120`,
+     `balance_parent=True` (versions bumped to detail 23 / elastic 10).
+   - Added smoke test `test_local_detail_solver_balances_parent_eta_gradient`:
+     with a strong parent eta gradient, unbalanced local 3D flow develops a
+     cross-parent mean v ≈ −0.64 m/s, while balanced/relaxed flow follows the
+     parent +x velocity (v ≈ 0, u ≈ 0.044 m/s). `pytest`: **6 passed**.
+3. **Review tooling/docs**
+   - Solver review script maps `mixed_coast_harbour_model` to
+     `Coast + sheltered harbour` and accepts the mixed label for coast and
+     harbour expectations at local levels; docs/README/skill updated.
+
+### Validation results
+
+- **Solver review** (`PYTHONPATH=src python3 scripts/review_simulation_regions.py
+  --time-index 9`; 10 regions × 5 levels): **Automatic warnings: None**.
+  Cold 47.5 s; warm-cache rerun 1.9 s. Local 250 m levels now report
+  `Coast + sheltered harbour` where the 36 km buffered domain includes both
+  open coast and harbour water (e.g. harbour inner 0.148 zone fraction, Baring
+  0.065, Makara 0.036); inner harbour 100 m remains `Sheltered harbour` and
+  Petone 100 m is pure `Sheltered harbour` (zone fraction 1.0).
+- **Local Playwright review** (`python3 scripts/playwright_review_regions.py
+  --base-url http://127.0.0.1:8787 --time-index 9`; 10 regions × zooms
+  7/9/11/13/14, 161.5 s): **Automatic warnings: None**, no console/page
+  errors, all LINZ tiles and field overlays loaded.
+- **Harbour entrance activation** (extra local captures at
+  (-41.32, 174.86), zoom 14):
+  `data/review/playwright-review/time9-20270102/extra_entrance_z14_desktop.png`
+  and `extra_entrance_z14_mobile.png`. Model is `Coast + sheltered harbour`
+  (100 m cells, zone fraction 0.441), mean speed 0.0081 m/s, arrows visible
+  through the entrance/basin, overlay/mask aligned to LINZ aerial, 30/30
+  desktop and 10/10 mobile tiles loaded. Mobile viewport 390×844 has no
+  horizontal overflow (`scrollWidth == clientWidth == 390`).
+- **3D detail consistency** (extra local capture
+  `extra_detail_inner_z18.png` at inner harbour zoom 18, time index 9): full
+  10 m detail (4×4 box, 16 wet cells, `balance_parent=True`,
+  `parent_relax_tau_seconds=120`) parent vs detail mean direction 357.3° vs
+  358.0° (Δ0.7°). API checks at time index 0: fixed vs background direction
+  deltas inner 2.3°, Makara 6.6°, Cape Terawhiti 2.6°, Baring 0.5°; elastic
+  vs background inner 1.3°, Makara 0.2°, Cape 0.5°, Baring 0.2°.
+- Visual inspection of `wellington_harbour_inner-z14-100m.png`,
+  `makara_west_coast-z13-250m.png`, and the extra entrance/detail captures
+  found coherent basin/coastal arrows, correct coastline clipping, and no
+  new artefacts. Subtle square shading in the inner-harbour 100 m capture
+  remains the previously noted underlying LINZ aerial tile seams rather than
+  a field-mask error.
+
+Caveat: `Coast + sheltered harbour` is expected for some local coast views
+whose buffered simulation domain reaches a corner of Wellington Harbour; the
+10-region review treats it as valid for both coast and harbour terrain goals.

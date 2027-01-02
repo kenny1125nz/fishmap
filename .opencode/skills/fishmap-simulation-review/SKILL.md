@@ -92,3 +92,11 @@ the published UI.
   mismatch checks on local dx ≤ 500 m grids.
 - Automatic flags are heuristics; always corroborate with contact-sheet
   arrows/colours before recording an issue.
+- Local grids (dx ≤ 500 m) may legitimately report `Coast + sheltered harbour`
+  when the buffered simulation domain contains both coast and harbour water
+  (for example entrance/headland views). Check that the harbour zone actually
+  corresponds to basin water, not merely a stray land-centred context sample.
+- For 3D detail checks, compare the detail vector mean against the parent 2D
+  background in the same cells; fixed and elastic runs should use parent
+  velocity relaxation and `balance_parent` so direction differences stay
+  small even when the 2D parent elevation has a kinematic gradient.

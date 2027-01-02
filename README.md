@@ -77,11 +77,15 @@ Config: `configs/runs/wellington-tide.yaml`.
   around Wellington with `scripts/validate_wellington_coast_aerial_masks.py`:
   12 coastal points × zoom 13–17, 60/60 aerial masks). Fixed Harbour/Makara
   runs remain legacy/reference datasets and are not auto-selected by the
-  viewer. Each grid is classified by geometry into open ocean, open coast or
-  sheltered harbour (local dx ≤ 500 m grids use a fixed 24 km terrain-context
-  window so the regime stays stable across zoom) and uses its generic regime:
-  pure-ocean inheritance, Makara-style coastline projection at every level
-  where coast enters the domain, or volume-conserving harbour tidal exchange.
+  viewer. Each grid is classified by geometry into open ocean, open coast,
+  sheltered harbour or a mixed coast + sheltered-harbour zone (local
+  dx ≤ 500 m grids sample fixed 24 km context windows on a 3×3 grid across
+  the simulation domain, snapped to nearest wet cells, so the regime stays
+  stable across zoom and the harbour solver still activates at entrance views)
+  and uses its generic regime: pure-ocean inheritance, Makara-style coastline
+  projection at every level where coast enters the domain, or
+  volume-conserving harbour tidal exchange; mixed grids run the coast
+  projection everywhere plus the harbour solver inside the harbour sub-mask.
   An **independent generic wind/wave forcing layer** (macro wave field +
   cached Open-Meteo point wind) is introduced once at the top dynamic level of
   each parent chain before coastline projection; finer levels inherit and
@@ -91,7 +95,9 @@ Config: `configs/runs/wellington-tide.yaml`.
   local slices adapt cell size to the chosen box (≤5 km, max 10 × 10 cells) on
   any dynamic/static run below maximum zoom; at maximum zoom the full fixed
   10 m detail path (rock/aerial detection, dense shoreline bed POC and
-  illustration) runs directly on the active dynamic grid.
+  illustration) runs directly on the active dynamic grid. Local 3D runs relax
+  toward the parent velocity and balance the parent elevation snapshot so
+  detail flow direction stays consistent with the displayed 2D background.
   The tide-height wave is drawn only on local-scale runs (Wellington Harbour,
   Makara Beach); NZ macro and regional coast views use a neutral timeline
   marker because a single tide curve is not meaningful across those scales.
@@ -217,10 +223,13 @@ shallow-water box** at 10 m horizontal cells and 8 vertical layers:
   checkpoint is a local gitignored artifact under `data/models/`. See
   `docs/shoreline-bathymetry.md` for model metrics, roadmap and limitations;
 - open-boundary elevation forcing and nudged boundary-face parent velocities
-  interpolated from the parent harbour run (same horizontal velocity across
-  layers, 30 s relaxation so rock-enclosed dead-end cells cannot pump up), with
-  dry parent cells filled from the nearest wet cell and a 30-minute local
-  warm-up ending at the selected time;
+  interpolated from the parent 2D run (same horizontal velocity across
+  layers, 30 s boundary relaxation so rock-enclosed dead-end cells cannot
+  pump up), plus a gentle whole-column relaxation toward the parent velocity
+  (120 s) and parent-elevation-gradient balancing so detail arrows stay
+  directionally consistent with the background field; dry parent cells are
+  filled from the nearest wet cell, with a 30-minute local warm-up ending at
+  the selected time;
 - each layer evolves with horizontal momentum/advection/viscosity, vertical
   eddy viscosity (0.005 m²/s) and bottom-layer quadratic drag over the local
   bed/roughness; continuity integrates layer transports to update the free

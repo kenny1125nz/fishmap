@@ -268,3 +268,61 @@ def test_generic_regimes_and_harbour_continuity_source():
     west_inflow = float(np.mean(result.u[harbour[:, 0], 0]))
     assert west_inflow > 0.0
     assert np.all(np.isfinite(result.u)) and np.all(np.isfinite(result.v))
+
+
+def test_local_detail_solver_balances_parent_eta_gradient():
+    """Parent kinematic eta gradients must not drive an independent local flow."""
+    grid = GridSpec(
+        site_id="test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=160,
+        dy=160,
+        nx=3,
+        ny=3,
+        n_sigma=2,
+    )
+    times = [datetime(2027, 1, 1, 0, 0), datetime(2027, 1, 1, 0, 15)]
+    yy = np.linspace(0.0, 0.4, 3)[:, None] * np.ones((1, 3))
+    parent_eta = np.stack([yy + 0.1, yy + 0.12])
+    parent_u = np.full((2, 3, 3), 0.05)
+    parent_v = np.zeros((2, 3, 3))
+    common = dict(
+        wet=np.ones((10, 10), dtype=bool),
+        depth=np.full((10, 10), 10.0),
+        parent_eta=parent_eta,
+        parent_u=parent_u,
+        parent_v=parent_v,
+        parent_times=times,
+        parent_grid=grid,
+        local_x0=160,
+        local_y0=160,
+        target_time_index=1,
+    )
+    unbalanced = simulate_local_tide_3d(
+        params=LocalTideParameters(
+            dx=16, dy=16, warmup_seconds=120, n_sigma=4
+        ),
+        **common,
+    )
+    balanced = simulate_local_tide_3d(
+        params=LocalTideParameters(
+            dx=16,
+            dy=16,
+            warmup_seconds=120,
+            n_sigma=4,
+            relax_tau_seconds=120.0,
+            balance_parent=True,
+        ),
+        **common,
+    )
+    # Without balancing, the imposed parent surface slope creates a strong
+    # cross-parent (v) pressure flow.  With balance_parent/relaxation the
+    # detail follows the parent's +x velocity.
+    assert abs(float(unbalanced.v.mean())) > 0.1
+    assert abs(float(balanced.v.mean())) < 0.005
+    assert abs(float(balanced.u.mean()) - 0.05) < 0.02
+    assert balanced.diagnostics["balance_parent"] is True
+    assert balanced.diagnostics["parent_relax_tau_seconds"] == 120.0

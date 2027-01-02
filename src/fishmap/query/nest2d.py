@@ -52,7 +52,7 @@ from fishmap.providers.coastline import rasterize_grid_land
 from fishmap.providers.macro import load_macro_grid, sample_macro_series
 from fishmap.query.service import InvalidQueryError, NotFoundError, QueryService
 
-NEST2D_VERSION = 25
+NEST2D_VERSION = 27
 NEST_CELLS = 96
 AERIAL_MASK_MAX_DX = 250.0
 SIM_BUFFER_CELLS = 24
@@ -146,6 +146,8 @@ class Nest2DService:
         self._macro_product: dict[str, Any] | None = None
         self._windwave = WindWaveForcing()
         self._regime_context_cache: OrderedDict[str, RegimeClassification | None] = OrderedDict()
+        self._zone_context_cache: OrderedDict[str, RegimeClassification | None] = OrderedDict()
+        self._harbour_zone_cache: OrderedDict[str, np.ndarray] = OrderedDict()
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -1062,19 +1064,136 @@ class Nest2DService:
                 self._regime_context_cache.popitem(last=False)
         return result
 
-    def _classify_grid(self, grid: GridSpec, wet: np.ndarray) -> RegimeClassification:
+    def _zone_context_regime(
+        self, center_x: float, center_y: float
+    ) -> RegimeClassification | None:
+        """Fast 1 km / 24 km terrain classification for zone sampling."""
+        context_dx = 1000.0
+        context_n = 24
+        snap_m = 2000.0
+        snapped_x = round(center_x / snap_m) * snap_m
+        snapped_y = round(center_y / snap_m) * snap_m
+        context = self._make_grid(
+            level=2,
+            dx=context_dx,
+            x0=snapped_x - 0.5 * context_n * context_dx,
+            y0=snapped_y - 0.5 * context_n * context_dx,
+            nx=context_n,
+            ny=context_n,
+        )
+        key = self._grid_key(context)
+        with self._lock:
+            cached = self._zone_context_cache.get(key)
+            if cached is not None or key in self._zone_context_cache:
+                self._zone_context_cache.move_to_end(key)
+                return cached
+        land = None
+        try:
+            land = rasterize_grid_land(
+                context,
+                size=96,
+                cache_version=f"v{NEST2D_VERSION}-zone-context",
+            )
+        except Exception:
+            land = None
+        if land is None:
+            land = self._render_global_land(context, 192, 192)
+        result = classify_regime(~land) if land is not None else None
+        with self._lock:
+            self._zone_context_cache[key] = result
+            self._zone_context_cache.move_to_end(key)
+            while len(self._zone_context_cache) > 96:
+                self._zone_context_cache.popitem(last=False)
+        return result
+
+    def _harbour_zone_mask(
+        self, sim_grid: GridSpec, wet: np.ndarray
+    ) -> np.ndarray:
+        """Return wet-grid cells belonging to sheltered-harbour terrain.
+
+        Three-by-three fixed 24 km context samples across the simulated domain
+        identify harbour basins even when the view centre sits at the harbour
+        entrance or an open-coast headland.  Each sample centre is snapped to
+        the nearest wet cell before classification so a sample over hills or
+        harbour land never mislabels adjacent coastal water.  This lets the
+        harbour solver run for basin cells while open-coast/ocean cells keep
+        the coast regime.
+        """
+        wet_arr = np.asarray(wet, dtype=bool)
+        key = self._grid_key(sim_grid)
+        with self._lock:
+            cached = self._harbour_zone_cache.get(key)
+            if cached is not None:
+                self._harbour_zone_cache.move_to_end(key)
+                return cached.copy() & wet_arr
+        x0, y0, x1, y1 = sim_grid.bounds
+        fractions = (0.15, 0.5, 0.85)
+        xs = np.array([x0 + f * (x1 - x0) for f in fractions], dtype=np.float64)
+        ys = np.array([y0 + f * (y1 - y0) for f in fractions], dtype=np.float64)
+        cell_x = sim_grid.x0 + (np.arange(sim_grid.nx) + 0.5) * sim_grid.dx
+        cell_y = sim_grid.y0 + (np.arange(sim_grid.ny) + 0.5) * sim_grid.dy
+        wet_pts = np.argwhere(wet_arr)
+        flags = np.zeros((3, 3), dtype=bool)
+        if wet_pts.size:
+            wet_x = cell_x[wet_pts[:, 1]]
+            wet_y = cell_y[wet_pts[:, 0]]
+            for iy, cy in enumerate(ys):
+                for ix, cx in enumerate(xs):
+                    idx = int(
+                        np.argmin((wet_x - cx) ** 2 + (wet_y - cy) ** 2)
+                    )
+                    context = self._zone_context_regime(
+                        float(wet_x[idx]), float(wet_y[idx])
+                    )
+                    flags[iy, ix] = bool(
+                        context is not None
+                        and context.dominant == "sheltered_harbour"
+                    )
+        if not flags.any():
+            mask = np.zeros((sim_grid.ny, sim_grid.nx), dtype=bool)
+        elif flags.all():
+            mask = np.ones((sim_grid.ny, sim_grid.nx), dtype=bool)
+        else:
+            ix = np.argmin(np.abs(cell_x[:, None] - xs[None, :]), axis=1)
+            iy = np.argmin(np.abs(cell_y[:, None] - ys[None, :]), axis=1)
+            mask = flags[np.ix_(iy.astype(int), ix.astype(int))]
+        mask &= wet_arr
+        with self._lock:
+            self._harbour_zone_cache[key] = mask.copy()
+            self._harbour_zone_cache.move_to_end(key)
+            while len(self._harbour_zone_cache) > 48:
+                self._harbour_zone_cache.popitem(last=False)
+        return mask
+
+    def _classify_grid(
+        self, grid: GridSpec, sim_grid: GridSpec, wet: np.ndarray
+    ) -> tuple[RegimeClassification, np.ndarray | None]:
         local = classify_regime(wet)
         if grid.dx > 500.0 or local.dominant == "land":
-            return local
-        context = self._context_regime(grid)
-        if context is None or context.dominant == "land":
-            return local
-        metrics = dict(context.metrics)
-        metrics["local_water_fraction"] = local.metrics.get("water_fraction")
-        metrics["local_open_boundary_fraction"] = local.metrics.get(
-            "open_boundary_fraction"
-        )
-        return RegimeClassification(context.dominant, metrics)
+            return local, None
+        zone = self._harbour_zone_mask(sim_grid, wet)
+        zone_wet = zone & np.asarray(wet, dtype=bool)
+        wet_count = max(int(np.asarray(wet, dtype=bool).sum()), 1)
+        fraction = float(zone_wet.sum() / wet_count)
+        if fraction >= 0.65:
+            context = self._context_regime(grid)
+            metrics = dict(context.metrics) if context is not None else dict(local.metrics)
+            metrics["local_water_fraction"] = local.metrics.get("water_fraction")
+            metrics["local_open_boundary_fraction"] = local.metrics.get(
+                "open_boundary_fraction"
+            )
+            metrics["harbour_zone_fraction"] = round(fraction, 3)
+            return RegimeClassification("sheltered_harbour", metrics), None
+        if fraction >= 0.02:
+            metrics = dict(local.metrics)
+            metrics["classification_scale"] = "fixed_context_zone"
+            metrics["classification_context_m"] = 24000
+            metrics["harbour_zone_fraction"] = round(fraction, 3)
+            metrics["harbour_zone_cells"] = int(zone_wet.sum())
+            return RegimeClassification("mixed_coast_harbour", metrics), zone_wet
+        metrics = dict(local.metrics)
+        metrics["harbour_zone_fraction"] = round(fraction, 3)
+        return RegimeClassification(local.dominant, metrics), None
 
     def _simulation_grid(
         self, grid: GridSpec
@@ -1166,16 +1285,21 @@ class Nest2DService:
             )
             parent_is_harbour = bool(
                 parent_frame.diagnostics.get("coast_model")
-                == "sheltered_harbour_tide_model"
+                in {
+                    "sheltered_harbour_tide_model",
+                    "mixed_coast_harbour_model",
+                }
                 or parent_frame.diagnostics.get("coastline_class")
-                == "sheltered_harbour"
+                in {"sheltered_harbour", "mixed_coast_harbour"}
             )
-            classification = self._classify_grid(grid, wet_sim)
+            classification, harbour_mask = self._classify_grid(
+                grid, sim_grid, wet_sim
+            )
             coast_class = classification.dominant
             coast_metrics = classification.metrics
             tide_rate = (
                 self._sea_level_rate_m_per_s(sim_grid, target_time)
-                if coast_class == "sheltered_harbour"
+                if coast_class in {"sheltered_harbour", "mixed_coast_harbour"}
                 else 0.0
             )
             # The independent wind/wave layer is introduced once at the top
@@ -1209,6 +1333,7 @@ class Nest2DService:
                 extra_u=drift_u,
                 extra_v=drift_v,
                 parent_is_harbour=parent_is_harbour,
+                harbour_mask=harbour_mask,
             )
             sl = (slice(oy, oy + grid.ny), slice(ox, ox + grid.nx))
             base_u = projection.u[sl].astype(np.float64)

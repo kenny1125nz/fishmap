@@ -61,11 +61,22 @@ surrounding-ocean background first.
     gradient velocity (and coastal tangent steering); open-boundary cells
     exchange water with the parent, land faces remain no-normal. It uses a
     higher effective depth floor and gentler shallow taper.
-  Local/coastal grids (dx ≤ 500 m) take this classification from a fixed
-  24 km terrain-context window centred on the view, so the same harbour or
-  coastal headland keeps its regime across zoom levels instead of switching
-  as the viewport box grows or shrinks. The active regime and label are
-  returned with each slice and shown in the viewer status line.
+  - `mixed_coast_harbour` — a coast grid whose simulated domain also contains
+    sheltered-harbour water: the generic coast projection runs across the
+    whole domain, a sheltered-harbour sub-mask (with a small coastal halo)
+    solves the harbour exchange locally, and the two fields are blended with a
+    smooth weight. This lets the harbour solver activate when the map is
+    centred at the harbour entrance or an open-coast headland without
+    misclassifying open water as enclosed basin.
+  Local/coastal grids (dx ≤ 500 m) classify terrain with fixed 24 km context
+  windows sampled on a 3×3 grid across the simulated domain; each sample is
+  snapped to the nearest wet cell so land-centred samples cannot create false
+  harbour zones. A sheltered fraction ≥ 0.65 selects the pure harbour regime,
+  ≥ 0.02 selects the mixed coast/harbour zone model, and the remainder keeps
+  open coast/ocean. Harbour terrain therefore stays stable across zoom levels
+  and the mixed label appears only when both coast and harbour water share the
+  domain. The active regime and label are returned with each slice and shown
+  in the viewer status line.
 - **Independent generic wind/wave forcing layer:** separate from the three
   hydrodynamic regimes, the top dynamic grid of each parent chain (the grid
   forced directly by the macro field) samples the NZ macro wave field and a
@@ -209,7 +220,12 @@ Level 2/2D grid as parent forcing. At zoom 10+ the 🔍 tool allows an adaptive
 elastic local slice (≤10 × 10 cells, ≤5 km box) on any static or dynamic run.
 At maximum zoom the full fixed 10 m path (rock detection, dense shoreline bed
 POC and illustration) is driven directly by the active dynamic 2D frame (or a
-legacy static site run where selected via API).
+legacy static site run where selected via API). Fixed and elastic local 3D
+runs relax the water column toward the parent velocity (`relax_tau_seconds =
+120`) and subtract the parent elevation snapshot from the local pressure
+gradient (`balance_parent = True`), so kinematic parent eta gradients and
+coastline steering in the displayed 2D background do not spin up an
+independent, differently-directed local 3D pressure flow.
 
 ## Practical notes
 

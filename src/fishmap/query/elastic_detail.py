@@ -29,7 +29,7 @@ from fishmap.pipeline.demo import DemoRun, get_available_runs
 from fishmap.query.service import InvalidQueryError, NotFoundError
 from fishmap.query.shoreline import _encode_bed_depth_image
 
-ELASTIC_DETAIL_VERSION = 7
+ELASTIC_DETAIL_VERSION = 10
 ELASTIC_MAX_SIDE = 10
 ELASTIC_MAX_CELLS = ELASTIC_MAX_SIDE * ELASTIC_MAX_SIDE
 ELASTIC_MAX_SELECTION_M = 5000.0
@@ -411,6 +411,8 @@ class ElasticDetailService:
             dy=dy,
             warmup_seconds=1800.0,
             max_dt_seconds=max(0.5, min(1.5, max_dim / 600.0)),
+            relax_tau_seconds=120.0,
+            balance_parent=True,
             n_sigma=8,
         )
         try:

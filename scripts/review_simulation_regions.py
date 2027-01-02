@@ -134,9 +134,9 @@ SPEED_PALETTE = (
 )
 LAND_COLOR = (46, 68, 50)
 EXPECT_LABEL = {
-    "ocean": "Open ocean",
-    "coast": "Open coast",
-    "harbour": "Sheltered harbour",
+    "ocean": {"Open ocean", "Open coast"},
+    "coast": {"Open coast", "Coast + sheltered harbour"},
+    "harbour": {"Sheltered harbour", "Coast + sheltered harbour"},
 }
 
 
@@ -292,6 +292,7 @@ def analyze_frame(
         "open_ocean_shelf_model": "Open ocean",
         "open_coast_projection_model": "Open coast",
         "sheltered_harbour_tide_model": "Sheltered harbour",
+        "mixed_coast_harbour_model": "Coast + sheltered harbour",
     }
     model_name = labels.get(model_label, model_label or "Unknown")
 
@@ -301,7 +302,7 @@ def analyze_frame(
     # Coarse regional/overview boxes intentionally span both coast and ocean;
     # only local grids (dx <= 500 m, fixed-context regime scale) are expected
     # to match the point's terrain class.
-    if grid.dx <= 500.0 and model_name != EXPECT_LABEL.get(region["expect"], ""):
+    if grid.dx <= 500.0 and model_name not in EXPECT_LABEL.get(region["expect"], set()):
         flags.append(
             {
                 "severity": "warning",

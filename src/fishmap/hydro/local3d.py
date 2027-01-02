@@ -216,6 +216,7 @@ def simulate_local_tide_3d(
     drag = float(params.drag_coefficient)
     viscosity = float(params.horizontal_viscosity)
     include_advection = bool(params.include_advection)
+    balance_parent = bool(params.balance_parent)
     velocity_relax = float(
         getattr(params, "boundary_velocity_relax_seconds", 30.0)
     )
@@ -224,23 +225,36 @@ def simulate_local_tide_3d(
         if velocity_relax <= 0.0
         else min(1.0, dt / max(velocity_relax, dt))
     )
+    # The parent 2D field is a kinematic/adaptive surface-flow estimate (it can
+    # include coastline tangent steering and wave drift) rather than a pressure-
+    # balanced shallow-water state.  Gently relax the whole local water column
+    # toward the parent velocity as well as the boundary faces so the local 3D
+    # detail stays directionally consistent with the displayed background
+    # instead of spinning up a pressure-driven interior flow of its own.
+    relax_tau = float(getattr(params, "relax_tau_seconds", 0.0))
+    interior_alpha = (
+        0.0
+        if relax_tau <= 0.0
+        else min(1.0, dt / max(relax_tau, dt))
+    )
 
     for step in range(1, n_steps + 1):
         t = start + timedelta(seconds=step * dt)
         eta_b, _uc_b, _vc_b, uf_b, vf_b = forcing(t)
 
+        eta_for_pressure = eta - eta_b if balance_parent else eta
         eta_left = np.zeros((ny, nx + 1))
-        eta_left[:, 1:] = eta
+        eta_left[:, 1:] = eta_for_pressure
         eta_right = np.zeros((ny, nx + 1))
-        eta_right[:, :-1] = eta
+        eta_right[:, :-1] = eta_for_pressure
         deta_dx = (eta_right - eta_left) * inv_dx
         h_face_u = np.maximum(h_u + 0.5 * (eta_left + eta_right), 0.05)
         dz_u = h_face_u / nz
 
         eta_south = np.zeros((ny + 1, nx))
-        eta_south[1:, :] = eta
+        eta_south[1:, :] = eta_for_pressure
         eta_north = np.zeros((ny + 1, nx))
-        eta_north[:-1, :] = eta
+        eta_north[:-1, :] = eta_for_pressure
         deta_dy = (eta_north - eta_south) * inv_dy
         h_face_v = np.maximum(h_v + 0.5 * (eta_south + eta_north), 0.05)
         dz_v = h_face_v / nz
@@ -354,6 +368,13 @@ def simulate_local_tide_3d(
         )
         u_new *= u_active[None, :, :]
         v_new *= v_active[None, :, :]
+        if interior_alpha > 0.0:
+            u_new += interior_alpha * (
+                uf_b[None, :, :] * u_active[None, :, :] - u_new
+            )
+            v_new += interior_alpha * (
+                vf_b[None, :, :] * v_active[None, :, :] - v_new
+            )
         # Nudge boundary-adjacent faces toward the parent instead of hard
         # clamping them. Hard clamping can pump water into rock-enclosed
         # dead-end cells until the free surface grows without bound.
@@ -415,6 +436,9 @@ def simulate_local_tide_3d(
         "warmup_seconds": round(warmup, 1),
         "cfl_gravity_wave": round(cfl, 3),
         "vertical_viscosity_m2_s": kz,
+        "parent_relax_tau_seconds": relax_tau,
+        "boundary_velocity_relax_seconds": velocity_relax,
+        "balance_parent": balance_parent,
         "grid_cells": int(ny * nx),
         "wet_cells": int(wet.sum()),
         "open_boundary_cells": int(forced.sum()),
