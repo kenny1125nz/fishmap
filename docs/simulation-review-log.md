@@ -520,3 +520,25 @@ frame completes.
   `NZ macro` → `7000 m parent` → `2000 m parent` → `500 m parent` → final,
   with field overlay loaded during previews, no console errors, and final
   model `Coast + sheltered harbour`; hires mask still loads asynchronously.
+
+## 2027-01-02 20:20 Pacific/Auckland — reduce preview repaint churn
+
+### Finding
+
+The initial streaming implementation refreshed the whole field overlay from
+every recursively computed parent level (`NZ macro` → 7 km → 2 km → 500 m →
+final) and also repainted when the hires mask arrived mid-solve. Users saw the
+map flash back and forth several times during a cold view even though a single
+preview plus the final result was the intended experience.
+
+### Fix
+
+- `slice_stream` now emits at most one immediate preview (finest cached parent
+  or NZ macro) and then exactly one `final` event; intermediate parent frames
+  are still used for the final solve but no longer repaint the viewer.
+- Preview overlays render at 0.55 opacity with a 160 ms opacity transition and
+  return to 0.82 on the final slice.
+- Hires-mask completion only repaints a completed `state.slice`, not a
+  transient preview, so a cold solve no longer gets an extra mid-preview flash.
+- Tests remain **12 passed**; local stream/Playwright checks confirm one
+  preview followed by one final update and no console errors.

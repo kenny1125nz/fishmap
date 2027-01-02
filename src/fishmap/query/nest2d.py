@@ -20,7 +20,6 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from queue import Queue
 from typing import Any, Callable, Iterator
 from zoneinfo import ZoneInfo
 
@@ -1988,13 +1987,14 @@ class Nest2DService:
         sigma_index: int = 0,
         include_vectors: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Yield NDJSON-ready preview events then the final slice.
+        """Yield one immediate preview event, then the final slice.
 
         Flow is a global spatial solve, so final cell velocities cannot be
-        emitted incrementally.  Instead the already-available coarse parent
-        frame (or macro field) is mapped onto the display grid immediately as
-        a clearly-marked preview, and each recursively-computed parent level
-        refreshes it while the final nest solves.
+        emitted incrementally.  Instead the finest already-cached parent
+        frame (or the macro field) is mapped onto the display grid immediately
+        as a clearly-marked preview, and the viewer gets exactly one final
+        update when the nest finishes.  This avoids repeated whole-overlay
+        repaints while the parent chain and projection solve.
         """
         if variable not in VARIABLES:
             valid = ", ".join(VARIABLES)
@@ -2017,8 +2017,6 @@ class Nest2DService:
                 f"sigma_index must be between 0 and {grid.n_sigma - 1}"
             )
         selected_species = self._species_for(species)
-        requested_key = self._grid_key(grid)
-
         cached_final = self._load_cached_frame(grid, target_time)
         if cached_final is not None:
             def cached_events() -> Iterator[dict[str, Any]]:
@@ -2040,21 +2038,14 @@ class Nest2DService:
             return cached_events()
 
         def events() -> Iterator[dict[str, Any]]:
-            preview_queue: Queue[dict[str, Any] | None] = Queue()
-            emitted_keys: set[tuple[Any, ...]] = set()
-
-            def emit_preview(source_frame: NestFrame, stage: str) -> dict[str, Any]:
-                emitted_keys.add(
-                    (
-                        round(float(source_frame.grid.dx)),
-                        round(float(source_frame.grid.x0)),
-                        round(float(source_frame.grid.y0)),
-                        source_frame.grid.nx,
-                        source_frame.grid.ny,
-                    )
+            initial_frame, initial_stage = self._cached_preview_frame(
+                grid, target_time
+            )
+            if initial_frame is not None:
+                preview_frame = self._preview_frame_for_grid(
+                    grid, initial_frame
                 )
-                preview_frame = self._preview_frame_for_grid(grid, source_frame)
-                return {
+                yield {
                     "type": "preview",
                     "slice": self._slice_payload(
                         run_id=run_id,
@@ -2067,79 +2058,16 @@ class Nest2DService:
                         sigma_index=sigma_index,
                         include_vectors=include_vectors,
                         preview=True,
-                        preview_stage=stage,
+                        preview_stage=initial_stage,
                     ),
                 }
-
-            def source_key(frame: NestFrame) -> tuple[Any, ...]:
-                return (
-                    round(float(frame.grid.dx)),
-                    round(float(frame.grid.x0)),
-                    round(float(frame.grid.y0)),
-                    frame.grid.nx,
-                    frame.grid.ny,
-                )
-
-            initial_frame, initial_stage = self._cached_preview_frame(
-                grid, target_time
-            )
-            if initial_frame is not None:
-                yield emit_preview(initial_frame, initial_stage)
-
-            def progress_callback(frame: NestFrame) -> None:
-                if self._grid_key(frame.grid) == requested_key:
-                    return
-                key = source_key(frame)
-                if key in emitted_keys:
-                    return
-                try:
-                    preview_queue.put(
-                        emit_preview(
-                            frame,
-                            f"{int(round(frame.grid.dx))} m parent",
-                        )
-                    )
-                except Exception as exc:  # pragma: no cover - defensive
-                    preview_queue.put(
-                        {"type": "error", "detail": str(exc)}
-                    )
-
-            result: dict[str, Any] = {}
-            errors: dict[str, BaseException] = {}
-
-            def worker() -> None:
-                try:
-                    result["frame"] = self._compute_frame(
-                        grid,
-                        target_time,
-                        progress=progress_callback,
-                    )
-                except BaseException as exc:  # noqa: BLE001 - forwarded to client
-                    errors["exc"] = exc
-                finally:
-                    preview_queue.put(None)
-
-            thread = threading.Thread(target=worker, daemon=True)
-            thread.start()
-            while True:
-                event = preview_queue.get()
-                if event is None:
-                    break
-                yield event
-            thread.join(timeout=1.0)
-            if "exc" in errors:
-                exc = errors["exc"]
+            try:
+                frame = self._compute_frame(grid, target_time)
+            except Exception as exc:  # noqa: BLE001 - forwarded to client
                 yield {
                     "type": "error",
                     "detail": str(exc),
                     "error": type(exc).__name__,
-                }
-                return
-            frame = result.get("frame")
-            if frame is None:
-                yield {
-                    "type": "error",
-                    "detail": "Simulation finished without a frame",
                 }
                 return
             yield {

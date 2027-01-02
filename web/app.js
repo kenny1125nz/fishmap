@@ -853,9 +853,11 @@ async function refreshHiresMaskForRun(run) {
   if (token !== state.maskToken || state.run?.run_id !== runId) return;
   state.hiresMask = resource?.image ?? null;
   state.maskAlphaCanvas = resource?.alphaCanvas ?? null;
-  const activeSlice = state.slice ?? state.previewSlice;
-  if (state.maskAlphaCanvas && activeSlice) {
-    updateFieldOverlay(activeSlice);
+  // Only repaint a completed slice when the hires mask arrives.  A preview
+  // gets clipped by the mask automatically when the final slice replaces it,
+  // avoiding an extra whole-overlay repaint during a cold solve.
+  if (state.maskAlphaCanvas && state.slice) {
+    updateFieldOverlay(state.slice);
   }
 }
 
@@ -901,15 +903,17 @@ function updateFieldOverlay(slice) {
   if (!state.map) return;
   const bounds = gridGeoBounds();
   const url = buildOverlayCanvas(slice).toDataURL("image/png");
+  const opacity = slice.preview ? 0.55 : 0.82;
   if (!state.fieldOverlay) {
     state.fieldOverlay = L.imageOverlay(url, bounds, {
       pane: "fieldPane",
-      opacity: 0.82,
+      opacity,
       interactive: false,
       className: "field-overlay",
     }).addTo(state.map);
   } else {
     state.fieldOverlay.setBounds(bounds);
+    state.fieldOverlay.setOpacity(opacity);
     state.fieldOverlay.setUrl(url);
   }
 }

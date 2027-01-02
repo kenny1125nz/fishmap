@@ -177,16 +177,15 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   headers, and the viewer loads the hires mask asynchronously so the flow
   field is never blocked waiting for coastline clipping.
 - **Progressive 2D slice updates:** `GET /api/nests/{run_id}/slice/stream`
-  returns NDJSON `preview` events followed by one `final` event. Because the
-  projection is a global spatial solve, final cell velocities cannot be
-  emitted one cell at a time; instead the endpoint immediately maps the
-  finest already-cached parent frame (or the NZ macro field) onto the display
-  grid, then refreshes the preview from each recursively computed parent
-  level and replaces it with the final nest. The viewer consumes the stream,
-  renders previews immediately with a "Preview … refining" status, and
-  updates the field, arrows, legend and point readout when the final frame
-  arrives. If streaming is unavailable the client falls back to the regular
-  `/slice` request.
+  returns NDJSON with at most one immediate `preview` event followed by one
+  `final` event. Because the projection is a global spatial solve, final cell
+  velocities cannot be emitted one cell at a time; instead the endpoint maps
+  the finest already-cached parent frame (or the NZ macro field) onto the
+  display grid immediately. The viewer renders it at reduced opacity with a
+  "Preview … refining" status and replaces it with the final nest in one
+  update, avoiding repeated whole-overlay repaints during the parent chain.
+  Hires-mask arrival does not repaint a preview, only a completed slice. If
+  streaming is unavailable the client falls back to `/slice`.
 - Validation: `scripts/validate_wellington_coast_aerial_masks.py` samples 12
   Wellington coastal points at zoom 13–17 (250 m → 10 m grids). Current run:
   60/60 samples use `linz_aerial_classified_z*` masks, all local detail grids

@@ -52,6 +52,7 @@ body {
 
 .leaflet-image-layer.field-overlay {
   image-rendering: auto;
+  transition: opacity 160ms ease;
 }
 
 .selected-cell-marker {
