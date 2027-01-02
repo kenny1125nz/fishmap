@@ -387,3 +387,8 @@ Known boundary: at zoom 7–8 on very wide monitors the viewport extends past
 the fixed NZ macro-domain grid (e.g. east of 180°); those outer bands are
 outside the modelled domain rather than a local-grid coverage bug, and the
 review check only applies to viewport-adaptive local levels.
+- Published-site 2560 × 1440 verification after deploy (`ceba922`):
+  `playwright_review_regions.py --base-url https://fishmap.lifejourney.today
+  --time-index 9 --width 2560 --height 1440 --limit-regions 2` → **Automatic
+  warnings: None**, 36.0 s, all LINZ tiles (66–77/view) and overlays loaded;
+  report at `data/review/playwright-review/live-large-time9-20270102/`.
