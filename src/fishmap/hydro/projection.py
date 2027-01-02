@@ -209,8 +209,7 @@ def project_parent_flow(
     q_v = h_v * v_parent
 
     wet_indices = -np.ones((ny, nx), dtype=np.int64)
-    cells = np.argwhere(wet)
-    n = len(cells)
+    n = int(wet.sum())
     if n == 0:
         if pad > 0:
             sl = (slice(pad, pad + wet_orig.shape[0]), slice(pad, pad + wet_orig.shape[1]))
@@ -230,69 +229,106 @@ def project_parent_flow(
                 "max_abs_potential": 0.0,
             },
         )
-    for idx, (j, i) in enumerate(cells):
-        wet_indices[j, i] = idx
+    wet_indices[wet] = np.arange(n, dtype=np.int64)
 
-    rows: list[int] = []
-    cols: list[int] = []
-    vals: list[float] = []
-    rhs = np.zeros(n, dtype=np.float64)
+    # Vectorized finite-volume matrix assembly.  Only wet cells are rows;
+    # each open face either couples two wet cells (off-diagonal -c) or is a
+    # zero-normal boundary/open_external face (diagonal +2c).  Building the
+    # COO arrays with NumPy avoids the old per-cell Python add()/append loop,
+    # which dominated 4K-grid projection time; the linear solve is unchanged.
+    east_act = wet & u_open[:, 1 : nx + 1]
+    west_act = wet & u_open[:, :nx]
+    north_act = wet & v_open[1 : ny + 1, :]
+    south_act = wet & v_open[:ny, :]
 
-    def add(idx: int, nbr: int, coef: float) -> None:
-        rows.append(idx)
-        cols.append(nbr)
-        vals.append(coef)
+    east_nbr = np.zeros((ny, nx), dtype=bool)
+    east_nbr[:, : nx - 1] = wet[:, : nx - 1] & wet[:, 1:]
+    west_nbr = np.zeros((ny, nx), dtype=bool)
+    west_nbr[:, 1:] = wet[:, 1:] & wet[:, : nx - 1]
+    north_nbr = np.zeros((ny, nx), dtype=bool)
+    north_nbr[: ny - 1, :] = wet[: ny - 1, :] & wet[1:, :]
+    south_nbr = np.zeros((ny, nx), dtype=bool)
+    south_nbr[1:, :] = wet[1:, :] & wet[: ny - 1, :]
 
-    for idx, (j, i) in enumerate(cells):
-        diag = 0.0
-        b = 0.0
-        # East face (face index i+1, outward +x)
-        if u_open[j, i + 1]:
-            c = h_u[j, i + 1] / dx
-            if i + 1 < nx and wet[j, i + 1]:
-                diag += c
-                add(idx, int(wet_indices[j, i + 1]), -c)
-            else:
-                diag += 2.0 * c
-            b -= q_u[j, i + 1]
-        # West face (face index i, outward -x)
-        if u_open[j, i]:
-            c = h_u[j, i] / dx
-            if i > 0 and wet[j, i - 1]:
-                diag += c
-                add(idx, int(wet_indices[j, i - 1]), -c)
-            else:
-                diag += 2.0 * c
-            b += q_u[j, i]
-        # North face (face index j+1, outward +y)
-        if v_open[j + 1, i]:
-            c = h_v[j + 1, i] / dy
-            if j + 1 < ny and wet[j + 1, i]:
-                diag += c
-                add(idx, int(wet_indices[j + 1, i]), -c)
-            else:
-                diag += 2.0 * c
-            b -= q_v[j + 1, i]
-        # South face (face index j, outward -y)
-        if v_open[j, i]:
-            c = h_v[j, i] / dy
-            if j > 0 and wet[j - 1, i]:
-                diag += c
-                add(idx, int(wet_indices[j - 1, i]), -c)
-            else:
-                diag += 2.0 * c
-            b += q_v[j, i]
-        if diag <= 0.0:
-            diag = 1.0  # isolated wet cell: no flow
-            b = 0.0
-        if source is not None:
-            # The sparse operators are written per unit face flux (without the
-            # face length); multiplying by the square cell size converts the
-            # divergence source (1/s) to the same units as the flux RHS.
-            b += float(np.sqrt(dx * dy)) * source[j, i]
-        add(idx, idx, diag + 1e-10)
-        rhs[idx] = b
+    east_int = east_act & east_nbr
+    west_int = west_act & west_nbr
+    north_int = north_act & north_nbr
+    south_int = south_act & south_nbr
+    east_bnd = east_act & ~east_int
+    west_bnd = west_act & ~west_int
+    north_bnd = north_act & ~north_int
+    south_bnd = south_act & ~south_int
 
+    c_east = np.where(east_act, h_u[:, 1 : nx + 1] / dx, 0.0)
+    c_west = np.where(west_act, h_u[:, :nx] / dx, 0.0)
+    c_north = np.where(north_act, h_v[1 : ny + 1, :] / dy, 0.0)
+    c_south = np.where(south_act, h_v[:ny, :] / dy, 0.0)
+
+    diag = (
+        c_east * (east_int.astype(np.float64) + 2.0 * east_bnd)
+        + c_west * (west_int.astype(np.float64) + 2.0 * west_bnd)
+        + c_north * (north_int.astype(np.float64) + 2.0 * north_bnd)
+        + c_south * (south_int.astype(np.float64) + 2.0 * south_bnd)
+    )
+    rhs_grid = (
+        -np.where(east_act, q_u[:, 1 : nx + 1], 0.0)
+        + np.where(west_act, q_u[:, :nx], 0.0)
+        - np.where(north_act, q_v[1 : ny + 1, :], 0.0)
+        + np.where(south_act, q_v[:ny, :], 0.0)
+    )
+    if source is not None:
+        # The sparse operators are written per unit face flux (without the
+        # face length); multiplying by the square cell size converts the
+        # divergence source (1/s) to the same units as the flux RHS.
+        rhs_grid = rhs_grid + np.sqrt(dx * dy) * np.asarray(source, dtype=np.float64)
+    isolated = wet & (diag <= 0.0)
+    if isolated.any():
+        diag = np.where(isolated, 1.0, diag)
+        rhs_grid = np.where(isolated, 0.0, rhs_grid)
+    rhs = rhs_grid[wet].astype(np.float64).copy()
+
+    rows_parts: list[np.ndarray] = [np.arange(n, dtype=np.int64)]
+    cols_parts: list[np.ndarray] = [np.arange(n, dtype=np.int64)]
+    vals_parts: list[np.ndarray] = [diag[wet] + 1e-10]
+
+    def add_links(mask: np.ndarray, rows_grid: np.ndarray, cols_grid: np.ndarray, coeff: np.ndarray) -> None:
+        if not mask.any():
+            return
+        rows_parts.append(rows_grid[mask].astype(np.int64, copy=False))
+        cols_parts.append(cols_grid[mask].astype(np.int64, copy=False))
+        vals_parts.append(-coeff[mask])
+
+    if east_int[:, : nx - 1].any():
+        add_links(
+            east_int[:, : nx - 1],
+            wet_indices[:, : nx - 1],
+            wet_indices[:, 1:],
+            c_east[:, : nx - 1],
+        )
+    if west_int[:, 1:].any():
+        add_links(
+            west_int[:, 1:],
+            wet_indices[:, 1:],
+            wet_indices[:, : nx - 1],
+            c_west[:, 1:],
+        )
+    if north_int[: ny - 1, :].any():
+        add_links(
+            north_int[: ny - 1, :],
+            wet_indices[: ny - 1, :],
+            wet_indices[1:, :],
+            c_north[: ny - 1, :],
+        )
+    if south_int[1:, :].any():
+        add_links(
+            south_int[1:, :],
+            wet_indices[1:, :],
+            wet_indices[: ny - 1, :],
+            c_south[1:, :],
+        )
+    rows = np.concatenate(rows_parts)
+    cols = np.concatenate(cols_parts)
+    vals = np.concatenate(vals_parts)
     matrix = sparse.coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
     try:
         phi_flat = spsolve(matrix, rhs)

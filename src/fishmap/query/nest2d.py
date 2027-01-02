@@ -137,6 +137,10 @@ class Nest2DService:
         self._memory_frames = int(memory_frames)
         self._memory: OrderedDict[str, NestFrame] = OrderedDict()
         self._lock = threading.RLock()
+        self._frame_lock = threading.RLock()
+        self._mask_inflight: dict[
+            str, tuple[threading.Event, dict[str, Any]]
+        ] = {}
         self._times: list[datetime] | None = None
         self._macro_cache: dict[str, Any] | None = None
         self._sources: list[dict[str, Any]] | None = None
@@ -215,12 +219,7 @@ class Nest2DService:
                 try:
                     image = Image.open(hires_path).convert("L")
                     hires_water = np.asarray(image) > 127  # north-up
-                    integral = np.pad(
-                        hires_water.astype(np.int64).cumsum(axis=0).cumsum(axis=1),
-                        ((1, 0), (1, 0)),
-                        mode="constant",
-                    )
-                    hires_integral = integral
+                    hires_integral = Nest2DService._integral_image(hires_water)
                 except Exception:
                     hires_water = None
                     hires_integral = None
@@ -771,6 +770,15 @@ class Nest2DService:
 
     # ---------------------------------------------------------- geometry/solve
     @staticmethod
+    def _integral_image(mask: np.ndarray) -> np.ndarray:
+        arr = np.asarray(mask, dtype=bool)
+        height, width = arr.shape
+        out = np.zeros((height + 1, width + 1), dtype=np.int64)
+        np.cumsum(arr, axis=0, dtype=np.int64, out=out[1:, 1:])
+        np.cumsum(out[1:, 1:], axis=1, out=out[1:, 1:])
+        return out
+
+    @staticmethod
     def _fraction_from_integral(
         integral: np.ndarray,
         grid: GridSpec,
@@ -801,6 +809,49 @@ class Nest2DService:
         )
         return s / total
 
+    @staticmethod
+    def _fraction_array_from_integral(
+        integral: np.ndarray,
+        grid: GridSpec,
+    ) -> np.ndarray:
+        """Vectorized cell water fraction over the whole grid."""
+        height, width = integral.shape[0] - 1, integral.shape[1] - 1
+        gx0, gy0, gx1, gy1 = grid.bounds
+        span_x = max(gx1 - gx0, 1e-9)
+        span_y = max(gy1 - gy0, 1e-9)
+        x0 = gx0 + np.arange(grid.nx, dtype=np.float64) * grid.dx
+        x1 = x0 + grid.dx
+        y0 = gy0 + np.arange(grid.ny, dtype=np.float64) * grid.dy
+        y1 = y0 + grid.dy
+        c0 = (x0 - gx0) / span_x * width
+        c1 = (x1 - gx0) / span_x * width
+        r0 = (gy1 - y1) / span_y * height
+        r1 = (gy1 - y0) / span_y * height
+        ia0 = np.clip(
+            np.floor(c0 + 1e-9).astype(np.int64), 0, width
+        )
+        ia1 = np.maximum(
+            ia0 + 1,
+            np.clip(np.ceil(c1 - 1e-9).astype(np.int64), 0, width),
+        )
+        ja0 = np.clip(
+            np.floor(r0 + 1e-9).astype(np.int64), 0, height
+        )
+        ja1 = np.maximum(
+            ja0 + 1,
+            np.clip(np.ceil(r1 - 1e-9).astype(np.int64), 0, height),
+        )
+        total = (ia1 - ia0)[None, :] * (ja1 - ja0)[:, None]
+        s = (
+            integral[ja1[:, None], ia1[None, :]]
+            - integral[ja0[:, None], ia1[None, :]]
+            - integral[ja1[:, None], ia0[None, :]]
+            + integral[ja0[:, None], ia0[None, :]]
+        )
+        out = np.zeros((grid.ny, grid.nx), dtype=np.float64)
+        np.divide(s, total, out=out, where=total > 0)
+        return out
+
     def _grid_coastline_mask(
         self, grid: GridSpec, *, size: int = 1024
     ) -> tuple[np.ndarray, np.ndarray, str]:
@@ -810,52 +861,80 @@ class Nest2DService:
             if cached is not None:
                 self._grid_mask_cache.move_to_end(key)
                 return cached
-        water = None
-        source = "natural_earth_10m"
-        if grid.dx <= AERIAL_MASK_MAX_DX:
-            try:
-                aerial = rasterize_grid_aerial_mask(
-                    grid,
-                    prior_water=None,
-                    size=size,
-                    cache_version=f"v{NEST2D_VERSION}",
-                )
-            except Exception:
-                aerial = None
-            if aerial is not None:
-                water, aerial_meta = aerial
-                aerial_source = aerial_meta.get("source", "linz_aerial_classified")
-                zoom = aerial_meta.get("zoom")
-                source = (
-                    f"{aerial_source}_z{zoom}"
-                    if zoom is not None
-                    else aerial_source
-                )
-        if water is None:
-            land = None
-            try:
-                land = rasterize_grid_land(
-                    grid, size=size, cache_version=f"v{NEST2D_VERSION}"
-                )
-                if land is not None:
-                    source = "linz_topo_ondemand"
-            except Exception:
+            task = self._mask_inflight.get(key)
+            if task is None:
+                event = threading.Event()
+                state: dict[str, Any] = {}
+                self._mask_inflight[key] = (event, state)
+                owner = True
+            else:
+                event, state = task
+                owner = False
+        if not owner:
+            event.wait()
+            with self._lock:
+                cached = self._grid_mask_cache.get(key)
+                if cached is not None:
+                    self._grid_mask_cache.move_to_end(key)
+                    return cached
+                error = state.get("error")
+            if error is not None:
+                raise error
+            return self._grid_coastline_mask(grid, size=size)
+
+        try:
+            water = None
+            source = "natural_earth_10m"
+            if grid.dx <= AERIAL_MASK_MAX_DX:
+                try:
+                    aerial = rasterize_grid_aerial_mask(
+                        grid,
+                        prior_water=None,
+                        size=size,
+                        cache_version=f"v{NEST2D_VERSION}",
+                    )
+                except Exception:
+                    aerial = None
+                if aerial is not None:
+                    water, aerial_meta = aerial
+                    aerial_source = aerial_meta.get(
+                        "source", "linz_aerial_classified"
+                    )
+                    zoom = aerial_meta.get("zoom")
+                    source = (
+                        f"{aerial_source}_z{zoom}"
+                        if zoom is not None
+                        else aerial_source
+                    )
+            if water is None:
                 land = None
-            if land is None:
-                land = self._render_global_land(grid, size, size)
-            water = ~land
-        integral = np.pad(
-            water.astype(np.int64).cumsum(axis=0).cumsum(axis=1),
-            ((1, 0), (1, 0)),
-            mode="constant",
-        )
-        result = (water, integral, source)
-        with self._lock:
-            self._grid_mask_cache[key] = result
-            self._grid_mask_cache.move_to_end(key)
-            while len(self._grid_mask_cache) > 32:
-                self._grid_mask_cache.popitem(last=False)
-        return result
+                try:
+                    land = rasterize_grid_land(
+                        grid, size=size, cache_version=f"v{NEST2D_VERSION}"
+                    )
+                    if land is not None:
+                        source = "linz_topo_ondemand"
+                except Exception:
+                    land = None
+                if land is None:
+                    land = self._render_global_land(grid, size, size)
+                water = ~land
+            integral = self._integral_image(water)
+            result = (water, integral, source)
+            with self._lock:
+                self._grid_mask_cache[key] = result
+                self._grid_mask_cache.move_to_end(key)
+                while len(self._grid_mask_cache) > 32:
+                    self._grid_mask_cache.popitem(last=False)
+                self._mask_inflight.pop(key, None)
+                event.set()
+            return result
+        except BaseException as exc:
+            with self._lock:
+                state["error"] = exc
+                self._mask_inflight.pop(key, None)
+                event.set()
+            raise
 
     @staticmethod
     def _parent_depth_field(
@@ -907,6 +986,82 @@ class Nest2DService:
         use_aerial_mask = _mask_source.startswith("linz_aerial")
         parent_grid = parent_frame.grid if parent_frame is not None else None
         parent_depths = self._parent_depth_field(grid, parent_frame)
+        grid_fraction = self._fraction_array_from_integral(grid_integral, grid)
+        if use_aerial_mask:
+            # Fast vectorized path for aerial-derived local masks: no static
+            # hires source overrides; wetness is just the grid integral
+            # fraction, and local bathymetry is feathered in per source.
+            wet = grid_fraction >= 0.5
+            valid_parent = np.isfinite(parent_depths) & (parent_depths > 0.0)
+            p_depth_grid = np.where(valid_parent, parent_depths, 20.0)
+            final_depth = p_depth_grid.copy()
+            applied = np.zeros_like(wet, dtype=bool)
+            x_centers = grid.x0 + (np.arange(grid.nx, dtype=np.float64) + 0.5) * grid.dx
+            y_centers = grid.y0 + (np.arange(grid.ny, dtype=np.float64) + 0.5) * grid.dy
+            xx, yy = np.meshgrid(x_centers, y_centers)
+            for source in sources:
+                if source["depth"] is None:
+                    continue
+                sg = source["grid"]
+                bx0, by0, bx1, by1 = sg.bounds
+                inside = (
+                    wet
+                    & ~applied
+                    & (xx >= bx0)
+                    & (xx < bx1)
+                    & (yy >= by0)
+                    & (yy < by1)
+                )
+                if not inside.any():
+                    continue
+                si = np.clip(
+                    ((xx - sg.x0) / sg.dx).astype(np.int64), 0, sg.nx - 1
+                )
+                sj = np.clip(
+                    ((yy - sg.y0) / sg.dy).astype(np.int64), 0, sg.ny - 1
+                )
+                vals = np.asarray(source["depth"], dtype=np.float64)[sj, si]
+                valid = inside & np.isfinite(vals) & (vals > 0.0)
+                if not valid.any():
+                    continue
+                edge_dist = np.minimum(
+                    np.minimum(xx - bx0, bx1 - xx),
+                    np.minimum(yy - by0, by1 - yy),
+                )
+                margin = max(6.0 * grid.dx, 200.0)
+                t = np.clip(edge_dist / margin, 0.0, 1.0)
+                weight = t * t * (3.0 - 2.0 * t)
+                final_depth[valid] = (
+                    p_depth_grid[valid] * (1.0 - weight[valid])
+                    + vals[valid] * weight[valid]
+                )
+                applied |= valid
+            depth = np.where(wet, final_depth, 0.0)
+            wet_out, depth_out = wet, depth
+            depth_out = np.where(
+                wet_out, np.maximum(depth_out, 1.0), 0.0
+            )
+            if wet_out.any():
+                wf = wet_out.astype(np.float64)
+                num = ndimage.gaussian_filter(
+                    np.where(wet_out, depth_out, 0.0), 2.0
+                )
+                den = ndimage.gaussian_filter(wf, 2.0)
+                smooth_depth = np.divide(
+                    num, den, out=depth_out.copy(), where=den > 1e-6
+                )
+                depth_out = np.where(
+                    wet_out, np.maximum(smooth_depth, 1.0), 0.0
+                )
+            with self._lock:
+                self._geometry_cache[key] = (
+                    wet_out.copy(),
+                    depth_out.copy(),
+                )
+                self._geometry_cache.move_to_end(key)
+                while len(self._geometry_cache) > 48:
+                    self._geometry_cache.popitem(last=False)
+            return wet_out, depth_out
         for j in range(grid.ny):
             y0 = grid.y0 + j * grid.dy
             y1 = y0 + grid.dy
@@ -953,10 +1108,7 @@ class Nest2DService:
                 # 3) Grid-level coastline mask (aerial at local detail levels,
                 # else LINZ topo with Natural Earth fallback).
                 if cell_wet is None:
-                    frac = self._fraction_from_integral(
-                        grid_integral, grid, x0, x1, y0, y1
-                    )
-                    cell_wet = frac >= 0.5
+                    cell_wet = bool(grid_fraction[j, i] >= 0.5)
                 if cell_wet:
                     # Smooth depth: start from the continuous parent depth and
                     # feather in the finest static local bathymetry near its
@@ -1372,7 +1524,7 @@ class Nest2DService:
             if progress is not None:
                 progress(cached)
             return cached
-        with self._lock:
+        with self._frame_lock:
             sim_grid, ox, oy = self._simulation_grid(grid)
             buffered = (
                 sim_grid.nx != grid.nx

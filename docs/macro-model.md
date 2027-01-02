@@ -129,6 +129,15 @@ expanding to cover the browser viewport plus an 8-cell pan margin, capped at
   crossing a zoom level, resizing beyond the grid, or panning near an edge
   resolves a new one. The RESOLVE API accepts optional `viewport_width` and
   `viewport_height`; callers omitting them retain legacy 96 × 96 local grids.
+- **Performance at large viewports (4K):** geometry construction is
+  vectorized (`_fraction_array_from_integral` + array depth/wet handling for
+  aerial local masks), projection matrix assembly builds COO arrays with NumPy
+  instead of per-cell Python lists, and integral images use a single padded
+  in-place cumsum. Frame solves use a dedicated `_frame_lock` rather than the
+  shared cache lock, and `_grid_coastline_mask` uses per-key single-flight
+  events so concurrent `slice` and `water-mask-hires` requests share one mask
+  computation while the water mask can return as soon as its mask is ready
+  instead of waiting for the full frame solve.
 - **Deterministic dynamic parent chain:** overview levels (20/15/10/12.5 km)
   take forcing from the NZ macro field; every finer level samples its
   configured coarser dynamic parent grid at the same target time

@@ -570,3 +570,53 @@ an apparent visual jump on small pans.
   id was active while the old overlay/arrow bounds remained unchanged, no
   `/slice/stream` request was made, and the final response updated once to
   the new bounds; no console errors. `pytest`: **12 passed**.
+
+## 2027-01-02 20:45 Pacific/Auckland — P0 large-viewport (4K) performance pass
+
+### Findings (local Chrome 3840×2160, zoom 14)
+
+- Display grid `293×173`, simulation grid `341×221` (~75k cells).
+- Cold Makara-area view before this pass: slice ~6–13 s, water-mask-hires
+  blocked behind the frame solve lock and often finished at the same time.
+- Server profile (masks/topo warm, 5-level frame chain): **2.71 s** total, of
+  which geometry construction 1.64 s (108k scalar `_fraction_from_integral`
+  calls), projection 1.02 s (only 0.12 s in `spsolve`; rest Python sparse
+  matrix assembly), integral cumsums ~0.30 s.
+- Cold mask classification profile: 1.41 s, dominated by topo vector tile
+  decode/geometry parsing (~0.85 s), aerial colour classification (~0.22 s),
+  raw tile decode (~0.12 s), and writing classified tiles (~0.08 s).
+
+### Fix (P0 items 1–3)
+
+1. **Lock separation + mask single-flight:** `_compute_frame` now holds a
+   dedicated `_frame_lock`; cache dicts keep `_lock`. `_grid_coastline_mask`
+   tracks per-key in-flight tasks with an event and shares the computed mask
+   across concurrent callers. `water-mask-hires` no longer waits for a full
+   frame solve and can return once its mask is ready.
+2. **Vectorized geometry:** added `_fraction_array_from_integral` and a fully
+   vectorized aerial-mask fast path for wet/depth/bathymetry feathering;
+   coarse paths reuse the vectorized cell fractions. Outputs match prior
+   geometry references (aerial wet exact/depth exact; coarse differences
+   ≤7e-5 m from float rounding).
+3. **Vectorized projection assembly:** `project_parent_flow` builds its COO
+   matrix/rhs with NumPy arrays rather than per-cell `add()`/`append` loops.
+   Reference outputs on 3 synthetic cases match the old implementation exactly
+   (0.0 max difference). Integral images use a faster in-place padded cumsum.
+4. Added regression test for mask single-flight / frame-lock independence
+   (pytest: **13 passed**).
+
+### Verification
+
+- 4K frame chain (temp cache, warm classified/topo, same `293×173` grid):
+  wall **2.71 s → 0.89 s**; final 4K frame in temp cache **0.76 s**. Compared
+  with the pre-change cached frame arrays: wet identical, `u/v/eta` max
+  differences ≤9e-8, depth ≤1.3e-5 m.
+- Local Chrome 4K Makara-area cold view after changes: `water-mask-hires`
+  returned independently in **2.56 s** while `slice/stream` finished later
+  (8.0 s, cold classified/topo + concurrent live traffic); nearby pan with
+  warm classified tiles: slice **1.56 s**, water-mask **0.38 s** (pre-change
+  warm pan slice ~3.1 s, water-mask ~0.44 s and blocked on slice lock).
+- Remaining cold bottleneck is P1: topo vector tile decode/rasterization for
+  each new coarse grid and first-time aerial tile classification/network
+  fetch. Those dominate cold Makara start; next step should canonicalize /
+  cache rasterized topo land tiles and avoid topo decode for parent masks.

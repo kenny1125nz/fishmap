@@ -555,3 +555,60 @@ def test_slice_stream_emits_preview_then_final(monkeypatch, tmp_path):
     assert np.allclose(final["values"], 0.3)
     assert "preview_stage" not in final
     assert len(final["vectors"]["u"]) == grid.nx * grid.ny
+
+
+def test_grid_mask_single_flight_does_not_hold_frame_lock(monkeypatch):
+    import threading
+    import time as time_module
+
+    import fishmap.query.nest2d as nest2d
+
+    service = Nest2DService(cache_dir=None)
+    grid = GridSpec(
+        site_id="mask-single-flight-test",
+        display_name="test",
+        vertical_datum="test",
+        x0=0,
+        y0=0,
+        dx=100,
+        dy=100,
+        nx=10,
+        ny=10,
+        n_sigma=2,
+    )
+    calls = {"n": 0, "started": threading.Event()}
+    release = threading.Event()
+
+    def fake_aerial_mask(grid_arg, *, prior_water, size, cache_version):
+        calls["n"] += 1
+        calls["started"].set()
+        release.wait(timeout=2.0)
+        water = np.zeros((12, 12), dtype=bool)
+        water[:6, :] = True
+        return water, {"source": "linz_aerial_classified", "zoom": 14}
+
+    monkeypatch.setattr(nest2d, "rasterize_grid_aerial_mask", fake_aerial_mask)
+    results: list[tuple[np.ndarray, np.ndarray, str]] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            results.append(service._grid_coastline_mask(grid, size=128))
+        except BaseException as exc:  # pragma: no cover - surfaced below
+            errors.append(exc)
+
+    # Holding the frame solve lock must not block mask lookup/computation.
+    with service._frame_lock:
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        assert calls["started"].wait(timeout=2.0)
+        t2.start()
+        time_module.sleep(0.05)
+        release.set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+    assert not errors
+    assert len(results) == 2
+    assert calls["n"] == 1
+    assert np.array_equal(results[0][0], results[1][0])
